@@ -325,7 +325,11 @@ class PolarsSelectorNamespace:
 
     def by_dtype(self, dtypes: Iterable[IntoDType]) -> PolarsExpr:
         native_dtypes = [self._to_native_dtype(dtype) for dtype in dtypes]
-        return PolarsExpr(pl.selectors.by_dtype(native_dtypes), version=self._version)
+        selector = pl.selectors.by_dtype(native_dtypes)
+        if BACKEND_VERSION < (1, 19) and any(d is pl.Datetime for d in native_dtypes):
+            # Older Polars only matches time-zone-naive columns for the bare class.
+            selector |= pl.selectors.datetime(time_zone=["*", None])
+        return PolarsExpr(selector, version=self._version)
 
     def _to_native_dtype(self, dtype: IntoDType) -> pl.DataType | type[pl.DataType]:
         # `Enum` can only be turned into a concrete `pl.Enum` instance when its
