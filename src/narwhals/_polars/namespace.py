@@ -207,12 +207,16 @@ class PolarsNamespace:
         return self._lazyframe.from_native(result, context=self)
 
     def lit(self, value: Any, dtype: IntoDType | None) -> PolarsExpr:
-        if dtype is not None:
-            return self._expr(
-                pl.lit(value, dtype=narwhals_to_native_dtype(dtype, self._version)),
-                version=self._version,
-            )
-        return self._expr(pl.lit(value), version=self._version)
+        native_dtype = (
+            narwhals_to_native_dtype(dtype, self._version) if dtype is not None else None
+        )
+        if isinstance(value, dict) and self._backend_version < (1, 10):
+            # Older Polars can't make a struct literal from a `dict`.
+            series = pl.Series([value], dtype=native_dtype)
+            native = pl.lit(series).first().alias("literal")
+        else:
+            native = pl.lit(value, dtype=native_dtype)
+        return self._expr(native, version=self._version)
 
     def mean_horizontal(self, *exprs: PolarsExpr) -> PolarsExpr:
         if self._backend_version < (0, 20, 8):
