@@ -857,10 +857,15 @@ class PolarsSeriesStringNamespace(
     def replace(
         self, value: PolarsSeries, pattern: str, *, literal: bool, n: int
     ) -> PolarsSeries:
-        value_native = extract_native(value)
-        return self.compliant._with_native(
-            self.native.str.replace(pattern, value_native, literal=literal, n=n)  # type: ignore[arg-type]
-        )
+        native, value_native = self.native, extract_native(value)
+        if BACKEND_VERSION < (1, 35) and isinstance(value_native, pl.Series):
+            # See `PolarsExprStringNamespace.replace`.
+            filled = value_native.fill_null("")
+            replaced = native.str.replace(pattern, filled, literal=literal, n=n)  # type: ignore[arg-type]
+            result = replaced.zip_with(value_native.is_not_null(), native)
+        else:
+            result = native.str.replace(pattern, value_native, literal=literal, n=n)  # type: ignore[arg-type]
+        return self.compliant._with_native(result)
 
     def replace_all(
         self, value: PolarsSeries, pattern: str, *, literal: bool

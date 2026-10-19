@@ -7,13 +7,7 @@ import pytest
 from packaging.version import Version as PkgVersion
 
 import narwhals as nw
-from tests.utils import (
-    PANDAS_VERSION,
-    POLARS_VERSION,
-    Constructor,
-    ConstructorEager,
-    assert_equal_data,
-)
+from tests.utils import PANDAS_VERSION, Constructor, ConstructorEager, assert_equal_data
 
 replace_data = [
     ({"a": ["123abc", "abc456"]}, r"abc\b", "ABC", 1, False, {"a": ["123ABC", "abc456"]}),
@@ -299,10 +293,6 @@ def test_str_replace_null_value_series(
         request.applymarker(
             pytest.mark.xfail(reason="only str replacement values", raises=TypeError)
         )
-    if "polars" in str(constructor_eager) and POLARS_VERSION < PkgVersion("1.35"):
-        # Older Polars propagates the null (<1.25) or raises.
-        reason = "https://github.com/pola-rs/polars/pull/24768"
-        request.applymarker(pytest.mark.xfail(reason=reason))
     df = nw.from_native(
         constructor_eager({"a": ["abc", "def"], "b": ["X", None]}), eager_only=True
     )
@@ -324,10 +314,6 @@ def test_str_replace_null_value_expr(
         request.applymarker(
             pytest.mark.xfail(reason="only str replacement values", raises=TypeError)
         )
-    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.35"):
-        # Older Polars propagates the null (<1.25) or raises.
-        reason = "https://github.com/pola-rs/polars/pull/24768"
-        request.applymarker(pytest.mark.xfail(reason=reason))
     df = nw.from_native(constructor({"a": ["abc", "def"], "b": ["X", None]}))
     result_df = df.select(
         nw.col("a").str.replace(pattern="b", value=nw.col("b"), n=1, literal=True)

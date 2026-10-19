@@ -518,10 +518,17 @@ class PolarsExprStringNamespace(
     def replace(
         self, value: PolarsExpr, pattern: str, *, literal: bool, n: int
     ) -> PolarsExpr:
-        value_native = extract_native(value)
-        return self.compliant._with_native(
-            self.native.str.replace(pattern, value_native, literal=literal, n=n)
-        )
+        native, value_native = self.native, extract_native(value)
+        if BACKEND_VERSION < (1, 35):
+            # Older Polars returns null (or raises) where `value` is null, instead of
+            # leaving the input unchanged: https://github.com/pola-rs/polars/pull/24768
+            replaced = native.str.replace(
+                pattern, value_native.fill_null(""), literal=literal, n=n
+            )
+            result = pl.when(value_native.is_null()).then(native).otherwise(replaced)
+        else:
+            result = native.str.replace(pattern, value_native, literal=literal, n=n)
+        return self.compliant._with_native(result)
 
     def replace_all(
         self, value: PolarsExpr, pattern: str, *, literal: bool
