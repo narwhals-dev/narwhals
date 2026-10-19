@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 
     from typing_extensions import Self
 
-    from narwhals._compliant.typing import Accessor
+    from narwhals._compliant.typing import Accessor, AliasName
     from narwhals._expression_parsing import ExprMetadata
     from narwhals._polars.dataframe import Method
     from narwhals._polars.namespace import PolarsNamespace
@@ -560,11 +560,30 @@ class PolarsExprCatNamespace(
 class PolarsExprNameNamespace(PolarsExprNamespace):
     _accessor: ClassVar[Accessor] = "name"
     keep: Method[PolarsExpr]
-    map: Method[PolarsExpr]
-    prefix: Method[PolarsExpr]
-    suffix: Method[PolarsExpr]
-    to_lowercase: Method[PolarsExpr]
-    to_uppercase: Method[PolarsExpr]
+
+    def _rename(self, method: str, function: AliasName, *args: Any) -> PolarsExpr:
+        if BACKEND_VERSION < (1, 32):
+            # Older Polars renames the root column, undoing an earlier `alias`:
+            # https://github.com/pola-rs/polars/issues/23765
+            native = self.native
+            if name := native.meta.output_name(raise_if_undetermined=False):
+                return self.compliant._with_native(native.alias(function(name)))
+        return self.__getattr__(method)(*args)
+
+    def map(self, function: AliasName) -> PolarsExpr:
+        return self._rename("map", function, function)
+
+    def prefix(self, prefix: str) -> PolarsExpr:
+        return self._rename("prefix", lambda name: f"{prefix}{name}", prefix)
+
+    def suffix(self, suffix: str) -> PolarsExpr:
+        return self._rename("suffix", lambda name: f"{name}{suffix}", suffix)
+
+    def to_lowercase(self) -> PolarsExpr:
+        return self._rename("to_lowercase", str.lower)
+
+    def to_uppercase(self) -> PolarsExpr:
+        return self._rename("to_uppercase", str.upper)
 
 
 class PolarsExprListNamespace(
