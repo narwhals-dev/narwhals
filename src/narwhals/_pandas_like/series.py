@@ -1342,7 +1342,7 @@ class PandasLikeSeries(EagerSeries[Any]):
             case Encode():
                 if (
                     self._implementation is Implementation.PANDAS
-                    and self._backend_version < (1.5,)
+                    and self._backend_version < (1, 5)
                 ):
                     kwargs = {"sort": sort, "na_sentinel": None}
                 else:

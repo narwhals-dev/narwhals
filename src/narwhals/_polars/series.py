@@ -716,8 +716,8 @@ class PolarsSeries:
     def any_value(self, *, ignore_nulls: bool) -> PythonLiteral:
         return self.drop_nulls().first() if ignore_nulls else self.first()
 
+    @requires.backend_version((1,))
     def factorize(self, *, sort: bool, null_policy: NullPolicy) -> tuple[Self, Self]:
-
         unique_expr = pl.col(self.native.name).unique()
         if isinstance(null_policy, (Preserve, Sentinel)):
             unique_expr = unique_expr.drop_nulls()
