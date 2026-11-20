@@ -29,6 +29,7 @@ Narwhals comes fully statically typed. In addition to `nw.DataFrame`, `nw.Expr`,
         - FileSource
         - NormalizedPath
         - NormalizedSource
+        - NullPolicyLiteral
         - AsofJoinStrategy
         - ClosedInterval
         - ConcatMethod

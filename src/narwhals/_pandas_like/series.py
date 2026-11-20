@@ -29,6 +29,7 @@ from narwhals._pandas_like.utils import (
     select_columns_by_name,
     set_index,
 )
+from narwhals._typing import Encode, Preserve, Sentinel
 from narwhals._typing_compat import assert_never
 from narwhals._utils import (
     NO_DEFAULT,
@@ -39,7 +40,6 @@ from narwhals._utils import (
 from narwhals.dependencies import is_numpy_array_1d, is_pandas_like_series
 from narwhals.dtypes import String
 from narwhals.exceptions import ComputeError, InvalidOperationError
-from narwhals.typing import Encode, Preserve, Sentinel
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
@@ -57,7 +57,7 @@ if TYPE_CHECKING:
     from narwhals._pandas_like.namespace import PandasLikeNamespace
     from narwhals._pandas_like.typing import NativeSeriesT
     from narwhals._translate import IntoArrowSeries
-    from narwhals._typing import NoDefault
+    from narwhals._typing import NoDefault, NullPolicy
     from narwhals._utils import Version, _LimitedContext
     from narwhals.dtypes import DType
     from narwhals.typing import (
@@ -67,7 +67,6 @@ if TYPE_CHECKING:
         IntoDType,
         ModeKeepStrategy,
         NonNestedLiteral,
-        NullPolicy,
         PythonLiteral,
         RankMethod,
         RollingInterpolationMethod,

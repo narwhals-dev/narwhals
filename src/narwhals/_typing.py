@@ -11,6 +11,7 @@ type checkers treat it as a distinct subtype of `str`, therefore:
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from types import ModuleType
 from typing import TYPE_CHECKING, Literal, NewType
 
@@ -181,3 +182,21 @@ NoDefault: TypeAlias = Literal[_NoDefault.no_default]
 
 IOMethodName: TypeAlias = Literal["read_csv", "read_parquet", "scan_csv", "scan_parquet"]
 """Name of a Narwhals IO function, dispatched to a same-named namespace method."""
+
+
+class Preserve:
+    """Compliant-level form of `null_policy="preserve"`."""
+
+
+class Encode:
+    """Compliant-level form of `null_policy="encode"`."""
+
+
+@dataclass(frozen=True)
+class Sentinel:
+    """Compliant-level form of `null_policy="sentinel"`."""
+
+    value: int
+
+
+NullPolicy: TypeAlias = "Preserve | Encode | Sentinel"

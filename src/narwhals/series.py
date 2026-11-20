@@ -3,10 +3,10 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from functools import partial
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal, cast, overload
 
 from narwhals._expression_parsing import ExprKind, ExprNode
+from narwhals._typing import Encode, Preserve, Sentinel
 from narwhals._typing_compat import assert_never
 from narwhals._utils import (
     NO_DEFAULT,
@@ -43,7 +43,7 @@ from narwhals.series_map import SeriesMapNamespace
 from narwhals.series_str import SeriesStringNamespace
 from narwhals.series_struct import SeriesStructNamespace
 from narwhals.translate import to_native
-from narwhals.typing import Encode, IntoSeriesT, Preserve, Sentinel
+from narwhals.typing import IntoSeriesT
 
 if TYPE_CHECKING:
     from types import ModuleType

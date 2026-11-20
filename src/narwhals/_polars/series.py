@@ -22,6 +22,7 @@ from narwhals._polars.utils import (
     native_get_categories,
     native_to_narwhals_dtype,
 )
+from narwhals._typing import Preserve, Sentinel
 from narwhals._utils import (
     NO_DEFAULT,
     Implementation,
@@ -31,7 +32,6 @@ from narwhals._utils import (
 )
 from narwhals.dependencies import is_numpy_array_1d, is_pandas_index
 from narwhals.exceptions import ComputeError, ShapeError
-from narwhals.typing import Preserve, Sentinel
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Mapping, Sequence
@@ -45,7 +45,7 @@ if TYPE_CHECKING:
     from narwhals._polars.dataframe import Method, PolarsDataFrame
     from narwhals._polars.namespace import PolarsNamespace
     from narwhals._translate import IntoArrowSeries
-    from narwhals._typing import NoDefault
+    from narwhals._typing import NoDefault, NullPolicy
     from narwhals._utils import Version, _LimitedContext
     from narwhals.dtypes import DType
     from narwhals.series import Series
@@ -55,7 +55,6 @@ if TYPE_CHECKING:
         ModeKeepStrategy,
         MultiIndexSelector,
         NonNestedLiteral,
-        NullPolicy,
         PythonLiteral,
         _1DArray,
     )

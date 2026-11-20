@@ -29,6 +29,7 @@ from narwhals._arrow.utils import (
     zeros,
 )
 from narwhals._compliant import EagerSeries, EagerSeriesHist
+from narwhals._typing import Encode, Preserve, Sentinel
 from narwhals._typing_compat import assert_never
 from narwhals._utils import (
     NO_DEFAULT,
@@ -42,7 +43,6 @@ from narwhals._utils import (
 )
 from narwhals.dependencies import is_numpy_array_1d
 from narwhals.exceptions import ComputeError, InvalidOperationError, ShapeError
-from narwhals.typing import Encode, Preserve, Sentinel
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -70,7 +70,7 @@ if TYPE_CHECKING:
     )
     from narwhals._compliant.series import HistData
     from narwhals._translate import IntoArrowSeries
-    from narwhals._typing import NoDefault
+    from narwhals._typing import NoDefault, NullPolicy
     from narwhals._utils import Version, _LimitedContext
     from narwhals.dtypes import DType
     from narwhals.typing import (
@@ -80,7 +80,6 @@ if TYPE_CHECKING:
         IntoDType,
         ModeKeepStrategy,
         NonNestedLiteral,
-        NullPolicy,
         PythonLiteral,
         RankMethod,
         RollingInterpolationMethod,

@@ -58,8 +58,8 @@ from narwhals.exceptions import NarwhalsUnstableWarning
 from narwhals.expr import Expr as NwExpr
 from narwhals.functions import _new_series_impl, show_versions
 from narwhals.schema import Schema as NwSchema
-from narwhals.series import Encoded, Series as NwSeries
 from narwhals.selectors import Selector as NwSelector
+from narwhals.series import Encoded, Series as NwSeries
 from narwhals.stable.v2 import dependencies, dtypes, selectors
 from narwhals.stable.v2.typing import (
     DataFrameT,

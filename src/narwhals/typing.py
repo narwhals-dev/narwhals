@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, NewType, Protocol, TypeVar, Union
 
 from narwhals._compliant import CompliantDataFrame, CompliantLazyFrame, CompliantSeries
@@ -223,22 +222,13 @@ JoinStrategy: TypeAlias = Literal["inner", "left", "full", "cross", "semi", "ant
 - *"anti"*: Filter rows that do not have a match in the right table.
 """
 
-
-class Preserve:
-    pass
-
-
-class Encode:
-    pass
-
-
-@dataclass
-class Sentinel:
-    value: Any
-
-
 NullPolicyLiteral: TypeAlias = Literal["preserve", "encode", "sentinel"]
-NullPolicy: TypeAlias = Preserve | Encode | Sentinel
+"""How null values are handled by `Series.factorize`.
+
+- *"preserve"*: Keep nulls as null in the codes, excluded from the uniques.
+- *"encode"*: Treat null as a regular value, included in the uniques.
+- *"sentinel"*: Replace nulls in the codes with a user-provided negative integer.
+"""
 
 
 PivotAgg: TypeAlias = Literal[
@@ -457,9 +447,8 @@ __all__ = [
     "IntoSeries",
     "IntoSeriesT",
     "LazyAllowed",
-    "NullPolicy",
-    "NullPolicyLiteral",
     "NoDefault",
     "NormalizedPath",
     "NormalizedSource",
+    "NullPolicyLiteral",
 ]
