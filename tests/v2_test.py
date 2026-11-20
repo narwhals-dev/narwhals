@@ -599,6 +599,17 @@ def test_any_value_series(constructor_eager: ConstructorEager) -> None:
         df["a"].any_value()
 
 
+def test_factorize_series() -> None:
+    pytest.importorskip("pyarrow")
+    import pyarrow as pa
+
+    s = nw_v2.from_native(pa.chunked_array([["b", "a", "b"]]), series_only=True)
+    with pytest.warns(NarwhalsUnstableWarning):
+        codes, uniques = s.factorize(sort=True)
+    assert codes.to_list() == [1, 0, 1]
+    assert uniques.to_list() == ["a", "b"]
+
+
 def test_first_last() -> None:
     pytest.importorskip("pandas")
     import pandas as pd

@@ -18,12 +18,20 @@ def remove_docstring_examples(doc: str) -> str:
     return doc.rstrip()
 
 
+# Unstable top-level exports which only live in the main namespace.
+UNSTABLE_MAIN_ONLY = {"Encoded"}
+
+
 def test_stable_api_completeness() -> None:
     v2_api = nw_v2.__all__
     main_namespace_api = nw.__all__
     extra = set(v2_api).difference(main_namespace_api)
     assert not extra
-    missing = set(main_namespace_api).difference(v2_api).difference({"stable", "list"})
+    missing = (
+        set(main_namespace_api)
+        .difference(v2_api)
+        .difference({"stable", "list", *UNSTABLE_MAIN_ONLY})
+    )
     assert not missing
 
 
@@ -34,7 +42,7 @@ def test_stable_api_docstrings() -> None:
             # We keep `native_namespace` around in the main namespace
             # until at least hierarchical forecast make a release
             continue
-        if item == "list":
+        if item == "list" or item in UNSTABLE_MAIN_ONLY:
             continue
         if (doc := getdoc(getattr(nw, item))) is None:
             continue

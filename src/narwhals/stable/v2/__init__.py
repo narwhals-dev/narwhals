@@ -9,6 +9,7 @@ from narwhals._exceptions import issue_warning
 from narwhals._expression_parsing import ExprKind, ExprNode
 from narwhals._typing_compat import TypeVar, assert_never
 from narwhals._utils import (
+    NO_DEFAULT,
     Implementation,
     Version,
     generate_temporary_column_name,
@@ -59,7 +60,7 @@ from narwhals.expr import Expr as NwExpr
 from narwhals.functions import _new_series_impl, show_versions
 from narwhals.schema import Schema as NwSchema
 from narwhals.selectors import Selector as NwSelector
-from narwhals.series import Encoded, Series as NwSeries
+from narwhals.series import Series as NwSeries
 from narwhals.stable.v2 import dependencies, dtypes, selectors
 from narwhals.stable.v2.typing import (
     DataFrameT,
@@ -95,11 +96,13 @@ if TYPE_CHECKING:
         EagerAllowed,
         IntoBackend,
         LazyAllowed,
+        NoDefault,
         Pandas,
         PluginName,
         Polars,
     )
     from narwhals.dataframe import MultiColSelector, MultiIndexSelector
+    from narwhals.series import Encoded
     from narwhals.typing import (
         ConcatMethod,
         FileSource,
@@ -107,6 +110,7 @@ if TYPE_CHECKING:
         IntoExpr,
         IntoSchema,
         NonNestedLiteral,
+        NullPolicyLiteral,
         PythonLiteral,
         SingleColSelector,
         SingleIndexSelector,
@@ -347,6 +351,20 @@ class Series(NwSeries[IntoSeriesT]):
         )
         issue_warning(msg, NarwhalsUnstableWarning)
         return super().any_value(ignore_nulls=ignore_nulls)
+
+    def factorize(
+        self,
+        *,
+        sort: bool = False,
+        null_policy: NullPolicyLiteral = "preserve",
+        sentinel: int | NoDefault = NO_DEFAULT,
+    ) -> Encoded[IntoSeriesT]:
+        msg = (
+            "`Series.factorize` is being called from the stable API although considered "
+            "an unstable feature."
+        )
+        issue_warning(msg, NarwhalsUnstableWarning)
+        return super().factorize(sort=sort, null_policy=null_policy, sentinel=sentinel)
 
 
 class Expr(NwExpr):
@@ -1245,7 +1263,6 @@ __all__ = [
     "Datetime",
     "Decimal",
     "Duration",
-    "Encoded",
     "Enum",
     "Expr",
     "Field",
