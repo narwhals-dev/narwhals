@@ -740,7 +740,7 @@ class PolarsSeries:
                 )
             case _:
                 codes = self.native.replace_strict(old=uniques, new=range(len(uniques)))
-        return self._with_native(codes.cast(pl.Int32())), self._with_native(uniques)
+        return self._with_native(codes.cast(pl.Int64())), self._with_native(uniques)
 
     @property
     def dt(self) -> PolarsSeriesDateTimeNamespace:

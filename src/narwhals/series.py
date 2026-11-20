@@ -3121,7 +3121,7 @@ class Series(Generic[IntoSeriesT]):
             |   Narwhals Series   |
             |---------------------|
             |shape: (4,)          |
-            |Series: 'codes' [i32]|
+            |Series: 'codes' [i64]|
             |[                    |
             |        0            |
             |        1            |

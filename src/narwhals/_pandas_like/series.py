@@ -1327,7 +1327,7 @@ class PandasLikeSeries(EagerSeries[Any]):
                 self._with_native(
                     pdx.Series(
                         pdx.arrays.ArrowExtensionArray(codes.native),
-                        dtype="int32[pyarrow]",
+                        dtype="int64[pyarrow]",
                         index=index,
                     )
                 ),
@@ -1351,11 +1351,11 @@ class PandasLikeSeries(EagerSeries[Any]):
                 else:
                     kwargs = {"sort": sort, "use_na_sentinel": False}
                 codes, uniques = self.native.factorize(**kwargs)
-                codes = pdx.Series(codes, index=index)
+                codes = pdx.Series(codes, dtype="Int64", index=index)
 
             case Sentinel(value):
                 codes, uniques = self.native.factorize(sort=sort)
-                codes = pdx.Series(codes, index=index)
+                codes = pdx.Series(codes, dtype="Int64", index=index)
                 if value != -1:
                     codes = codes.mask(codes == -1, value)
             case _:  # pragma: no cover

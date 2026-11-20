@@ -1145,7 +1145,7 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
     def factorize(self, *, sort: bool, null_policy: NullPolicy) -> tuple[Self, Self]:
         original_type = self.native.type
         if len(self.native) == 0:
-            codes = chunked_array([[]], pa.int32())
+            codes = chunked_array([[]], pa.int64())
             uniques = chunked_array([[]], original_type)
             return (self._with_native(codes), self._with_native(uniques))
 
@@ -1154,12 +1154,12 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
             n = len(self.native)
             match null_policy:
                 case Preserve():
-                    codes, uniques = pa.nulls(n, pa.int32()), pa.nulls(0, original_type)
+                    codes, uniques = pa.nulls(n, pa.int64()), pa.nulls(0, original_type)
                 case Encode():
-                    codes = pa.repeat(pa.scalar(0, pa.int32()), n)
+                    codes = pa.repeat(pa.scalar(0, pa.int64()), n)
                     uniques = pa.nulls(1, original_type)
                 case Sentinel(value):
-                    codes = pa.repeat(pa.scalar(value, pa.int32()), n)
+                    codes = pa.repeat(pa.scalar(value, pa.int64()), n)
                     uniques = pa.nulls(0, original_type)
                 case _:  # pragma: no cover
                     assert_never(null_policy)
@@ -1188,8 +1188,9 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
             codes = pc.take(mapping, codes)
             uniques = sorted_uniques
 
+        codes = codes.cast(pa.int64())
         if isinstance(null_policy, Sentinel):
-            codes = pc.fill_null(codes, pa.scalar(null_policy.value, pa.int32()))
+            codes = pc.fill_null(codes, pa.scalar(null_policy.value, pa.int64()))
 
         if pa.types.is_dictionary(original_type):
             uniques = uniques.cast(original_type)

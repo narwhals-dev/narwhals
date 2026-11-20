@@ -63,7 +63,7 @@ def test_factorize_nonnull(
     assert uniqs.dtype == df["a"].dtype
     assert len(uniqs) == len(expected_unique)
 
-    assert codes.dtype.is_integer()
+    assert codes.dtype == nw.Int64
     assert len(codes) == len(values)
 
     assert (codes >= 0).all()
@@ -135,11 +135,10 @@ def test_factorize_null(
     }
     assert_equal_data(df, reconstructed_values)
     assert uniqs.dtype == df["a"].dtype
-    if "pyarrow_table" in str(constructor_eager):
-        assert codes.dtype == nw.Int32
+    assert codes.dtype == nw.Int64
     assert len(uniqs) == len(expected_unique)
 
-    assert codes.dtype.is_integer()
+    assert codes.dtype == nw.Int64
     assert len(codes) == len(values)
 
     assert codes.name == "codes"
@@ -181,6 +180,7 @@ def test_factorize_sort_nonnull(
 
     assert_equal_series(uniqs, expected_uniqs, name="uniques")
     assert_equal_series(codes, expected_codes, name="codes")
+    assert codes.dtype == nw.Int64
 
 
 @pytest.mark.parametrize(
@@ -273,6 +273,7 @@ def test_factorize_sort_null(
 
     assert_equal_series(uniqs, expected_uniqs, name="uniques")
     assert_equal_series(codes, expected_codes, name="codes")
+    assert codes.dtype == nw.Int64
 
 
 @pytest.mark.parametrize(
@@ -366,7 +367,7 @@ def test_factorize_categoricals(
     assert uniqs.dtype == nw.Categorical
     assert len(uniqs) == len(expected_unique)
 
-    assert codes.dtype.is_integer()
+    assert codes.dtype == nw.Int64
     assert len(codes) == len(values)
 
     assert (codes >= 0).all()
