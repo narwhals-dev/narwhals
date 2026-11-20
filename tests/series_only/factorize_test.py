@@ -405,3 +405,19 @@ def test_factorize_non_sentinel_policy_w_sentinel_arg() -> None:
         TypeError, match="Argument `sentinel` is ignored when null_policy="
     ):
         s.factorize(null_policy="preserve", sentinel=-1)
+
+
+@pytest.mark.parametrize("dtype", ["object", "large_string[pyarrow]"])
+@pytest.mark.parametrize("null_policy_args", NULL_ARGS)
+def test_factorize_preserves_pandas_index(
+    dtype: str, null_policy_args: dict[str, Any]
+) -> None:
+    pytest.importorskip("pandas")
+    pytest.importorskip("pyarrow")
+    import pandas as pd
+
+    index = pd.Index([10, 20, 30, 40])
+    native = pd.Series(["b", "a", "b", None], index=index, dtype=dtype)
+    s = nw.from_native(native, series_only=True)
+    codes, _ = s.factorize(**null_policy_args)
+    pd.testing.assert_index_equal(codes.to_native().index, index)

@@ -1311,6 +1311,7 @@ class PandasLikeSeries(EagerSeries[Any]):
 
     def factorize(self, *, sort: bool, null_policy: NullPolicy) -> tuple[Self, Self]:
         pdx = self.__native_namespace__()
+        index = self.native.index
 
         if self.is_native_dtype_pyarrow(self.native.dtype):
             import pyarrow as pa  # ignore-banned-import()
@@ -1327,6 +1328,7 @@ class PandasLikeSeries(EagerSeries[Any]):
                     pdx.Series(
                         pdx.arrays.ArrowExtensionArray(codes.native),
                         dtype="int32[pyarrow]",
+                        index=index,
                     )
                 ),
                 self._with_native(
@@ -1337,7 +1339,8 @@ class PandasLikeSeries(EagerSeries[Any]):
         match null_policy:
             case Preserve():
                 codes, uniques = self.native.factorize(sort=sort)
-                codes = pdx.Series(codes, dtype="Int64").mask(lambda s: s == -1)
+                codes = pdx.Series(codes, dtype="Int64", index=index)
+                codes = codes.mask(codes == -1)
 
             case Encode():
                 if (
@@ -1348,20 +1351,17 @@ class PandasLikeSeries(EagerSeries[Any]):
                 else:
                     kwargs = {"sort": sort, "use_na_sentinel": False}
                 codes, uniques = self.native.factorize(**kwargs)
+                codes = pdx.Series(codes, index=index)
 
             case Sentinel(value):
                 codes, uniques = self.native.factorize(sort=sort)
+                codes = pdx.Series(codes, index=index)
                 if value != -1:
-                    codes = pdx.Series(codes, dtype="Int64").mask(
-                        lambda s: s == -1, value
-                    )
+                    codes = codes.mask(codes == -1, value)
             case _:  # pragma: no cover
                 assert_never(null_policy)
 
-        return (
-            self._with_native(pdx.Series(codes)),
-            self._with_native(pdx.Series(uniques)),
-        )
+        return (self._with_native(codes), self._with_native(pdx.Series(uniques)))
 
     def _apply_pyarrow_compute_func(
         self, native: NativeSeriesT, pc_func: Callable[[ChunkedArrayAny], ChunkedArrayAny]
