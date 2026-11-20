@@ -3110,6 +3110,8 @@ class Series(Generic[IntoSeriesT]):
 
         Arguments:
             sort: Whether to sort the unique values before assigning codes.
+                If `False`, the order of the unique values (and therefore the codes)
+                is backend-dependent and not guaranteed to be stable across runs.
             null_policy:
                 "preserve": Preserve null values in the returned codes. Null values are
                     not included in the unique values.
