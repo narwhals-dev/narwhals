@@ -2,9 +2,18 @@ from __future__ import annotations
 
 import math
 import numbers
+from collections import namedtuple
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal, cast, overload
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    ClassVar,
+    Generic,
+    Literal,
+    NamedTuple,
+    cast,
+    overload,
+)
 
 from narwhals._expression_parsing import ExprKind, ExprNode
 from narwhals._typing import Encode, Preserve, Sentinel
@@ -3232,24 +3241,38 @@ class Series(Generic[IntoSeriesT]):
         return SeriesStructNamespace(self)
 
 
+if TYPE_CHECKING:
+
+    class _EncodedBase(NamedTuple, Generic[IntoSeriesT]):
+        codes: Series[IntoSeriesT]
+        uniques: Series[IntoSeriesT]
+
+else:
+    # `typing.NamedTuple` can only be made `Generic` at runtime from Python 3.11.
+    class _EncodedBase(namedtuple("Encoded", ["codes", "uniques"]), Generic[IntoSeriesT]):  # noqa: PYI024
+        __slots__ = ()
+
+
 @unstable
-@dataclass(frozen=True)
-class Encoded(Generic[IntoSeriesT]):
-    """Result of `factorize`. Unpacks as `(codes, uniques)` like pandas.
+class Encoded(_EncodedBase[IntoSeriesT]):
+    """Result of [`Series.factorize`][narwhals.series.Series.factorize].
+
+    A named tuple of `(codes, uniques)`, so it unpacks like pandas:
+    `codes, uniques = series.factorize()`.
 
     Warning:
         This functionality is considered **unstable** as it diverges from the polars API.
         It may be changed at any point without it being considered a breaking change.
     """
 
-    codes: Series[IntoSeriesT]
-    uniques: Series[IntoSeriesT]
-
-    def __iter__(self) -> Iterator[Series[IntoSeriesT]]:
-        yield self.codes
-        yield self.uniques
+    __slots__ = ()
 
     @property
     def mapping(self) -> Mapping[Any, int]:
-        """Forward map as a joinable ``(value, code)`` frame; works for any dtype."""
+        """Forward map from each unique value to its code, as a Python dict.
+
+        Intended for low-cardinality data. The unique values must be hashable
+        (e.g. not Struct or List), and the key used for null under
+        `null_policy="encode"` is backend-dependent (`None`, `nan`, or `pd.NA`).
+        """
         return {value: idx for idx, value in enumerate(self.uniques)}

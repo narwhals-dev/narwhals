@@ -448,3 +448,18 @@ def test_factorize_nested_dtype_raises(constructor_eager: ConstructorEager) -> N
         pytest.skip(reason="pandas stores Python lists as object dtype")
     with pytest.raises(InvalidOperationError, match="not supported for nested dtypes"):
         s.factorize()
+
+
+def test_encoded_is_namedtuple(constructor_eager: ConstructorEager) -> None:
+    if "polars" in str(constructor_eager) and polars_lt_v1:
+        pytest.skip(reason=pl_skip_reason)
+
+    s = nw.from_native(constructor_eager({"a": ["b", "a", "b"]}))["a"]
+    result = s.factorize(sort=True)
+    assert isinstance(result, tuple)
+    assert isinstance(result, nw.Encoded)
+    assert len(result) == 2
+    assert result._fields == ("codes", "uniques")
+    assert_equal_series(result[0], [1, 0, 1], name="codes")
+    assert_equal_series(result[1], ["a", "b"], name="uniques")
+    assert result.mapping == {"a": 0, "b": 1}
