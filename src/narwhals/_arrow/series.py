@@ -1143,38 +1143,36 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         )
 
     def factorize(self, *, sort: bool, null_policy: NullPolicy) -> tuple[Self, Self]:
+        original_type = self.native.type
         if len(self.native) == 0:
-            codes = pa.chunked_array([[]], type=pa.int32())
-            uniques = pa.chunked_array([[]]).cast(self.native.type)
+            codes = chunked_array([[]], pa.int32())
+            uniques = chunked_array([[]], original_type)
             return (self._with_native(codes), self._with_native(uniques))
 
         # https://github.com/apache/arrow/issues/33297; input pa.NullArray's don't dictionary_encode properly
-        if pa.types.is_null(self.native.type):
+        if pa.types.is_null(original_type):
+            n = len(self.native)
             match null_policy:
                 case Preserve():
-                    codes, uniques = (
-                        pa.nulls(len(self.native), type=pa.int8()),
-                        pa.nulls(0, type=self.native.type),
-                    )
+                    codes, uniques = pa.nulls(n, pa.int32()), pa.nulls(0, original_type)
                 case Encode():
-                    codes, uniques = (
-                        pa.repeat(0, len(self.native)),
-                        pa.nulls(1, type=self.native.type),
-                    )
+                    codes = pa.repeat(pa.scalar(0, pa.int32()), n)
+                    uniques = pa.nulls(1, original_type)
                 case Sentinel(value):
-                    codes, uniques = (
-                        pa.repeat(value, len(self.native)),
-                        pa.nulls(0, type=self.native.type),
-                    )
+                    codes = pa.repeat(pa.scalar(value, pa.int32()), n)
+                    uniques = pa.nulls(0, original_type)
                 case _:  # pragma: no cover
                     assert_never(null_policy)
 
-            return (self._with_native(codes), self._with_native(uniques))
+            return (
+                self._with_native(chunked_array(codes)),
+                self._with_native(chunked_array(uniques)),
+            )
 
         native = self.native
-        if pa.types.is_dictionary(native.type):
+        if pa.types.is_dictionary(original_type):
             # re-encode if already dict encoded; can't be certain how the original dict encoding was done
-            native = native.cast(native.type.value_type)
+            native = native.cast(original_type.value_type)
 
         null_encoding: Literal["encode", "mask"] = (
             "encode" if (isinstance(null_policy, Encode)) else "mask"
@@ -1185,14 +1183,21 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         uniques, codes = encoded.dictionary, encoded.indices
 
         if sort:
-            uniques = pc.take(uniques, pc.sort_indices(uniques))
-            mapping = pc.index_in(uniques, value_set=uniques)
+            sorted_uniques = pc.take(uniques, pc.sort_indices(uniques))
+            mapping = pc.index_in(uniques, value_set=sorted_uniques)
             codes = pc.take(mapping, codes)
+            uniques = sorted_uniques
 
         if isinstance(null_policy, Sentinel):
-            codes = pc.fill_null(codes, null_policy.value)
+            codes = pc.fill_null(codes, pa.scalar(null_policy.value, pa.int32()))
 
-        return (self._with_native(codes), self._with_native(uniques))
+        if pa.types.is_dictionary(original_type):
+            uniques = uniques.cast(original_type)
+
+        return (
+            self._with_native(chunked_array(codes)),
+            self._with_native(chunked_array(uniques)),
+        )
 
     def __iter__(self) -> Iterator[Any]:
         for x in self.native:

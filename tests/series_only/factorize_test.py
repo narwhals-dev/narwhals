@@ -20,8 +20,8 @@ pl_skip_reason = "replace_strict only available after 1.0"
 NULL_ARGS = [
     NULL_PRESERVE := {"null_policy": "preserve"},
     NULL_ENCODE := {"null_policy": "encode"},
-    NULL_SENTINEL := {"null_policy": "sentinel", "sentinel": -1},
-    NULL_SENTINEL := {"null_policy": "sentinel", "sentinel": -2},
+    NULL_SENTINEL_NEG1 := {"null_policy": "sentinel", "sentinel": -1},
+    NULL_SENTINEL_NEG2 := {"null_policy": "sentinel", "sentinel": -2},
 ]
 
 
@@ -81,28 +81,28 @@ def test_factorize_nonnull(
     [
         ([None], NULL_PRESERVE, []),
         ([None], NULL_ENCODE, [None]),
-        ([None], NULL_SENTINEL, []),
+        ([None], NULL_SENTINEL_NEG2, []),
         ([*"abcabc", None], NULL_PRESERVE, ["a", "b", "c"]),
         ([*"abcabc", None], NULL_ENCODE, ["a", "b", "c", None]),
-        ([*"abcabc", None], NULL_SENTINEL, ["a", "b", "c"]),
+        ([*"abcabc", None], NULL_SENTINEL_NEG2, ["a", "b", "c"]),
         ([1, 2, 3, 2, None], NULL_PRESERVE, [1, 2, 3]),
         ([1, 2, 3, 2, None], NULL_ENCODE, [1, 2, 3, None]),
-        ([1, 2, 3, 2, None], NULL_SENTINEL, [1, 2, 3]),
+        ([1, 2, 3, 2, None], NULL_SENTINEL_NEG2, [1, 2, 3]),
         ([1.1, 2.2, 3.3, 2.2, None], NULL_PRESERVE, [1.1, 2.2, 3.3]),
         ([1.1, 2.2, 3.3, 2.2, None], NULL_ENCODE, [1.1, 2.2, 3.3, None]),
-        ([1.1, 2.2, 3.3, 2.2, None], NULL_SENTINEL, [1.1, 2.2, 3.3]),
+        ([1.1, 2.2, 3.3, 2.2, None], NULL_SENTINEL_NEG2, [1.1, 2.2, 3.3]),
         ([None, None], NULL_PRESERVE, []),
         ([None, None], NULL_ENCODE, [None]),
-        ([None, None], NULL_SENTINEL, []),
+        ([None, None], NULL_SENTINEL_NEG2, []),
         ([*"abcabc", None, None], NULL_PRESERVE, ["a", "b", "c"]),
         ([*"abcabc", None, None], NULL_ENCODE, ["a", "b", "c", None]),
-        ([*"abcabc", None, None], NULL_SENTINEL, ["a", "b", "c"]),
+        ([*"abcabc", None, None], NULL_SENTINEL_NEG2, ["a", "b", "c"]),
         ([1, 2, 3, 2, None, None], NULL_PRESERVE, [1, 2, 3]),
         ([1, 2, 3, 2, None, None], NULL_ENCODE, [1, 2, 3, None]),
-        ([1, 2, 3, 2, None, None], NULL_SENTINEL, [1, 2, 3]),
+        ([1, 2, 3, 2, None, None], NULL_SENTINEL_NEG2, [1, 2, 3]),
         ([1.1, 2.2, 3.3, 2.2, None, None], NULL_PRESERVE, [1.1, 2.2, 3.3]),
         ([1.1, 2.2, 3.3, 2.2, None, None], NULL_ENCODE, [1.1, 2.2, 3.3, None]),
-        ([1.1, 2.2, 3.3, 2.2, None, None], NULL_SENTINEL, [1.1, 2.2, 3.3]),
+        ([1.1, 2.2, 3.3, 2.2, None, None], NULL_SENTINEL_NEG2, [1.1, 2.2, 3.3]),
     ],
 )
 def test_factorize_null(
@@ -135,6 +135,8 @@ def test_factorize_null(
     }
     assert_equal_data(df, reconstructed_values)
     assert uniqs.dtype == df["a"].dtype
+    if "pyarrow_table" in str(constructor_eager):
+        assert codes.dtype == nw.Int32
     assert len(uniqs) == len(expected_unique)
 
     assert codes.dtype.is_integer()
@@ -156,6 +158,9 @@ def test_factorize_null(
         ([*"abcabc"], ["a", "b", "c"], [0, 1, 2, 0, 1, 2]),
         ([1, 2, 3, 2], [1, 2, 3], [0, 1, 2, 1]),
         ([1.1, 2.2, 3.3, 2.2], [1.1, 2.2, 3.3], [0, 1, 2, 1]),
+        ([*"cabca"], ["a", "b", "c"], [2, 0, 1, 2, 0]),
+        ([3, 1, 2, 1], [1, 2, 3], [2, 0, 1, 0]),
+        ([3.3, 1.1, 2.2, 1.1], [1.1, 2.2, 3.3], [2, 0, 1, 0]),
     ],
 )
 @pytest.mark.parametrize("null_policy_args", NULL_ARGS)
@@ -183,30 +188,34 @@ def test_factorize_sort_nonnull(
     [
         ([None], NULL_PRESERVE, [], [None]),
         ([None], NULL_ENCODE, [None], [0]),
-        ([None], NULL_SENTINEL, [], [NULL_SENTINEL["sentinel"]]),
+        ([None], NULL_SENTINEL_NEG2, [], [NULL_SENTINEL_NEG2["sentinel"]]),
         ([*"abcabc", None], NULL_PRESERVE, [*"abc"], [0, 1, 2, 0, 1, 2, None]),
         ([*"abcabc", None], NULL_ENCODE, [*"abc", None], [0, 1, 2, 0, 1, 2, 3]),
         (
             [*"abcabc", None],
-            NULL_SENTINEL,
+            NULL_SENTINEL_NEG2,
             [*"abc"],
-            [0, 1, 2, 0, 1, 2, NULL_SENTINEL["sentinel"]],
+            [0, 1, 2, 0, 1, 2, NULL_SENTINEL_NEG2["sentinel"]],
         ),
         ([10, 11, 12, None], NULL_PRESERVE, [10, 11, 12], [0, 1, 2, None]),
         ([10, 11, 12, None], NULL_ENCODE, [10, 11, 12, None], [0, 1, 2, 3]),
         (
             [10, 11, 12, None],
-            NULL_SENTINEL,
+            NULL_SENTINEL_NEG2,
             [10, 11, 12],
-            [0, 1, 2, NULL_SENTINEL["sentinel"]],
+            [0, 1, 2, NULL_SENTINEL_NEG2["sentinel"]],
         ),
+        ([12, None, 10, 11], NULL_PRESERVE, [10, 11, 12], [2, None, 0, 1]),
+        ([12, None, 10, 11], NULL_ENCODE, [10, 11, 12, None], [2, 3, 0, 1]),
+        ([12, None, 10, 11], NULL_SENTINEL_NEG1, [10, 11, 12], [2, -1, 0, 1]),
+        ([12, None, 10, 11], NULL_SENTINEL_NEG2, [10, 11, 12], [2, -2, 0, 1]),
         ([None, None], NULL_PRESERVE, [], [None, None]),
         ([None, None], NULL_ENCODE, [None], [0, 0]),
         (
             [None, None],
-            NULL_SENTINEL,
+            NULL_SENTINEL_NEG2,
             [],
-            [NULL_SENTINEL["sentinel"], NULL_SENTINEL["sentinel"]],
+            [NULL_SENTINEL_NEG2["sentinel"], NULL_SENTINEL_NEG2["sentinel"]],
         ),
         (
             [*"abcabc", None, None],
@@ -217,17 +226,26 @@ def test_factorize_sort_nonnull(
         ([*"abcabc", None, None], NULL_ENCODE, [*"abc", None], [0, 1, 2, 0, 1, 2, 3, 3]),
         (
             [*"abcabc", None, None],
-            NULL_SENTINEL,
+            NULL_SENTINEL_NEG2,
             [*"abc"],
-            [0, 1, 2, 0, 1, 2, NULL_SENTINEL["sentinel"], NULL_SENTINEL["sentinel"]],
+            [
+                0,
+                1,
+                2,
+                0,
+                1,
+                2,
+                NULL_SENTINEL_NEG2["sentinel"],
+                NULL_SENTINEL_NEG2["sentinel"],
+            ],
         ),
         ([10, 11, 12, None, None], NULL_PRESERVE, [10, 11, 12], [0, 1, 2, None, None]),
         ([10, 11, 12, None, None], NULL_ENCODE, [10, 11, 12, None], [0, 1, 2, 3, 3]),
         (
             [10, 11, 12, None, None],
-            NULL_SENTINEL,
+            NULL_SENTINEL_NEG2,
             [10, 11, 12],
-            [0, 1, 2, NULL_SENTINEL["sentinel"], NULL_SENTINEL["sentinel"]],
+            [0, 1, 2, NULL_SENTINEL_NEG2["sentinel"], NULL_SENTINEL_NEG2["sentinel"]],
         ),
     ],
 )
@@ -274,7 +292,7 @@ def test_factorize_sort_null(
         ),
         (
             [1.1, 2.2, 1.1, float("nan")],
-            NULL_SENTINEL,
+            NULL_SENTINEL_NEG2,
             [1.1, 2.2, float("nan")],
             [1.1, 2.2],
         ),
@@ -292,7 +310,7 @@ def test_factorize_sort_null(
         ),
         (
             [1.1, 2.2, 1.1, float("nan"), None],
-            NULL_SENTINEL,
+            NULL_SENTINEL_NEG2,
             [1.1, 2.2, float("nan")],
             [1.1, 2.2],
         ),
@@ -345,6 +363,7 @@ def test_factorize_categoricals(
 
     reconstructed_values = {"a": [uniqs[i] if i >= 0 else None for i in codes]}
     assert_equal_data(df, reconstructed_values)
+    assert uniqs.dtype == nw.Categorical
     assert len(uniqs) == len(expected_unique)
 
     assert codes.dtype.is_integer()
