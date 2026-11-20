@@ -7,6 +7,7 @@ import pytest
 from packaging.version import Version as PkgVersion
 
 import narwhals as nw
+from narwhals.exceptions import InvalidOperationError
 from tests.utils import (
     POLARS_VERSION,
     ConstructorEager,
@@ -380,32 +381,31 @@ def test_factorize_categoricals(
     assert [*encoded_result.mapping.values()] == [*range(len(encoded_result.uniques))]
 
 
-def test_factorize_sentinel_policy_w_no_sentinel_arg() -> None:
-    pytest.importorskip("polars")
-    import polars as pl
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        (
+            {"null_policy": "sentinel"},
+            "Must supply `sentinel` when null_policy='sentinel'",
+        ),
+        (
+            {"null_policy": "preserve", "sentinel": -1},
+            "Argument `sentinel` is ignored when null_policy='preserve'",
+        ),
+        ({"null_policy": "drop"}, "`null_policy` must be one of"),
+        *(
+            ({"null_policy": "sentinel", "sentinel": bad}, "`sentinel` must be")
+            for bad in (0, 1, True, -2.5, 2**40, -(2**63) - 1, None, "-1")
+        ),
+    ],
+)
+def test_factorize_invalid_args(kwargs: dict[str, Any], match: str) -> None:
+    pytest.importorskip("pyarrow")
+    import pyarrow as pa
 
-    if polars_lt_v1:
-        pytest.skip(reason=pl_skip_reason)
-
-    s = nw.from_native(pl.Series("a", ["x", "y", "z"]), series_only=True)
-    with pytest.raises(
-        TypeError, match="Must supply `sentinel` when null_policy='sentinel'"
-    ):
-        s.factorize(null_policy="sentinel")
-
-
-def test_factorize_non_sentinel_policy_w_sentinel_arg() -> None:
-    pytest.importorskip("polars")
-    import polars as pl
-
-    if polars_lt_v1:
-        pytest.skip(reason=pl_skip_reason)
-
-    s = nw.from_native(pl.Series("a", ["x", "y", "z"]), series_only=True)
-    with pytest.raises(
-        TypeError, match="Argument `sentinel` is ignored when null_policy="
-    ):
-        s.factorize(null_policy="preserve", sentinel=-1)
+    s = nw.from_native(pa.chunked_array([["x", None, "z"]]), series_only=True)
+    with pytest.raises(ValueError, match=match):
+        s.factorize(**kwargs)
 
 
 @pytest.mark.parametrize("dtype", ["object", "large_string[pyarrow]"])
@@ -422,3 +422,29 @@ def test_factorize_preserves_pandas_index(
     s = nw.from_native(native, series_only=True)
     codes, _ = s.factorize(**null_policy_args)
     pd.testing.assert_index_equal(codes.to_native().index, index)
+
+
+@pytest.mark.parametrize("sort", [True, False])
+@pytest.mark.parametrize("as_numpy", [True, False])
+@pytest.mark.parametrize("sentinel", [-3, -(2**63)])
+def test_factorize_sentinel_values(
+    constructor_eager: ConstructorEager, *, sort: bool, as_numpy: bool, sentinel: int
+) -> None:
+    if "polars" in str(constructor_eager) and polars_lt_v1:
+        pytest.skip(reason=pl_skip_reason)
+    np = pytest.importorskip("numpy")
+
+    value = np.int64(sentinel) if as_numpy else sentinel
+    s = nw.from_native(constructor_eager({"a": ["b", None, "a"]}))["a"]
+    codes, _ = s.factorize(sort=sort, null_policy="sentinel", sentinel=value)
+    expected = [1, sentinel, 0] if sort else [0, sentinel, 1]
+    assert_equal_series(codes, expected, name="codes")
+    assert codes.dtype == nw.Int64
+
+
+def test_factorize_nested_dtype_raises(constructor_eager: ConstructorEager) -> None:
+    s = nw.from_native(constructor_eager({"a": [[1], [2], [1]]}))["a"]
+    if not s.dtype.is_nested():
+        pytest.skip(reason="pandas stores Python lists as object dtype")
+    with pytest.raises(InvalidOperationError, match="not supported for nested dtypes"):
+        s.factorize()

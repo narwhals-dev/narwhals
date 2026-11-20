@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import math
+import numbers
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal, cast, overload
 
 from narwhals._expression_parsing import ExprKind, ExprNode
 from narwhals._typing import Encode, Preserve, Sentinel
-from narwhals._typing_compat import assert_never
 from narwhals._utils import (
     NO_DEFAULT,
     Implementation,
@@ -56,7 +56,13 @@ if TYPE_CHECKING:
 
     from narwhals._compliant import CompliantSeries
     from narwhals._translate import IntoArrowSeries
-    from narwhals._typing import EagerAllowed, IntoBackend, NoDefault, PluginName
+    from narwhals._typing import (
+        EagerAllowed,
+        IntoBackend,
+        NoDefault,
+        NullPolicy,
+        PluginName,
+    )
     from narwhals.dataframe import DataFrame, MultiIndexSelector
     from narwhals.dtypes import DType
     from narwhals.typing import (
@@ -3082,7 +3088,7 @@ class Series(Generic[IntoSeriesT]):
         *,
         sort: bool = False,
         null_policy: NullPolicyLiteral = "preserve",
-        sentinel: Any | NoDefault = NO_DEFAULT,
+        sentinel: int | NoDefault = NO_DEFAULT,
     ) -> Encoded[IntoSeriesT]:
         """Encode values as integer codes and unique values.
 
@@ -3102,8 +3108,9 @@ class Series(Generic[IntoSeriesT]):
                     in the unique values, and their codes index that null value.
                 "sentinel": Replace null values in the returned codes with ``sentinel``.
                     Null values are not included in the unique values.
-            sentinel: The value placed into the returned codes when specifying
-                ``null_policy='sentinel'``
+            sentinel: The negative integer placed into the returned codes when
+                specifying ``null_policy='sentinel'``. Must be in the range
+                ``[-2**63, -1]`` so that it cannot collide with a valid code.
 
         Returns:
             codes: An integer series where each value represents the index
@@ -3142,21 +3149,35 @@ class Series(Generic[IntoSeriesT]):
             |]                      |
             └───────────────────────┘
         """
-        if null_policy == "sentinel" and sentinel is NO_DEFAULT:
-            msg = "Must supply `sentinel` when null_policy='sentinel'"
-            raise TypeError(msg)
-        if null_policy != "sentinel" and sentinel is not NO_DEFAULT:
-            msg = f"Argument `sentinel` is ignored when null_policy='{null_policy}'"
-            raise TypeError(msg)
+        if self.dtype.is_nested():
+            msg = f"`factorize` is not supported for nested dtypes, found {self.dtype}"
+            raise InvalidOperationError(msg)
 
-        if null_policy == "preserve":
+        policy: NullPolicy
+        if null_policy == "sentinel":
+            if sentinel is NO_DEFAULT:
+                msg = "Must supply `sentinel` when null_policy='sentinel'"
+                raise ValueError(msg)
+            if (
+                isinstance(sentinel, bool)
+                or not isinstance(sentinel, numbers.Integral)
+                or not (-(2**63) <= sentinel < 0)
+            ):
+                msg = (
+                    f"`sentinel` must be a negative integer >= -2**63, found {sentinel!r}"
+                )
+                raise ValueError(msg)
+            policy = Sentinel(int(sentinel))
+        elif sentinel is not NO_DEFAULT:
+            msg = f"Argument `sentinel` is ignored when null_policy={null_policy!r}"
+            raise ValueError(msg)
+        elif null_policy == "preserve":
             policy = Preserve()
         elif null_policy == "encode":
             policy = Encode()
-        elif null_policy == "sentinel":
-            policy = Sentinel(sentinel)
         else:
-            assert_never(null_policy)
+            msg = f"`null_policy` must be one of {{'preserve', 'encode', 'sentinel'}}, found {null_policy!r}"
+            raise ValueError(msg)
 
         codes, uniques = self._compliant_series.factorize(null_policy=policy, sort=sort)
         return Encoded(
