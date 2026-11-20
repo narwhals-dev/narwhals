@@ -4,6 +4,7 @@ from datetime import date, datetime
 from typing import Any
 
 import pytest
+from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 from tests.utils import (
@@ -13,7 +14,7 @@ from tests.utils import (
     assert_equal_series,
 )
 
-polars_lt_v1 = POLARS_VERSION < (1, 0, 0)
+polars_lt_v1 = POLARS_VERSION < PkgVersion("1.0.0")
 pl_skip_reason = "replace_strict only available after 1.0"
 
 NULL_ARGS = [
