@@ -15,8 +15,21 @@ from tests.utils import (
     assert_equal_series,
 )
 
-polars_lt_v1 = POLARS_VERSION < PkgVersion("1.0.0")
-pl_skip_reason = "replace_strict only available after 1.0"
+
+def factorize_frame(constructor: ConstructorEager, values: Any) -> nw.DataFrame[Any]:
+    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.0.0"):
+        pytest.skip(reason="replace_strict only available after 1.0")
+    if (
+        constructor.__name__ == "pandas_constructor"
+        and len(values) > 0
+        and all(v is None for v in values)
+    ):
+        import pandas as pd
+
+        # pandas would otherwise infer `object` for an all-None column
+        values = pd.Series(values, dtype=float)
+    return nw.from_native(constructor({"a": values}), eager_only=True)
+
 
 NULL_ARGS = [
     NULL_PRESERVE := {"null_policy": "preserve"},
@@ -51,11 +64,7 @@ def test_factorize_nonnull(
     null_policy_args: dict[str, Any],
     expected_unique: list[Any],
 ) -> None:
-    if "polars" in str(constructor_eager) and polars_lt_v1:
-        pytest.skip(reason=pl_skip_reason)
-
-    df_native = constructor_eager({"a": values})
-    df = nw.from_native(df_native)
+    df = factorize_frame(constructor_eager, values)
     encoded_result = df["a"].factorize(**null_policy_args)
     codes, uniqs = encoded_result
 
@@ -113,18 +122,7 @@ def test_factorize_null(
     null_policy_args: dict[str, Any],
     expected_unique: list[Any],
 ) -> None:
-    if "polars" in str(constructor_eager) and polars_lt_v1:
-        pytest.skip(reason=pl_skip_reason)
-
-    if constructor_eager.__name__ == "pandas_constructor" and all(
-        v is None for v in values
-    ):
-        import pandas as pd
-
-        df_native = constructor_eager({"a": pd.Series(values, dtype=float)})
-    else:
-        df_native = constructor_eager({"a": values})
-    df = nw.from_native(df_native)
+    df = factorize_frame(constructor_eager, values)
     encoded_result = df["a"].factorize(**null_policy_args)
     codes, uniqs = encoded_result
 
@@ -172,11 +170,7 @@ def test_factorize_sort_nonnull(
     expected_uniqs: list[Any],
     expected_codes: list[int],
 ) -> None:
-    if "polars" in str(constructor_eager) and polars_lt_v1:
-        pytest.skip(reason=pl_skip_reason)
-
-    df_native = constructor_eager({"a": values})
-    df = nw.from_native(df_native)
+    df = factorize_frame(constructor_eager, values)
     codes, uniqs = df["a"].factorize(sort=True, **null_policy_args)
 
     assert_equal_series(uniqs, expected_uniqs, name="uniques")
@@ -258,18 +252,7 @@ def test_factorize_sort_null(
     expected_uniqs: list[Any],
     expected_codes: list[int],
 ) -> None:
-    if "polars" in str(constructor_eager) and polars_lt_v1:
-        pytest.skip(reason=pl_skip_reason)
-
-    if constructor_eager.__name__ == "pandas_constructor" and all(
-        v is None for v in values
-    ):
-        import pandas as pd
-
-        df_native = constructor_eager({"a": pd.Series(values, dtype=float)})
-    else:
-        df_native = constructor_eager({"a": values})
-    df = nw.from_native(df_native)
+    df = factorize_frame(constructor_eager, values)
     codes, uniqs = df["a"].factorize(sort=True, **null_policy_args)
 
     assert_equal_series(uniqs, expected_uniqs, name="uniques")
@@ -326,14 +309,10 @@ def test_factorize_nan_semantics(
     expected_unique: list[Any],
     expected_unique_pandas: list[Any],
 ) -> None:
-    if "polars" in str(constructor_eager) and polars_lt_v1:
-        pytest.skip(reason=pl_skip_reason)
-
     is_pandas_backend = any(x in str(constructor_eager) for x in ("pandas", "modin"))
     expected = expected_unique_pandas if is_pandas_backend else expected_unique
 
-    df_native = constructor_eager({"a": values})
-    df = nw.from_native(df_native)
+    df = factorize_frame(constructor_eager, values)
 
     result = df["a"].factorize(sort=True, **null_policy_args)
     assert_equal_series(result.uniques, expected, name="uniques")
@@ -348,18 +327,16 @@ def test_factorize_categoricals(
     expected_unique: list[Any],
     null_policy_args: dict[str, Any],
 ) -> None:
-    if "polars" in str(constructor_eager) and polars_lt_v1:
-        pytest.skip(reason=pl_skip_reason)
-
+    native_values: Any = values
     if "pyarrow_table" in str(constructor_eager):
         import pyarrow as pa
         import pyarrow.compute as pc
 
-        df_native = constructor_eager({"a": pc.dictionary_encode(pa.array(values))})
-    else:
-        df_native = constructor_eager({"a": values})
+        native_values = pc.dictionary_encode(pa.array(values))
 
-    df = nw.from_native(df_native).select(nw.col("a").cast(nw.Categorical))
+    df = factorize_frame(constructor_eager, native_values).select(
+        nw.col("a").cast(nw.Categorical)
+    )
     encoded_result = df["a"].factorize(**null_policy_args)
     codes, uniqs = encoded_result
 
@@ -445,10 +422,7 @@ def test_factorize_preserves_pandas_index(
 def test_factorize_sentinel_values(
     constructor_eager: ConstructorEager, *, sort: bool, sentinel: int
 ) -> None:
-    if "polars" in str(constructor_eager) and polars_lt_v1:
-        pytest.skip(reason=pl_skip_reason)
-
-    s = nw.from_native(constructor_eager({"a": ["b", None, "a"]}))["a"]
+    s = factorize_frame(constructor_eager, ["b", None, "a"])["a"]
     codes, _ = s.factorize(sort=sort, null_policy="sentinel", sentinel=sentinel)
     expected = [1, sentinel, 0] if sort else [0, sentinel, 1]
     assert_equal_series(codes, expected, name="codes")
@@ -464,10 +438,7 @@ def test_factorize_nested_dtype_raises(constructor_eager: ConstructorEager) -> N
 
 
 def test_encoded_is_namedtuple(constructor_eager: ConstructorEager) -> None:
-    if "polars" in str(constructor_eager) and polars_lt_v1:
-        pytest.skip(reason=pl_skip_reason)
-
-    s = nw.from_native(constructor_eager({"a": ["b", "a", "b"]}))["a"]
+    s = factorize_frame(constructor_eager, ["b", "a", "b"])["a"]
     result = s.factorize(sort=True)
     assert isinstance(result, tuple)
     assert isinstance(result, nw.Encoded)
