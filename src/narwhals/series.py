@@ -3172,10 +3172,6 @@ class Series(Generic[IntoSeriesT]):
             |]                      |
             └───────────────────────┘
         """
-        if self.dtype.is_nested():
-            msg = f"`factorize` is not supported for nested dtypes, found {self.dtype}"
-            raise InvalidOperationError(msg)
-
         policy: NullPolicy
         if null_policy == "sentinel":
             if sentinel is NO_DEFAULT:
@@ -3200,6 +3196,10 @@ class Series(Generic[IntoSeriesT]):
         else:
             msg = f"`null_policy` must be one of {{'preserve', 'encode', 'sentinel'}}, found {null_policy!r}"
             raise ValueError(msg)
+
+        if self.dtype.is_nested():
+            msg = f"`factorize` is not supported for nested dtypes, found {self.dtype}"
+            raise InvalidOperationError(msg)
 
         codes, uniques = self._compliant_series.factorize(null_policy=policy, sort=sort)
         return Encoded(

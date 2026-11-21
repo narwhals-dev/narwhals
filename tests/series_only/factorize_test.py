@@ -435,6 +435,8 @@ def test_factorize_nested_dtype_raises(constructor_eager: ConstructorEager) -> N
         pytest.skip(reason="pandas stores Python lists as object dtype")
     with pytest.raises(InvalidOperationError, match="not supported for nested dtypes"):
         s.factorize()
+    with pytest.raises(ValueError, match="`null_policy` must be one of"):
+        s.factorize(null_policy="drop")  # type: ignore[arg-type]
 
 
 def test_encoded_is_namedtuple(constructor_eager: ConstructorEager) -> None:
