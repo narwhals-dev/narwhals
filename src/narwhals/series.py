@@ -3108,25 +3108,37 @@ class Series(Generic[IntoSeriesT]):
             This functionality is considered **unstable** as it diverges from the polars API.
             It may be changed at any point without it being considered a breaking change.
 
+        Notes:
+            - NaN is treated as a regular value and kept in the unique values, except
+                for pandas-like backends, which cannot distinguish NaN from null and
+                handle it according to `null_policy`.
+            - With `sort=True`, the sort order of Categorical unique values is
+                backend-dependent: some backends sort by category order, others
+                lexically.
+
         Arguments:
             sort: Whether to sort the unique values before assigning codes.
                 If `False`, the order of the unique values (and therefore the codes)
                 is backend-dependent and not guaranteed to be stable across runs.
-            null_policy:
-                "preserve": Preserve null values in the returned codes. Null values are
-                    not included in the unique values.
-                "encode": Encode null values as a unique value. Null values are included
-                    in the unique values, and their codes index that null value.
-                "sentinel": Replace null values in the returned codes with ``sentinel``.
-                    Null values are not included in the unique values.
+            null_policy: How null values are handled (default is 'preserve').
+
+                - *"preserve"*: Keep nulls as null in the returned codes. Nulls are not
+                    included in the unique values.
+                - *"encode"*: Treat null as a regular value. Null is included in the
+                    unique values, and its code indexes that null value.
+                - *"sentinel"*: Replace nulls in the returned codes with `sentinel`.
+                    Nulls are not included in the unique values.
+
             sentinel: The negative integer placed into the returned codes when
-                specifying ``null_policy='sentinel'``. Must be in the range
-                ``[-2**63, -1]`` so that it cannot collide with a valid code.
+                specifying `null_policy="sentinel"`. Must be in the range
+                `[-2**63, -1]` so that it cannot collide with a valid code.
 
         Returns:
-            codes: An integer series where each value represents the index
-                of the corresponding value in `uniques`.
-            uniques: A series containing the unique values.
+            An [`Encoded`][narwhals.series.Encoded] named tuple of `(codes, uniques)`:
+
+            - *codes*: An Int64 series where each value is the index of the
+                corresponding value in `uniques`.
+            - *uniques*: A series of the unique values, with the same dtype as the input.
 
         Examples:
             >>> import polars as pl
