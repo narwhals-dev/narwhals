@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import pytest
-
 import narwhals as nw
 from tests.utils import Constructor, assert_equal_data
 
@@ -9,16 +7,17 @@ from tests.utils import Constructor, assert_equal_data
 def test_meanh(constructor: Constructor) -> None:
     data = {"a": [1, 3, None, None], "b": [4, None, 6, None]}
     df = nw.from_native(constructor(data))
-    result = df.select(horizontal_mean=nw.mean_horizontal(nw.col("a"), nw.col("b")))
-    expected = {"horizontal_mean": [2.5, 3.0, 6.0, None]}
+    mean = nw.mean_horizontal(nw.col("a"), nw.col("b"))
+    # `assert_equal_data` treats NaN and None as equal, so check `is_null` explicitly
+    result = df.select(horizontal_mean=mean, is_null=mean.is_null())
+    expected = {
+        "horizontal_mean": [2.5, 3.0, 6.0, None],
+        "is_null": [False, False, False, True],
+    }
     assert_equal_data(result, expected)
 
 
-def test_meanh_with_literal(
-    constructor: Constructor, request: pytest.FixtureRequest
-) -> None:
-    if "dask" in str(constructor):
-        request.applymarker(pytest.mark.xfail)
+def test_meanh_with_literal(constructor: Constructor) -> None:
     data = {"a": [1, 3, None, None], "b": [4, None, 6, None]}
     df = nw.from_native(constructor(data))
     result = df.select(horizontal_mean=nw.mean_horizontal(nw.lit(1), "a", nw.col("b")))

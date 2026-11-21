@@ -12,16 +12,25 @@ from narwhals._polars.utils import (
     PolarsCatNamespace,
     PolarsDateTimeNamespace,
     PolarsListNamespace,
+    PolarsMapNamespace,
     PolarsStringNamespace,
     PolarsStructNamespace,
     catch_polars_exception,
     extract_args_kwargs,
     extract_native,
     narwhals_to_native_dtype,
+    native_get_categories,
     native_to_narwhals_dtype,
 )
-from narwhals._utils import NO_DEFAULT, Implementation, requires
+from narwhals._utils import (
+    NO_DEFAULT,
+    Implementation,
+    _into_arrow_chunked_array,
+    floor_mod,
+    requires,
+)
 from narwhals.dependencies import is_numpy_array_1d, is_pandas_index
+from narwhals.exceptions import ComputeError, ShapeError
 from narwhals.typing import Preserve, Sentinel
 
 if TYPE_CHECKING:
@@ -35,6 +44,7 @@ if TYPE_CHECKING:
 
     from narwhals._polars.dataframe import Method, PolarsDataFrame
     from narwhals._polars.namespace import PolarsNamespace
+    from narwhals._translate import IntoArrowSeries
     from narwhals._typing import NoDefault
     from narwhals._utils import Version, _LimitedContext
     from narwhals.dtypes import DType
@@ -63,7 +73,6 @@ INHERITED_METHODS = frozenset(
         "__floordiv__",
         "__invert__",
         "__iter__",
-        "__mod__",
         "__mul__",
         "__neg__",
         "__or__",
@@ -71,13 +80,14 @@ INHERITED_METHODS = frozenset(
         "__radd__",
         "__rand__",
         "__rfloordiv__",
-        "__rmod__",
         "__rmul__",
         "__ror__",
         "__rsub__",
         "__rtruediv__",
+        "__rxor__",
         "__sub__",
         "__truediv__",
+        "__xor__",
         "abs",
         "all",
         "any",
@@ -218,6 +228,15 @@ class PolarsSeries:
         native = pl.Series(data if is_numpy_array_1d(data) else [data])
         return cls.from_native(native, context=context)
 
+    @classmethod
+    def from_arrow(cls, data: IntoArrowSeries, /, *, context: _LimitedContext) -> Self:
+        if BACKEND_VERSION >= (1, 3):
+            native = pl.Series(data)
+        else:
+            ca = _into_arrow_chunked_array(data, context)
+            native = cast("pl.Series", pl.from_arrow(ca))
+        return cls.from_native(native, context=context)
+
     def to_narwhals(self) -> Series[pl.Series]:
         return self._version.series(self, level="full")
 
@@ -269,6 +288,24 @@ class PolarsSeries:
                 .get_column(name)
             )
         return self._with_native(self.native.__rfloordiv__(extract_native(other)))
+
+    def __mod__(self, other: Any) -> PolarsSeries:
+        rhs = cast("pl.Series", extract_native(other))
+        native = (
+            floor_mod(self.native, rhs)
+            if BACKEND_VERSION < (0, 20, 8)
+            else self.native.__mod__(rhs)
+        )
+        return self._with_native(native)
+
+    def __rmod__(self, other: Any) -> PolarsSeries:
+        lhs = cast("pl.Series", extract_native(other))
+        native = (
+            floor_mod(lhs, self.native)
+            if BACKEND_VERSION < (0, 20, 8)
+            else self.native.__rmod__(lhs)
+        )
+        return self._with_native(native)
 
     @property
     def name(self) -> str:
@@ -508,6 +545,14 @@ class PolarsSeries:
         return self._with_native(result)
 
     def scatter(self, indices: Self, values: Self) -> Self:
+        n_values, n_indices = len(values.native), len(indices.native)
+        if n_values not in {1, n_indices}:
+            # Polars silently ignores extra values: https://github.com/pola-rs/polars/issues/30713
+            msg = f"Expected object of length {n_indices}, got length: {n_values}"
+            raise ShapeError(msg)
+        if indices.native.null_count():
+            msg = "Index values should not be null"
+            raise ComputeError(msg)
         s = self.native.clone().scatter(indices.native, values.native)
         return self._with_native(s)
 
@@ -719,25 +764,25 @@ class PolarsSeries:
     __floordiv__: Method[Self]
     __invert__: Method[Self]
     __iter__: Method[Iterator[Any]]
-    __mod__: Method[Self]
     __mul__: Method[Self]
     __neg__: Method[Self]
     __or__: Method[Self]
     __pow__: Method[Self]
     __radd__: Method[Self]
     __rand__: Method[Self]
-    __rmod__: Method[Self]
     __rmul__: Method[Self]
     __ror__: Method[Self]
     __rsub__: Method[Self]
     __rtruediv__: Method[Self]
+    __rxor__: Method[Self]
     __sub__: Method[Self]
     __truediv__: Method[Self]
+    __xor__: Method[Self]
     abs: Method[Self]
     all: Method[bool]
     any: Method[bool]
-    arg_max: Method[int]
-    arg_min: Method[int]
+    arg_max: Method[int | None]
+    arg_min: Method[int | None]
     arg_true: Method[Self]
     ceil: Method[Self]
     count: Method[int]
@@ -796,6 +841,10 @@ class PolarsSeries:
     def list(self) -> PolarsSeriesListNamespace:
         return PolarsSeriesListNamespace(self)
 
+    @property
+    def map(self) -> PolarsSeriesMapNamespace:
+        return PolarsSeriesMapNamespace(self)
+
 
 class PolarsSeriesNamespace(PolarsAnyNamespace[PolarsSeries, pl.Series]):
     def __init__(self, series: PolarsSeries) -> None:
@@ -838,6 +887,15 @@ class PolarsSeriesStringNamespace(
         ns = self.__narwhals_namespace__()
         return self.to_frame().select(ns.col(name).str.zfill(width)).get_column(name)
 
+    def slice(self, offset: int, length: int | None) -> PolarsSeries:
+        name = self.name
+        ns = self.__narwhals_namespace__()
+        return (
+            self.to_frame()
+            .select(ns.col(name).str.slice(offset, length))
+            .get_column(name)
+        )
+
     def replace(
         self, value: PolarsSeries, pattern: str, *, literal: bool, n: int
     ) -> PolarsSeries:
@@ -873,7 +931,9 @@ class PolarsSeriesStringNamespace(
 
 class PolarsSeriesCatNamespace(
     PolarsSeriesNamespace, PolarsCatNamespace[PolarsSeries, pl.Series]
-): ...
+):
+    def get_categories(self) -> PolarsSeries:
+        return self.compliant._with_native(native_get_categories(self.native))
 
 
 class PolarsSeriesListNamespace(
@@ -888,6 +948,11 @@ class PolarsSeriesListNamespace(
         name = self.name
         ns = self.__narwhals_namespace__()
         return self.to_frame().select(ns.col(name).list.contains(item)).get_column(name)
+
+
+class PolarsSeriesMapNamespace(
+    PolarsSeriesNamespace, PolarsMapNamespace[PolarsSeries, pl.Series]
+): ...
 
 
 class PolarsSeriesStructNamespace(

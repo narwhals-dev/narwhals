@@ -7,6 +7,7 @@ import ibis
 
 from narwhals._ibis.expr_dt import IbisExprDateTimeNamespace
 from narwhals._ibis.expr_list import IbisExprListNamespace
+from narwhals._ibis.expr_map import IbisExprMapNamespace
 from narwhals._ibis.expr_str import IbisExprStringNamespace
 from narwhals._ibis.expr_struct import IbisExprStructNamespace
 from narwhals._ibis.utils import (
@@ -25,6 +26,7 @@ from narwhals._utils import (
     Implementation,
     Version,
     extend_bool,
+    floor_mod,
     not_implemented,
 )
 
@@ -54,6 +56,22 @@ if TYPE_CHECKING:
 
 class IbisExpr(SQLExpr["IbisLazyFrame", "ir.Value"]):
     _implementation = Implementation.IBIS
+
+    def __mod__(self, other: Self) -> Self:
+        def _mod(expr: ir.Value, other: ir.Value) -> ir.Value:
+            return floor_mod(
+                cast("ir.NumericValue", expr), cast("ir.NumericValue", other)
+            )
+
+        return self._with_binary(_mod, other)
+
+    def __rmod__(self, other: Self) -> Self:
+        def _rmod(expr: ir.Value, other: ir.Value) -> ir.Value:
+            return floor_mod(
+                cast("ir.NumericValue", other), cast("ir.NumericValue", expr)
+            )
+
+        return self._with_binary(_rmod, other).alias("literal")
 
     def __init__(
         self,
@@ -132,6 +150,12 @@ class IbisExpr(SQLExpr["IbisLazyFrame", "ir.Value"]):
         expr = cast("ir.Column", expr)
         return expr.arbitrary() if ignore_nulls else expr.first(include_null=True)
 
+    def _singleton_list(self, expr: ir.Value) -> ir.Value:
+        return ibis.array([expr])
+
+    def _list_first(self, expr: ir.Value) -> ir.Value:
+        return cast("ir.ArrayValue", expr)[0]
+
     def __narwhals_namespace__(self) -> IbisNamespace:  # pragma: no cover
         from narwhals._ibis.namespace import IbisNamespace
 
@@ -202,7 +226,7 @@ class IbisExpr(SQLExpr["IbisLazyFrame", "ir.Value"]):
 
     @classmethod
     def _alias_native(cls, expr: ExprT, name: str, /) -> ExprT:
-        return cast("ExprT", expr.name(name))
+        return expr.name(name)
 
     def __invert__(self) -> Self:
         invert = cast("Callable[..., ir.Value]", operator.invert)
@@ -327,7 +351,7 @@ class IbisExpr(SQLExpr["IbisLazyFrame", "ir.Value"]):
             elif method == "average":
                 partition = ibis.window(group_by=[expr])
                 cnt = expr.count().over(partition)
-                avg = cast("ir.NumericValue", (cnt - lit(1)) / lit(2.0))
+                avg = (cnt - lit(1)) / lit(2.0)
                 rank_ = rank_ + avg
 
             return ibis.cases((expr.notnull(), rank_))
@@ -394,6 +418,10 @@ class IbisExpr(SQLExpr["IbisLazyFrame", "ir.Value"]):
     @property
     def list(self) -> IbisExprListNamespace:
         return IbisExprListNamespace(self)
+
+    @property
+    def map(self) -> IbisExprMapNamespace:
+        return IbisExprMapNamespace(self)
 
     @property
     def struct(self) -> IbisExprStructNamespace:

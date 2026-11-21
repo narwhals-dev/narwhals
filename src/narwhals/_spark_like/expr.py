@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
 
 from narwhals._spark_like.expr_dt import SparkLikeExprDateTimeNamespace
 from narwhals._spark_like.expr_list import SparkLikeExprListNamespace
+from narwhals._spark_like.expr_map import SparkLikeExprMapNamespace
 from narwhals._spark_like.expr_str import SparkLikeExprStringNamespace
 from narwhals._spark_like.expr_struct import SparkLikeExprStructNamespace
 from narwhals._spark_like.utils import (
@@ -15,7 +16,7 @@ from narwhals._spark_like.utils import (
     true_divide,
 )
 from narwhals._sql.expr import SQLExpr
-from narwhals._utils import NO_DEFAULT, Implementation, Version, extend_bool
+from narwhals._utils import NO_DEFAULT, Implementation, Version, extend_bool, floor_mod
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -113,6 +114,12 @@ class SparkLikeExpr(SQLExpr["SparkLikeLazyFrame", "Column"]):
 
     def _any_value(self, expr: Column, *, ignore_nulls: bool) -> Column:
         return self._F.any_value(expr, ignoreNulls=ignore_nulls)
+
+    def _singleton_list(self, expr: Column) -> Column:
+        return self._F.array(expr)
+
+    def _list_first(self, expr: Column) -> Column:
+        return expr.getItem(0)
 
     def broadcast(self) -> Self:
         return self.over([self._F.lit(1)], [])
@@ -230,6 +237,15 @@ class SparkLikeExpr(SQLExpr["SparkLikeLazyFrame", "Column"]):
             ).otherwise(F.lit(None))
 
         return self._with_binary(_floordiv, other)
+
+    def __mod__(self, other: Self) -> Self:
+        return self._with_binary(floor_mod, other)
+
+    def __rmod__(self, other: Self) -> Self:
+        def _rmod(expr: Column, other: Column) -> Column:
+            return floor_mod(other, expr)
+
+        return self._with_binary(_rmod, other).alias("literal")
 
     def __rfloordiv__(self, other: Self) -> Self:
         def _rfloordiv(expr: Column, other: Column) -> Column:
@@ -426,6 +442,10 @@ class SparkLikeExpr(SQLExpr["SparkLikeLazyFrame", "Column"]):
     @property
     def list(self) -> SparkLikeExprListNamespace:
         return SparkLikeExprListNamespace(self)
+
+    @property
+    def map(self) -> SparkLikeExprMapNamespace:
+        return SparkLikeExprMapNamespace(self)
 
     @property
     def struct(self) -> SparkLikeExprStructNamespace:

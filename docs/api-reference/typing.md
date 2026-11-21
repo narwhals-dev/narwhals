@@ -21,10 +21,14 @@ Narwhals comes fully statically typed. In addition to `nw.DataFrame`, `nw.Expr`,
         - Backend
         - EagerAllowed
         - LazyAllowed
+        - NoDefault
         - IntoDType
         - IntoSchema
         - SizeUnit
         - TimeUnit
+        - FileSource
+        - NormalizedPath
+        - NormalizedSource
         - AsofJoinStrategy
         - ClosedInterval
         - ConcatMethod

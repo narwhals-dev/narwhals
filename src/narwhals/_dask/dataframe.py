@@ -4,12 +4,11 @@ from typing import TYPE_CHECKING, Any
 
 import dask.dataframe as dd
 
-from narwhals._dask.utils import add_row_index, evaluate_exprs
+from narwhals._dask.utils import add_row_index, evaluate_exprs, narwhals_to_native_dtype
 from narwhals._pandas_like.utils import native_to_narwhals_dtype, select_columns_by_name
 from narwhals._typing_compat import assert_never
 from narwhals._utils import (
     Implementation,
-    ValidateBackendVersion,
     _remap_full_join_keys,
     check_column_names_are_unique,
     check_columns_exist,
@@ -39,7 +38,12 @@ if TYPE_CHECKING:
     from narwhals.dataframe import LazyFrame
     from narwhals.dtypes import DType
     from narwhals.exceptions import ColumnNotFoundError
-    from narwhals.typing import AsofJoinStrategy, JoinStrategy, UniqueKeepStrategy
+    from narwhals.typing import (
+        AsofJoinStrategy,
+        IntoDType,
+        JoinStrategy,
+        UniqueKeepStrategy,
+    )
 
 Incomplete: TypeAlias = "Any"
 """Using `_pandas_like` utils with `_dask`.
@@ -50,24 +54,15 @@ Very low priority until `dask` adds typing.
 
 
 class DaskLazyFrame(
-    CompliantLazyFrame["DaskExpr", "dd.DataFrame", "LazyFrame[dd.DataFrame]"],
-    ValidateBackendVersion,
+    CompliantLazyFrame["DaskExpr", "dd.DataFrame", "LazyFrame[dd.DataFrame]"]
 ):
     _implementation = Implementation.DASK
 
-    def __init__(
-        self,
-        native_dataframe: dd.DataFrame,
-        *,
-        version: Version,
-        validate_backend_version: bool = False,
-    ) -> None:
+    def __init__(self, native_dataframe: dd.DataFrame, *, version: Version) -> None:
         self._native_frame: dd.DataFrame = native_dataframe
         self._version = version
         self._cached_schema: dict[str, DType] | None = None
         self._cached_columns: list[str] | None = None
-        if validate_backend_version:
-            self._validate_backend_version()
 
     @staticmethod
     def _is_native(obj: dd.DataFrame | Any) -> TypeIs[dd.DataFrame]:
@@ -239,7 +234,15 @@ class DaskLazyFrame(
         return self.with_columns(const_expr).select(row_index_expr, plx.col(*columns))
 
     def rename(self, mapping: Mapping[str, str]) -> Self:
+        check_column_names_are_unique([mapping.get(c, c) for c in self.columns])
         return self._with_native(self.native.rename(columns=mapping))
+
+    def cast(self, dtypes: Mapping[str, IntoDType]) -> Self:
+        native_dtypes = {
+            name: narwhals_to_native_dtype(dtype, self._version)
+            for name, dtype in dtypes.items()
+        }
+        return self._with_native(self.native.astype(native_dtypes))
 
     def head(self, n: int) -> Self:
         return self._with_native(self.native.head(n=n, compute=False, npartitions=-1))

@@ -8,18 +8,23 @@ import ibis
 import ibis.expr.types as ir
 
 from narwhals._ibis.expr import IbisExpr
-from narwhals._ibis.utils import evaluate_exprs, lit, native_to_narwhals_dtype
+from narwhals._ibis.utils import (
+    evaluate_exprs,
+    lit,
+    narwhals_to_native_dtype,
+    native_to_narwhals_dtype,
+)
 from narwhals._sql.dataframe import SQLLazyFrame
 from narwhals._utils import (
     Implementation,
     ValidateBackendVersion,
     Version,
+    check_column_names_are_unique,
     generate_temporary_column_name,
     not_implemented,
     parse_columns_to_drop,
     to_pyarrow_table,
 )
-from narwhals.exceptions import InvalidOperationError
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Mapping, Sequence
@@ -41,7 +46,12 @@ if TYPE_CHECKING:
     from narwhals.dataframe import LazyFrame
     from narwhals.dtypes import DType
     from narwhals.stable.v1 import DataFrame as DataFrameV1
-    from narwhals.typing import AsofJoinStrategy, JoinStrategy, UniqueKeepStrategy
+    from narwhals.typing import (
+        AsofJoinStrategy,
+        IntoDType,
+        JoinStrategy,
+        UniqueKeepStrategy,
+    )
 
     JoinPredicates: TypeAlias = "Sequence[ir.BooleanColumn] | Sequence[str]"
 
@@ -181,6 +191,13 @@ class IbisLazyFrame(
         new_columns_map = dict(evaluate_exprs(self, *exprs))
         return self._with_native(self.native.mutate(**new_columns_map))
 
+    def cast(self, dtypes: Mapping[str, IntoDType]) -> Self:
+        native_dtypes = {
+            name: narwhals_to_native_dtype(dtype, self._version)
+            for name, dtype in dtypes.items()
+        }
+        return self._with_native(self.native.cast(native_dtypes))
+
     def filter(self, predicate: IbisExpr) -> Self:
         # `[0]` is safe as the predicate's expression only returns a single column
         mask = cast("ir.BooleanValue", predicate(self)[0])
@@ -232,6 +249,7 @@ class IbisLazyFrame(
         def _rename(col: str) -> str:
             return mapping.get(col, col)
 
+        check_column_names_are_unique([_rename(c) for c in self.native.columns])
         return self._with_native(self.native.rename(_rename))
 
     @staticmethod
@@ -363,27 +381,25 @@ class IbisLazyFrame(
         subset_ = subset if subset is not None else self.columns
         return self._with_native(self.native.drop_null(subset_))
 
-    def explode(self, columns: Sequence[str]) -> Self:
-        dtypes = self._version.dtypes
-        schema = self.collect_schema()
-        for col in columns:
-            dtype = schema[col]
+    def explode(
+        self,
+        columns: Sequence[str],
+        *,
+        empty_as_null: bool = True,
+        keep_nulls: bool = True,
+    ) -> Self:
+        # `unnest(..., keep_empty=True)` emits a single null row for both empty and null
+        # lists, so drop the rows the flags exclude up front.
+        name = self._validate_explode_columns(columns)
+        native = self.native
+        column = cast("ir.ArrayColumn", native[name])
+        if not empty_as_null:
+            # `length()` is null for null lists; keep them here (via `keep_nulls`).
+            native = native.filter(column.length().fill_null(lit(1)) > lit(0))
+        if not keep_nulls:
+            native = native.drop_null([name])
 
-            if dtype != dtypes.List:
-                msg = (
-                    f"`explode` operation not supported for dtype `{dtype}`, "
-                    "expected List type"
-                )
-                raise InvalidOperationError(msg)
-
-        if len(columns) != 1:
-            msg = (
-                "Exploding on multiple columns is not supported with Ibis backend since "
-                "we cannot guarantee that the exploded columns have matching element counts."
-            )
-            raise NotImplementedError(msg)
-
-        return self._with_native(self.native.unnest(columns[0], keep_empty=True))
+        return self._with_native(native.unnest(name, keep_empty=True))
 
     def unpivot(
         self,

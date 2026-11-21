@@ -51,10 +51,10 @@ it. That is to say, if you write your code like this:
 === "from/to_native"
     ```py
     import narwhals.stable.v2 as nw
-    from narwhals.stable.v2.typing import IntoFrameT
+    from narwhals.stable.v2.typing import IntoDataFrameT, IntoLazyFrameT
 
 
-    def func(df: IntoFrameT) -> IntoFrameT:
+    def func(df: IntoDataFrameT | IntoLazyFrameT) -> IntoDataFrameT | IntoLazyFrameT:
         return nw.from_native(df).with_columns(nw.col("a").cum_sum()).to_native()
     ```
 
@@ -99,6 +99,11 @@ Here are exceptions to our backwards compatibility policy:
 - Anything labelled "unstable".
 - We may sometimes need to bump the minimum versions of supported backends.
 - We will drop support for old python versions, roughly in sync with [their end of life](https://devguide.python.org/versions/#supported-versions)
+- Dask support is moving to the separate [`narwhals-dask`](https://pypi.org/project/narwhals-dask/)
+  package. In a future release, using Dask with Narwhals will require `narwhals-dask` to be
+  installed, including from `narwhals.stable.v1` and `narwhals.stable.v2`. Until then, using the
+  built-in Dask backend emits a `FutureWarning`. Installing `narwhals-dask` silences it, and no
+  other code changes are needed.
 
 In general, decisions are driven by use-cases, and we conduct a search of public GitHub repositories
 before making any change.
@@ -118,7 +123,17 @@ Which should you use? In general we recommend:
 
 ## `main` vs `stable.v2` differences
 
-There are none so far: everything not labelled "unstable" in the main namespace is also
+- Since Narwhals 2.26:
+
+    - `Expr.cat.get_categories` and `Series.cat.get_categories` are deprecated in the main
+      Narwhals namespace, as Polars removed their own `cat.get_categories`. To get the
+      distinct values present in a Categorical column, use `unique`; for the fixed category
+      list of an Enum, use its `dtype.categories`. Until they are removed, they are
+      implemented as `unique().drop_nulls().cast(String)`.
+      In `narwhals.stable.v1` and `narwhals.stable.v2` they remain available and keep
+      dispatching to each backend's native implementation.
+
+Other than that, everything not labelled "unstable" in the main namespace is also
 available in `narwhals.stable.v2`.
 
 ## `main` vs `stable.v1` differences
