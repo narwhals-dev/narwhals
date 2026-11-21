@@ -11,7 +11,6 @@ type checkers treat it as a distinct subtype of `str`, therefore:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from types import ModuleType
 from typing import TYPE_CHECKING, Literal, NewType
 
@@ -192,11 +191,15 @@ class Encode:
     """Compliant-level form of `null_policy="encode"`."""
 
 
-@dataclass(frozen=True)
+# Avoiding dataclasses since it fails the "no_heavy_stdlib_imports" test
 class Sentinel:
     """Compliant-level form of `null_policy="sentinel"`."""
 
-    value: int
+    __match_args__ = ("value",)
+    __slots__ = ("value",)
+
+    def __init__(self, value: int) -> None:
+        self.value = value
 
 
-NullPolicy: TypeAlias = "Preserve | Encode | Sentinel"
+NullPolicy: TypeAlias = Preserve | Encode | Sentinel
