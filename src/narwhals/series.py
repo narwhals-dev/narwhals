@@ -10,6 +10,7 @@ from typing import (
     Generic,
     Literal,
     NamedTuple,
+    TypeVar,
     cast,
     overload,
 )
@@ -3097,7 +3098,7 @@ class Series(Generic[IntoSeriesT]):
         sort: bool = False,
         null_policy: NullPolicyLiteral = "preserve",
         sentinel: int | NoDefault = NO_DEFAULT,
-    ) -> Encoded[IntoSeriesT]:
+    ) -> Encoded[Self]:
         """Encode values as integer codes and unique values.
 
         The integer codes are index locations that map each value in the
@@ -3241,20 +3242,23 @@ class Series(Generic[IntoSeriesT]):
         return SeriesStructNamespace(self)
 
 
+# Covariant so that `Encoded[nw.stable.v1.Series]` is a subtype of `Encoded[nw.Series]`.
+_SeriesT_co = TypeVar("_SeriesT_co", bound="Series[Any]", covariant=True)
+
 if TYPE_CHECKING:
 
-    class _EncodedBase(NamedTuple, Generic[IntoSeriesT]):
-        codes: Series[IntoSeriesT]
-        uniques: Series[IntoSeriesT]
+    class _EncodedBase(NamedTuple, Generic[_SeriesT_co]):
+        codes: _SeriesT_co
+        uniques: _SeriesT_co
 
 else:
     # `typing.NamedTuple` can only be made `Generic` at runtime from Python 3.11.
-    class _EncodedBase(namedtuple("Encoded", ["codes", "uniques"]), Generic[IntoSeriesT]):  # noqa: PYI024
+    class _EncodedBase(namedtuple("Encoded", ["codes", "uniques"]), Generic[_SeriesT_co]):  # noqa: PYI024
         __slots__ = ()
 
 
 @unstable
-class Encoded(_EncodedBase[IntoSeriesT]):
+class Encoded(_EncodedBase[_SeriesT_co]):
     """Result of [`Series.factorize`][narwhals.series.Series.factorize].
 
     A named tuple of `(codes, uniques)`, so it unpacks like pandas:

@@ -603,11 +603,18 @@ def test_factorize_series() -> None:
     pytest.importorskip("pyarrow")
     import pyarrow as pa
 
-    s = nw_v2.from_native(pa.chunked_array([["b", "a", "b"]]), series_only=True)
+    s: nw_v2.Series[Any] = nw_v2.from_native(
+        pa.chunked_array([["b", "a", "b"]]), series_only=True
+    )
     with pytest.warns(NarwhalsUnstableWarning):
         codes, uniques = s.factorize(sort=True)
     assert codes.to_list() == [1, 0, 1]
     assert uniques.to_list() == ["a", "b"]
+    assert codes._version is Version.V2
+    assert uniques._version is Version.V2
+    if TYPE_CHECKING:
+        assert_type(codes, nw_v2.Series[Any])
+        assert_type(uniques, nw_v2.Series[Any])
 
 
 def test_first_last() -> None:

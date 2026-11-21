@@ -358,7 +358,7 @@ class Series(NwSeries[IntoSeriesT]):
         sort: bool = False,
         null_policy: NullPolicyLiteral = "preserve",
         sentinel: int | NoDefault = NO_DEFAULT,
-    ) -> Encoded[IntoSeriesT]:
+    ) -> Encoded[Self]:
         msg = (
             "`Series.factorize` is being called from the stable API although considered "
             "an unstable feature."
