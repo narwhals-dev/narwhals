@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import math
-import numbers
 from collections import namedtuple
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from typing import (
@@ -3169,16 +3168,15 @@ class Series(Generic[IntoSeriesT]):
             if sentinel is NO_DEFAULT:
                 msg = "Must supply `sentinel` when null_policy='sentinel'"
                 raise ValueError(msg)
-            if (
-                isinstance(sentinel, bool)
-                or not isinstance(sentinel, numbers.Integral)
-                or not (-(2**63) <= sentinel < 0)
-            ):
+            if not isinstance(sentinel, int):
                 msg = (
-                    f"`sentinel` must be a negative integer >= -2**63, found {sentinel!r}"
+                    f"`sentinel` must be an int, found {qualified_type_name(sentinel)!r}"
                 )
+                raise TypeError(msg)
+            if not (-(2**63) <= sentinel < 0):
+                msg = f"`sentinel` must be in the range [-2**63, -1], found {sentinel!r}"
                 raise ValueError(msg)
-            policy = Sentinel(int(sentinel))
+            policy = Sentinel(sentinel)
         elif sentinel is not NO_DEFAULT:
             msg = f"Argument `sentinel` is ignored when null_policy={null_policy!r}"
             raise ValueError(msg)

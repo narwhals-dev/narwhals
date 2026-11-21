@@ -382,29 +382,45 @@ def test_factorize_categoricals(
 
 
 @pytest.mark.parametrize(
-    ("kwargs", "match"),
+    ("kwargs", "exception", "match"),
     [
         (
             {"null_policy": "sentinel"},
+            ValueError,
             "Must supply `sentinel` when null_policy='sentinel'",
         ),
         (
             {"null_policy": "preserve", "sentinel": -1},
+            ValueError,
             "Argument `sentinel` is ignored when null_policy='preserve'",
         ),
-        ({"null_policy": "drop"}, "`null_policy` must be one of"),
+        ({"null_policy": "drop"}, ValueError, "`null_policy` must be one of"),
         *(
-            ({"null_policy": "sentinel", "sentinel": bad}, "`sentinel` must be")
-            for bad in (0, 1, True, -2.5, 2**40, -(2**63) - 1, None, "-1")
+            (
+                {"null_policy": "sentinel", "sentinel": bad},
+                ValueError,
+                r"`sentinel` must be in the range \[-2\*\*63, -1\]",
+            )
+            for bad in (0, 1, True, 2**40, -(2**63) - 1)
+        ),
+        *(
+            (
+                {"null_policy": "sentinel", "sentinel": bad},
+                TypeError,
+                "`sentinel` must be an int",
+            )
+            for bad in (-2.5, None, "-1")
         ),
     ],
 )
-def test_factorize_invalid_args(kwargs: dict[str, Any], match: str) -> None:
+def test_factorize_invalid_args(
+    kwargs: dict[str, Any], exception: type[Exception], match: str
+) -> None:
     pytest.importorskip("pyarrow")
     import pyarrow as pa
 
     s = nw.from_native(pa.chunked_array([["x", None, "z"]]), series_only=True)
-    with pytest.raises(ValueError, match=match):
+    with pytest.raises(exception, match=match):
         s.factorize(**kwargs)
 
 
@@ -425,18 +441,15 @@ def test_factorize_preserves_pandas_index(
 
 
 @pytest.mark.parametrize("sort", [True, False])
-@pytest.mark.parametrize("as_numpy", [True, False])
 @pytest.mark.parametrize("sentinel", [-3, -(2**63)])
 def test_factorize_sentinel_values(
-    constructor_eager: ConstructorEager, *, sort: bool, as_numpy: bool, sentinel: int
+    constructor_eager: ConstructorEager, *, sort: bool, sentinel: int
 ) -> None:
     if "polars" in str(constructor_eager) and polars_lt_v1:
         pytest.skip(reason=pl_skip_reason)
-    np = pytest.importorskip("numpy")
 
-    value = np.int64(sentinel) if as_numpy else sentinel
     s = nw.from_native(constructor_eager({"a": ["b", None, "a"]}))["a"]
-    codes, _ = s.factorize(sort=sort, null_policy="sentinel", sentinel=value)
+    codes, _ = s.factorize(sort=sort, null_policy="sentinel", sentinel=sentinel)
     expected = [1, sentinel, 0] if sort else [0, sentinel, 1]
     assert_equal_series(codes, expected, name="codes")
     assert codes.dtype == nw.Int64
