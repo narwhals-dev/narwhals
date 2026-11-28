@@ -17,6 +17,7 @@ tests/expr_and_series/bin_intervals_test.py::test_bin_intervals_numeric_breakpoi
 tests/expr_and_series/bin_intervals_test.py::test_bin_intervals_numeric_breakpoints[dict-int8]
 tests/expr_and_series/bin_intervals_test.py::test_bin_intervals_numeric_breakpoints[dict-single-bin]
 tests/expr_and_series/bin_intervals_test.py::test_bin_intervals_numeric_breakpoints[dict-uint64]
+tests/expr_and_series/bin_intervals_test.py::test_bin_intervals_scalar[dict]
 tests/expr_and_series/bin_intervals_test.py::test_bin_intervals_series[dict]
 tests/expr_and_series/bin_intervals_test.py::test_bin_intervals_wide_breaks_on_floats[dict]
 tests/expr_and_series/cast_test.py::test_cast[dict]
