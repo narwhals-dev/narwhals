@@ -298,7 +298,10 @@ def narwhals_to_native_dtype(  # noqa: PLR0912, C901
             msg = "Converting to Enum is not supported in narwhals.stable.v1"
             raise NotImplementedError(msg)
         if isinstance(dtype, dtypes.Enum):
-            return duckdb_dtypes.DuckDBPyType(f"ENUM{dtype.categories!r}")
+            categories = ", ".join(
+                "'" + category.replace("'", "''") + "'" for category in dtype.categories
+            )
+            return duckdb_dtypes.DuckDBPyType(f"ENUM({categories})")
         msg = "Can not cast / initialize Enum without categories present"
         raise ValueError(msg)
     if isinstance_or_issubclass(dtype, dtypes.Datetime):

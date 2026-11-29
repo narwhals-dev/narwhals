@@ -504,3 +504,21 @@ def test_cast_object_pandas() -> None:
     assert result[0] == "2"
     # Before pandas 3, `astype(str)` rendered this as the string `"None"`.
     assert result.is_null().to_list() == [False, False, True]
+
+
+@pytest.mark.parametrize("category", ["it's", "x\\y"])
+def test_cast_enum_special_characters(
+    constructor: Constructor, request: pytest.FixtureRequest, category: str
+) -> None:
+    if any(
+        backend in str(constructor)
+        for backend in ("pyarrow_table", "sqlframe", "pyspark", "ibis")
+    ):
+        reason = "These backends do not support the Enum dtype yet"
+        exceptions = (NotImplementedError, UnsupportedDTypeError)
+        request.applymarker(pytest.mark.xfail(reason=reason, raises=exceptions))
+    categories = [category, "b"]
+    df = nw.from_native(constructor({"a": categories}))
+    result = df.select(nw.col("a").cast(nw.Enum(categories)))
+    assert result.collect_schema() == {"a": nw.Enum(categories)}
+    assert_equal_data(result, {"a": categories})
