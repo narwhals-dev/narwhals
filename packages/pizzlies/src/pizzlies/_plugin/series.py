@@ -4,9 +4,10 @@ import math
 import operator
 import random
 import statistics
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from itertools import accumulate, compress, count, islice, pairwise, repeat
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from narwhals.compliant import EagerSeries
 from narwhals.exceptions import ComputeError, InvalidOperationError, ShapeError
@@ -18,6 +19,7 @@ from pizzlies._plugin._vendored import (
 )
 from pizzlies._plugin.repr import series_repr
 from pizzlies._plugin.utils import (
+    _enum_class,
     binary_op,
     canonical_nans,
     cast_values,
@@ -1248,8 +1250,6 @@ class DictSeries(EagerSeries["NativeSeries"]):  # type: ignore[type-var]
         values: Iterable[Any], bins: Sequence[float], *, include_breakpoint: bool
     ) -> DictFrame:
         """Count values per bin: intervals are `(lo, hi]`, the first also includes `lo`."""
-        from bisect import bisect_left
-
         counts = [0] * (len(bins) - 1)
         lo, hi = bins[0], bins[-1]
         for value in values:
@@ -1263,6 +1263,38 @@ class DictSeries(EagerSeries["NativeSeries"]):  # type: ignore[type-var]
         if include_breakpoint:
             return {"breakpoint": [float(edge) for edge in bins[1:]], "count": counts}
         return {"count": counts}
+
+    def bin_intervals(
+        self,
+        intervals: Sequence[float],
+        *,
+        labels: Sequence[str] | Literal[False],
+        right_closed: bool,
+    ) -> Self:
+        dtype = self.dtype
+        # `Unknown` means every value is null.
+        if not (
+            dtype.is_integer()
+            or dtype.is_float()
+            or isinstance(dtype, self._version.dtypes.Unknown)
+        ):
+            msg = f"`bin_intervals` operation not supported for dtype `{dtype}`"
+            raise InvalidOperationError(msg)
+        bin_index = bisect_left if right_closed else bisect_right
+        bin_values: Sequence[Any] = (
+            range(len(intervals) + 1)
+            if labels is False
+            else list(_enum_class(tuple(labels)))
+        )
+        nan_bin = bin_values[-1]
+
+        # Python compares ints and floats exactly, so wide integers need no rounding.
+        def to_bin(value: Any) -> Any:
+            if isinstance(value, float) and math.isnan(value):
+                return nan_bin
+            return bin_values[bin_index(intervals, value)]
+
+        return self._with_unary(to_bin)
 
     def hist_from_bins(
         self, bins: list[float], *, include_breakpoint: bool
@@ -1382,7 +1414,6 @@ class DictSeries(EagerSeries["NativeSeries"]):  # type: ignore[type-var]
 
         return DictSeriesCatNamespace(self)
 
-    bin_intervals = not_implemented()
     map: Any = not_implemented()
 
 
