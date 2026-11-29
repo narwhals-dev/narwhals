@@ -174,6 +174,12 @@ def test_enum_class_not_evicted() -> None:
     assert _enum_class(("a", "b")) is first
 
 
+@pytest.mark.parametrize("category", ["", "mro", "_lo_", "__lo__"])
+def test_enum_class_unsupported_categories(category: str) -> None:
+    with pytest.raises(InvalidOperationError, match="can't represent the Enum"):
+        _enum_class((category, "hi"))
+
+
 @pytest.mark.parametrize("normalize", [False, True])
 def test_value_counts_name_collision(normalize: bool) -> None:  # noqa: FBT001
     name = "proportion" if normalize else "count"
