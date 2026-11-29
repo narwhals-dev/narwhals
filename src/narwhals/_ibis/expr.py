@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import operator
-from typing import TYPE_CHECKING, Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast
 
 import ibis
 
@@ -47,6 +47,7 @@ if TYPE_CHECKING:
     from narwhals._ibis.namespace import IbisNamespace
     from narwhals._typing import NoDefault
     from narwhals._utils import _LimitedContext
+    from narwhals.dtypes import DType
     from narwhals.typing import IntoDType, RankMethod, RollingInterpolationMethod
 
     ExprT = TypeVar("ExprT", bound=ir.Value)
@@ -313,6 +314,15 @@ class IbisExpr(SQLExpr["IbisLazyFrame", "ir.Value"]):
 
         assert value is not None  # noqa: S101
         return self._with_callable(_fill_null, expression_args={"value": value})
+
+    def _bin_intervals_out_dtype(self, labels: Sequence[str] | Literal[False]) -> DType:
+        # Ibis has no Enum: https://github.com/ibis-project/ibis/issues/10991
+        dtypes = self._version.dtypes
+        return dtypes.UInt32() if labels is False else dtypes.String()
+
+    def _bin_edge_lit(self, edge: float, dtype: IntoDType) -> ir.Value:
+        # An untyped literal is Int64, which can't hold UInt64 edges from 2**63.
+        return lit(edge, narwhals_to_native_dtype(dtype, self._version))
 
     def cast(self, dtype: IntoDType) -> Self:
         def _func(expr: ir.Column) -> ir.Value:

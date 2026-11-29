@@ -85,7 +85,7 @@ class IbisNamespace(
     ) -> ir.Value:
         if otherwise is None:
             return ibis.cases((condition, value))
-        return ibis.cases((condition, value), else_=otherwise)  # pragma: no cover
+        return ibis.cases((condition, value), else_=otherwise)
 
     def _coalesce(self, *exprs: ir.Value) -> ir.Value:
         return ibis.coalesce(*exprs)
