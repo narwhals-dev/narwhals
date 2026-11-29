@@ -467,6 +467,9 @@ jobs:
 
   pointblank:
     if: github.head_ref != 'bump-version'
+    env:
+      # pointblank's coverage report isn't used here; skip the tracer entirely
+      PYTEST_ADDOPTS: --no-cov
     strategy:
       matrix:
         python-version: ["3.12"]
