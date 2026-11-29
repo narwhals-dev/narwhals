@@ -517,7 +517,8 @@ def test_cast_enum_special_characters(
         reason = "These backends do not support the Enum dtype yet"
         exceptions = (NotImplementedError, UnsupportedDTypeError)
         request.applymarker(pytest.mark.xfail(reason=reason, raises=exceptions))
-    categories = [category, "b"]
+    # Already sorted, as Modin sorts Enum categories.
+    categories = [category, "z"]
     df = nw.from_native(constructor({"a": categories}))
     result = df.select(nw.col("a").cast(nw.Enum(categories)))
     assert result.collect_schema() == {"a": nw.Enum(categories)}
