@@ -57,11 +57,13 @@ def xfail_polars(
             request.applymarker(polars_precision)
 
 
-def xfail_dask(
+def xfail_builtin_dask(
     df: nw.DataFrame[Any] | nw.LazyFrame[Any], request: pytest.FixtureRequest
 ) -> None:
-    if df.implementation.is_dask():
-        reason = "`bin_intervals` is not implemented for Dask"
+    if type(df._compliant_frame).__module__.startswith("narwhals._dask"):
+        reason = (
+            "Implemented in the narwhals-dask plugin only, the built-in backend is frozen"
+        )
         request.applymarker(pytest.mark.xfail(reason=reason, raises=NotImplementedError))
 
 
@@ -70,7 +72,7 @@ def test_bin_intervals_expr(
 ) -> None:
     xfail_polars(constructor, request)
     df = nw.from_native(constructor({"a": [-inf, 0.0, 1.0, 2.0, inf]}))
-    xfail_dask(df, request)
+    xfail_builtin_dask(df, request)
     a = nw.col("a")
     labels = ["lo", "mid", "hi"]
     result = df.select(
@@ -86,6 +88,10 @@ def test_bin_intervals_expr(
     index_dtype: type[nw.dtypes.DType] = nw.UInt32
     if impl.is_spark_like():
         index_dtype = nw.Int32
+    elif impl.is_dask():  # pragma: no cover
+        # Only the narwhals-dask plugin gets here. Any NumPy-backed float partition
+        # could hold NaN, which pandas treats as null.
+        index_dtype = nw.Float64
     schema = result.collect_schema()
     assert schema == {"a": label_dtype, "index": index_dtype}
     assert_equal_data(
@@ -149,7 +155,7 @@ def test_bin_intervals_numeric_breakpoints(
             )
         )
     df = nw.from_native(constructor({"a": [1, 2, 3]}))
-    xfail_dask(df, request)
+    xfail_builtin_dask(df, request)
     result = df.select(nw.col("a").cast(dtype).bin_intervals(breaks, labels=False))
     assert_equal_data(result, {"a": expected})
 
@@ -174,7 +180,7 @@ def test_bin_intervals_large_integers(
 ) -> None:
     xfail_polars(constructor, request, precision=True)
     df = nw.from_native(constructor({"a": [wide - 1, wide, wide + 1]}))
-    xfail_dask(df, request)
+    xfail_builtin_dask(df, request)
     bins = nw.col("a").bin_intervals(breaks, labels=labels, right_closed=right_closed)
     assert_equal_data(df.select(bins), {"a": expected})
 
@@ -185,7 +191,7 @@ def test_bin_intervals_wide_breaks_on_floats(
     xfail_polars(constructor, request, precision=True)
     data = {"a": [float(wide - 1), float(wide + 1), float(wide + 3)]}
     df = nw.from_native(constructor(data))
-    xfail_dask(df, request)
+    xfail_builtin_dask(df, request)
     a = nw.col("a")
     breaks = [wide, wide + 2]
     result = df.select(
@@ -201,7 +207,7 @@ def test_bin_intervals_breaks_outside_float64(
     xfail_polars(constructor, request, precision=True)
     data = {"i": [0, 1, 2, 3], "f": [-inf, -float_info.max, float_info.max, inf]}
     df = nw.from_native(constructor(data))
-    xfail_dask(df, request)
+    xfail_builtin_dask(df, request)
     huge = 10**400
     result = df.select(
         integer=nw.col("i").bin_intervals([huge], labels=False),
@@ -218,7 +224,7 @@ def test_bin_intervals_nan_and_null(
 ) -> None:
     xfail_polars(constructor, request)
     df = nw.from_native(constructor({"a": [-1.0, None, 4.0]}))
-    xfail_dask(df, request)
+    xfail_builtin_dask(df, request)
     # NumPy-backed pandas and Dask turn NaN into null, so check which this backend did.
     nan = nw.col("a") ** 0.5
     result = df.select(a=nan.bin_intervals([3], labels=False), nan_is_null=nan.is_null())
@@ -398,7 +404,7 @@ def test_bin_intervals_scalar(
 ) -> None:
     xfail_polars(constructor, request)
     df = nw.from_native(constructor({"g": [0, 1, 0], "a": [2, 0, 3]}))
-    xfail_dask(df, request)
+    xfail_builtin_dask(df, request)
     a = nw.col("a")
     result = df.select(
         "g",
@@ -417,7 +423,7 @@ def test_bin_intervals_multi_output(
     df = nw.from_native(
         constructor({"f": [0.5, 1.5, 2.5], "i": [wide - 1, wide, wide + 1]})
     )
-    xfail_dask(df, request)
+    xfail_builtin_dask(df, request)
     breaks = [wide]
     result = df.select(
         nw.col("f", "i").bin_intervals(breaks, labels=False),
@@ -437,7 +443,7 @@ def test_bin_intervals_uint64_breaks_above_int64(
         )
     int64_max = 2**63 - 1
     df = nw.from_native(constructor({"a": [int64_max - 1, int64_max]}))
-    xfail_dask(df, request)
+    xfail_builtin_dask(df, request)
     bins = nw.col("a").cast(nw.UInt64).bin_intervals([int64_max, 2**63 + 1], labels=False)
     assert_equal_data(df.select(bins), {"a": [0, 1]})
 
@@ -447,7 +453,7 @@ def test_bin_intervals_quoted_labels(
 ) -> None:
     xfail_polars(constructor, request)
     df = nw.from_native(constructor({"a": [0, 2]}))
-    xfail_dask(df, request)
+    xfail_builtin_dask(df, request)
     labels = ["it's", "x\\y"]
     result = df.select(nw.col("a").bin_intervals([1], labels=labels))
     assert_equal_data(result, {"a": labels})

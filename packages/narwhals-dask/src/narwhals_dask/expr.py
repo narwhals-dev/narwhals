@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import warnings
 from itertools import islice
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import pandas as pd
 
+import narwhals as nw
 from narwhals import Expr, Implementation, generate_temporary_column_name
 from narwhals.compliant import CompliantExpr, CompliantExprNameNamespace
 from narwhals.exceptions import InvalidOperationError
@@ -748,6 +749,30 @@ class DaskExpr(CompliantExpr["DaskLazyFrame", "dx.Series"]):  # pyright: ignore[
     def name(self) -> DaskExprNameNamespace:
         return DaskExprNameNamespace(self)
 
+    def bin_intervals(
+        self,
+        intervals: Sequence[float],
+        *,
+        labels: Sequence[str] | Literal[False],
+        right_closed: bool,
+    ) -> Self:
+        def bin_partition(partition: pd.Series) -> pd.Series:
+            series = nw.from_native(partition, series_only=True)
+            return series.bin_intervals(
+                intervals, labels=labels, right_closed=right_closed
+            ).to_native()
+
+        def func(native: dx.Series) -> dx.Series:
+            meta = bin_partition(native._meta)
+            # pandas turns NaN into null, so any float partition may need float64 indices.
+            if meta.dtype == "uint32" and native.dtype.kind == "f":
+                meta = meta.astype("float64")
+            return native.map_partitions(
+                lambda partition: bin_partition(partition).astype(meta.dtype), meta=meta
+            )
+
+        return self._with_callable(func)
+
     @property
     def str(self) -> DaskExprStringNamespace:
         return DaskExprStringNamespace(self)
@@ -767,7 +792,6 @@ class DaskExpr(CompliantExpr["DaskLazyFrame", "dx.Series"]):  # pyright: ignore[
             use="lf.filter(nw.col('b') > 0).select('a')",
         )
     )
-    bin_intervals = not_implemented()
     first = not_implemented()
     rank = not_implemented()
     last = not_implemented()
