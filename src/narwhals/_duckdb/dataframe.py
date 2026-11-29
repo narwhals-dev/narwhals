@@ -174,6 +174,28 @@ class DuckDBLazyFrame(
         msg = f"Unsupported `backend` value: {backend}"  # pragma: no cover
         raise ValueError(msg)  # pragma: no cover
 
+    def collect_batches(
+        self, backend: _EagerAllowedImpl | None, chunk_size: int | None
+    ) -> Iterator[CompliantDataFrameAny]:
+        import pyarrow as pa  # ignore-banned-import
+
+        from narwhals._arrow.dataframe import ArrowDataFrame
+
+        to_reader = (
+            self.native.to_arrow_reader
+            if self._backend_version >= (1, 5)
+            else self.native.fetch_arrow_reader
+        )
+        reader = to_reader() if chunk_size is None else to_reader(chunk_size)
+        check_column_names_are_unique(reader.schema.names)
+        for batch in reader:
+            df = ArrowDataFrame(
+                pa.Table.from_batches([batch]),
+                version=self._version,
+                validate_column_names=False,
+            )
+            yield df if backend in {None, Implementation.PYARROW} else df.collect(backend)
+
     def head(self, n: int) -> Self:
         return self._with_native(self.native.limit(n))
 

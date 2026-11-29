@@ -73,6 +73,7 @@ if TYPE_CHECKING:
     from narwhals._compliant.any_namespace import NamespaceAccessor
     from narwhals._compliant.typing import (
         Accessor,
+        CompliantDataFrameAny,
         EagerNamespaceAny,
         EvalNames,
         NativeDataFrameT,
@@ -1831,6 +1832,17 @@ def eager_namespace(
 def can_lazyframe_collect(impl: Implementation, /) -> TypeIs[_LazyFrameCollectImpl]:
     """Return True if `LazyFrame.collect(impl)` is allowed."""
     return impl in {Implementation.PANDAS, Implementation.POLARS, Implementation.PYARROW}
+
+
+def iter_slices(
+    df: CompliantDataFrameAny, chunk_size: int | None
+) -> Iterator[CompliantDataFrameAny]:
+    """Split an eager compliant frame into slices of at most `chunk_size` rows."""
+    height = len(df)
+    if chunk_size is None:
+        chunk_size = max(height, 1)
+    for offset in range(0, height, chunk_size):
+        yield df[slice(offset, offset + chunk_size), slice(None)]
 
 
 def is_lazy_allowed(impl: Implementation, /) -> TypeIs[_LazyAllowedImpl]:

@@ -75,7 +75,7 @@ from narwhals.stable.v2.typing import (
 from narwhals.translate import _from_native_impl, get_native_namespace, to_py_scalar
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 
     from typing_extensions import ParamSpec, Self, Unpack
 
@@ -266,6 +266,20 @@ class LazyFrame(NwLazyFrame[IntoLazyFrameT]):
         self, backend: IntoBackend[Polars | Pandas | Arrow] | None = None, **kwargs: Any
     ) -> DataFrame[Any]:
         return _stableify(super().collect(backend=backend, **kwargs))
+
+    def collect_batches(
+        self,
+        *,
+        chunk_size: int | None = None,
+        backend: IntoBackend[Polars | Pandas | Arrow] | None = None,
+    ) -> Iterator[DataFrame[Any]]:
+        msg = (
+            "`LazyFrame.collect_batches` is being called from the stable API although "
+            "considered an unstable feature."
+        )
+        issue_warning(msg, NarwhalsUnstableWarning)
+        batches = super().collect_batches(chunk_size=chunk_size, backend=backend)
+        return cast("Iterator[DataFrame[Any]]", batches)
 
 
 class Series(NwSeries[IntoSeriesT]):
