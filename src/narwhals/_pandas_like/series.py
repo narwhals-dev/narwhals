@@ -62,6 +62,7 @@ if TYPE_CHECKING:
     from narwhals.dtypes import DType
     from narwhals.typing import (
         ClosedInterval,
+        DTypeBackend,
         FillNullStrategy,
         Into1DArray,
         IntoDType,
@@ -72,6 +73,8 @@ if TYPE_CHECKING:
         RollingInterpolationMethod,
         SizedMultiIndexSelector,
         _1DArray,
+        _1DArrayBool,
+        _1DArrayInt,
         _SliceIndex,
     )
 
@@ -784,12 +787,11 @@ class PandasLikeSeries(EagerSeries[Any]):
         return_dtype: IntoDType | None,
     ) -> PandasLikeSeries:
         namespace = self.__native_namespace__()
-        array_funcs = self._array_funcs
         native = self.native
         impl = self._implementation
 
         dtype_backend = get_dtype_backend(native.dtype, impl)
-        dtype = (
+        native_dtype = (
             narwhals_to_native_dtype(return_dtype, dtype_backend, impl, self._version)
             if return_dtype
             else None
@@ -799,14 +801,11 @@ class PandasLikeSeries(EagerSeries[Any]):
         idxs = namespace.Index(old).get_indexer(native)
         was_matched = idxs >= 0
 
-        new_series = namespace.Series(new, dtype=dtype, name=self.name)
-        if return_dtype is None and dtype_backend is not None:
-            new_series = new_series.convert_dtypes(dtype_backend=dtype_backend)
+        native_result = self._replacements(
+            new, idxs, was_matched, native_dtype, dtype_backend
+        )
 
-        # Take values from new_series, using index or 0 (will be masked for unmatched)
-        native_result = new_series.iloc[array_funcs.where(was_matched, idxs, 0)]
-        native_result.index = native.index
-
+        default_native = None
         if default is NO_DEFAULT:
             # Check that all non-null input values were matched
             unmatched_mask = native.notna() & (~was_matched)
@@ -821,14 +820,64 @@ class PandasLikeSeries(EagerSeries[Any]):
                     f"The following did not get replaced: {unmatched_values}"
                 )
                 raise InvalidOperationError(msg)
-            # For unmatched values (nulls in original), set to null
-            native_result = native_result.where(was_matched, None)
         else:
-            # For unmatched values, use default
-            _, default_native = align_and_extract_native(self, default)
-            native_result = native_result.where(was_matched, default_native)
+            default_native = align_and_extract_native(self, default)[1]
+        # Unmatched rows take `default`, or null when there is none (null inputs).
+        result = self._with_native(native_result.where(was_matched, default_native))
 
-        return self._with_native(native_result)
+        # `where` returns the supertype with `default` (Int8, Int64 -> Int64).
+        # Skip the cast back when there are nulls: NumPy ints can't hold them.
+        if (
+            return_dtype is not None
+            and result.dtype != return_dtype
+            and not result.native.isna().any()
+        ):
+            result = result.cast(return_dtype)
+        if (
+            default_native is not None
+            and return_dtype is not None
+            and return_dtype.is_integer()
+        ):
+            # `where` and `cast` wrap integers that overflow (1000 -> -24 for Int8)
+            # instead of raising, so compare the `default` values in use to the result.
+            default_in_use = ~was_matched & namespace.notna(default_native)
+            if ((result.native != default_native) & default_in_use).any():
+                msg = f"`default` has values in use that don't fit {return_dtype}."
+                raise InvalidOperationError(msg)
+        return result
+
+    def _replacements(
+        self,
+        new: Sequence[Any],
+        idxs: _1DArrayInt,
+        was_matched: _1DArrayBool,
+        native_dtype: Any,
+        dtype_backend: DTypeBackend,
+    ) -> Any:
+        """Return each matched row's replacement, unmatched rows hold any value."""
+        namespace = self.__native_namespace__()
+        array_funcs = self._array_funcs
+        if native_dtype is not None and not was_matched.any():
+            # No replacement is in use: every row is filled from `default`, or null.
+            return namespace.Series(
+                index=self.native.index, dtype=native_dtype, name=self.name
+            )
+        if native_dtype is not None:
+            # Only the replacements in use must fit `return_dtype`: overwrite the
+            # others with one in use, so the positions in `idxs` stay valid.
+            use_counts = array_funcs.bincount(idxs[was_matched], minlength=len(new))
+            in_use = new[int(use_counts.argmax())]
+            new = [
+                value if count else in_use
+                for value, count in zip(new, use_counts.tolist(), strict=True)
+            ]
+        new_series = namespace.Series(new, dtype=native_dtype, name=self.name)
+        if native_dtype is None and dtype_backend is not None:
+            new_series = new_series.convert_dtypes(dtype_backend=dtype_backend)
+        # Take values from new_series, using index or 0 (will be masked for unmatched)
+        native_result = new_series.iloc[array_funcs.where(was_matched, idxs, 0)]
+        native_result.index = self.native.index
+        return native_result
 
     def sort(self, *, descending: bool, nulls_last: bool) -> PandasLikeSeries:
         na_position = "last" if nulls_last else "first"
