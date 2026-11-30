@@ -304,19 +304,49 @@ class DictNamespace(
         strings = [expr.cast(string) for expr in exprs]
         return self._horizontal(strings, reducer, separator.join)
 
-    # `when`/`then`/`otherwise` chains are desugared into nested `when_then` calls,
-    # which `EagerNamespace` implements on top of the `_if_then_else` hook.
+    # `when`/`then`/`otherwise` chains are desugared into nested `when_then` calls.
     def _if_then_else(
         self,
         when: NativeSeries,
         then: NativeSeries,
         otherwise: NativeSeries | None = None,
-    ) -> NativeSeries:
+    ) -> list[Any]:
         if otherwise is None:
             return [t if w else None for w, t in zip(when, then, strict=True)]
-        result = [t if w else o for w, t, o in zip(when, then, otherwise, strict=True)]
-        dtypes = (infer_dtype(then, self._version), infer_dtype(otherwise, self._version))
-        return floats_if_mixed(result, dtypes, self._version)
+        return [t if w else o for w, t, o in zip(when, then, otherwise, strict=True)]
+
+    def when_then(
+        self, predicate: DictExpr, then: DictExpr, otherwise: DictExpr | None = None
+    ) -> DictExpr:
+        # As `EagerNamespace.when_then`, but with the operands' dtypes, so that mixing
+        # Int64 and Float64 gives floats.
+        def func(df: DictDataFrame) -> list[DictSeries]:
+            predicate_s = df._evaluate_single_output_expr(predicate)
+            then_s = df._evaluate_single_output_expr(then)
+            if otherwise is None:
+                predicate_s, then_s = self._series._align_full_broadcast(
+                    predicate_s, then_s
+                )
+                result = self._if_then_else(predicate_s.native, then_s.native)
+                return [then_s._with_native(result)]
+            otherwise_s = df._evaluate_single_output_expr(otherwise)
+            predicate_s, then_s, otherwise_s = self._series._align_full_broadcast(
+                predicate_s, then_s, otherwise_s
+            )
+            result = self._if_then_else(
+                predicate_s.native, then_s.native, otherwise_s.native
+            )
+            dtypes = (then_s.dtype, otherwise_s.dtype)
+            return [then_s._with_native(floats_if_mixed(result, dtypes, self._version))]
+
+        return self._expr._from_callable(
+            func=func,
+            evaluate_output_names=getattr(
+                then, "_evaluate_output_names", lambda _df: ["literal"]
+            ),
+            alias_output_names=getattr(then, "_alias_output_names", None),
+            context=predicate,
+        )
 
     # Concatenation of native frames
     def _concat_horizontal(self, dfs: Sequence[DictFrame | Any], /) -> DictFrame:

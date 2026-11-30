@@ -203,6 +203,7 @@ class DictSeries(EagerSeries["NativeSeries"]):  # type: ignore[type-var]
     def alias(self, name: str) -> Self:
         result = self.__class__(self.native, name=name, version=self._version)
         result._broadcast = self._broadcast
+        result._declared_dtype = self._declared_dtype
         return result
 
     def _non_null(self) -> list[Any]:

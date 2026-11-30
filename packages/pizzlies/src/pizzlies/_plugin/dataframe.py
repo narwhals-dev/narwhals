@@ -198,6 +198,15 @@ class DictDataFrame(
                         for name, dtype in casts.items()
                     )
                 )
+                # Expressions built here carry no dtype rules, so the schema would be
+                # inferred from the values (e.g. `Unknown` for a column of nulls).
+                version = context._version
+                result._schema = {
+                    **result._declared_schema,
+                    **{
+                        name: value_dtype(dtype, version) for name, dtype in casts.items()
+                    },
+                }
         return result
 
     @classmethod

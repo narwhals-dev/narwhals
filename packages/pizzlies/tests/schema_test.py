@@ -195,6 +195,42 @@ def test_float_results_hold_floats(expr: Any) -> None:
         assert {type(value) for value in result["x"].to_list()} <= {float, type(None)}
 
 
+@pytest.mark.parametrize(
+    "expr",
+    [
+        pz.col("i").fill_null(pz.col("n")),
+        pz.coalesce(pz.col("n"), pz.col("i")),
+        pz.coalesce(pz.col("n").alias("m"), pz.col("i")),
+        pz.when(pz.col("i") > 1).then(pz.col("i")).otherwise(pz.col("n")),
+        pz.max_horizontal("i", "n"),
+    ],
+)
+def test_float_results_hold_floats_with_null_float_input(expr: Any) -> None:
+    # `n` is `Float64` without any values, so only its dtype says it's a float column.
+    df = pz.from_dict(
+        {"i": [1, 2, 3], "n": [None] * 3}, schema={"i": pz.Int64, "n": pz.Float64}
+    )
+    for frame in (df, df.lazy()):
+        result = frame.select(expr.cast(pz.String).alias("x")).lazy().collect()
+        assert set(result["x"].to_list()) <= {"1.0", "2.0", "3.0", None}
+
+
+def test_from_dict_schema_without_values() -> None:
+    schema = {"a": pz.Float64(), "b": pz.Int32(), "c": None}
+    df = pz.from_dict({"a": [None], "b": [None], "c": [None]}, schema=schema)
+    expected = {"a": pz.Float64(), "b": pz.Int64(), "c": pz.Unknown()}
+    assert df.schema == expected
+    assert (
+        pz.from_dicts([{"a": None, "b": None, "c": None}], schema=schema).schema
+        == expected
+    )
+
+
+def test_only_int_and_float_promote() -> None:
+    df = pz.from_dict({"b": [True, None]})
+    assert df.select(pz.col("b").fill_null(1.5))["b"].to_list() == [True, 1.5]
+
+
 def test_series_dtypes_follow_rules() -> None:
     empty = pz.from_dict({"a": [1, 2], "s": ["x", "y"]}).filter(pz.col("a") > 5)
     assert (empty["a"] + 1).dtype == pz.Int64()

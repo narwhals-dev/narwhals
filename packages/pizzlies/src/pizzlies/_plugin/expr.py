@@ -28,6 +28,19 @@ if TYPE_CHECKING:
     from pizzlies._plugin.typing import Context
 
 
+def _column(df: DictDataFrame, name: str) -> DictSeries:
+    """Column `name`, with the frame's dtype unless that's `Unknown`.
+
+    With the frame's dtype, operations which combine Int64 and Float64 inputs know to
+    turn ints into floats, even if the Float64 input has no values.
+    """
+    series = DictSeries(df.native[name], name=name, version=df._version)
+    dtype = df._declared_schema[name]
+    if not isinstance(dtype, df._version.dtypes.Unknown):
+        series._declared_dtype = dtype
+    return series
+
+
 class DictExpr(EagerExpr["DictDataFrame", DictSeries]):
     _implementation: Implementation = Implementation.UNKNOWN
 
@@ -102,10 +115,7 @@ class DictExpr(EagerExpr["DictDataFrame", DictSeries]):
     ) -> Self:
         def func(df: DictDataFrame) -> list[DictSeries]:
             try:
-                return [
-                    DictSeries(df.native[name], name=name, version=df._version)
-                    for name in evaluate_column_names(df)
-                ]
+                return [_column(df, name) for name in evaluate_column_names(df)]
             except KeyError as e:
                 if error := df._check_columns_exist(evaluate_column_names(df)):
                     raise error from e
@@ -132,10 +142,7 @@ class DictExpr(EagerExpr["DictDataFrame", DictSeries]):
                 raise ColumnNotFoundError(msg) from None
 
         def func(df: DictDataFrame) -> list[DictSeries]:
-            return [
-                DictSeries(df.native[name], name=name, version=df._version)
-                for name in names(df)
-            ]
+            return [_column(df, name) for name in names(df)]
 
         return cls(
             func,
