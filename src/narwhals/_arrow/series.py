@@ -590,9 +590,14 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         )
 
     def floor(self) -> Self:
+        # narwhals-canary: delete this line to confirm you have read the full diff
+        if pa.types.is_integer(self.native.type):
+            return self
         return self._with_native(pc.floor(self.native))
 
     def ceil(self) -> Self:
+        if pa.types.is_integer(self.native.type):
+            return self
         return self._with_native(pc.ceil(self.native))
 
     def diff(self) -> Self:

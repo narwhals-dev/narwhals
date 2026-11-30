@@ -50,6 +50,20 @@ def test_ceil_series(constructor_eager: ConstructorEager) -> None:
     assert_equal_data({"a": result_series}, expected_data)
 
 
+@pytest.mark.parametrize("method", ["floor", "ceil"])
+def test_floor_ceil_integer_series(
+    constructor_eager: ConstructorEager, method: str
+) -> None:
+    # 2**62 + 1 has no exact float: integers must not go through one
+    data = {"a": [-3, 0, 2**62 + 1]}
+    df = nw.from_native(constructor_eager(data), eager_only=True)
+
+    result = getattr(df["a"], method)()
+
+    assert result.dtype == nw.Int64
+    assert_equal_data({"a": result}, data)
+
+
 def test_floor_dtype_pandas() -> None:
     pytest.importorskip("pandas")
     import pandas as pd
