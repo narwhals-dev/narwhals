@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import functools
+import inspect
 import math
 import operator
 import random
@@ -17,11 +19,19 @@ from pizzlies._plugin._vendored import (
     not_implemented,
 )
 from pizzlies._plugin.repr import series_repr
+from pizzlies._plugin.schema import (
+    INPUT_INDEPENDENT,
+    RULE_NAMES,
+    SERIES_OPERANDS,
+    method_dtype,
+)
 from pizzlies._plugin.utils import (
+    _dtype_of_value,
     binary_op,
     canonical_nans,
     cast_values,
     first_non_null,
+    floats_if_mixed,
     infer_dtype,
     is_native_column,
     key_originals,
@@ -70,6 +80,8 @@ if TYPE_CHECKING:
 
 class DictSeries(EagerSeries["NativeSeries"]):  # type: ignore[type-var]
     _implementation = Implementation.UNKNOWN
+    # Set on a column taken from a frame, to the frame's dtype for it.
+    _declared_dtype: DType | None = None
 
     def __init__(
         self, native_series: NativeSeries, *, name: str, version: Version
@@ -91,6 +103,13 @@ class DictSeries(EagerSeries["NativeSeries"]):  # type: ignore[type-var]
 
     @property
     def dtype(self) -> DType:
+        if (dtype := self._declared_dtype) is not None:
+            return dtype
+        return self._value_dtype
+
+    @property
+    def _value_dtype(self) -> DType:
+        """The dtype inferred from the values, which kernels are picked by."""
         return infer_dtype(self.native, self._version)
 
     def native_repr(self) -> str:
@@ -170,15 +189,21 @@ class DictSeries(EagerSeries["NativeSeries"]):  # type: ignore[type-var]
             raise ShapeError(msg)
         target_length = lengths.pop()
         return [
-            s._with_native([s.native[0]] * target_length)
+            s._broadcast_to(target_length)
             if s._broadcast and len(s) != target_length
             else s
             for s in series
         ]
 
+    def _broadcast_to(self, length: int) -> Self:
+        result = self._with_native([self.native[0]] * length)
+        result._declared_dtype = self._declared_dtype
+        return result
+
     def alias(self, name: str) -> Self:
         result = self.__class__(self.native, name=name, version=self._version)
         result._broadcast = self._broadcast
+        result._declared_dtype = self._declared_dtype
         return result
 
     def _non_null(self) -> list[Any]:
@@ -194,6 +219,21 @@ class DictSeries(EagerSeries["NativeSeries"]):  # type: ignore[type-var]
                 return (other.native[0] if other.native else None), True
             return other.native, False
         return other, True
+
+    def _operand_dtype(self, other: Any) -> DType:
+        if isinstance(other, DictSeries):
+            return other.dtype
+        if other is None or other is NO_DEFAULT:
+            return self._version.dtypes.Unknown()
+        return _dtype_of_value(other, self._version)
+
+    def _floats_if_mixed(self, result: Self, *others: Any) -> Self:
+        """`result`, with ints as floats if this and `others` mix Int64 and Float64."""
+        dtypes = (self.dtype, *map(self._operand_dtype, others))
+        values = floats_if_mixed(result.native, dtypes, self._version)
+        if values is result.native:
+            return result
+        return result._with_native(values, preserve_broadcast=True)
 
     def _with_binary(
         self,
@@ -239,7 +279,7 @@ class DictSeries(EagerSeries["NativeSeries"]):  # type: ignore[type-var]
         # receiver infers as `Unknown`; Kleene logic gives null for integer operands
         # there too, so it's right whichever dtype `other` has.
         dtypes = self._version.dtypes
-        if isinstance(self.dtype, (dtypes.Boolean, dtypes.Unknown)):
+        if isinstance(self._value_dtype, (dtypes.Boolean, dtypes.Unknown)):
             return self._with_binary(kleene, other, propagate_null=False)
         return self._with_binary(bitwise, other)
 
@@ -360,7 +400,7 @@ class DictSeries(EagerSeries["NativeSeries"]):  # type: ignore[type-var]
             if rhs_is_scalar
             else infer_dtype(rhs, self._version).is_float()
         )
-        return rhs_is_float or self.dtype.is_float()
+        return rhs_is_float or self._value_dtype.is_float()
 
     def _floordiv_kernel(self, other: Any) -> Callable[[Any, Any], Any]:
         """Pick the float or the integer kernel once, from both operands' dtypes."""
@@ -470,10 +510,12 @@ class DictSeries(EagerSeries["NativeSeries"]):  # type: ignore[type-var]
         return self.clip_lower(lower_bound).clip_upper(upper_bound)
 
     def clip_lower(self, lower_bound: Any) -> Self:
-        return self._with_binary(self._clip_op(max), lower_bound, propagate_null=False)
+        result = self._with_binary(self._clip_op(max), lower_bound, propagate_null=False)
+        return self._floats_if_mixed(result, lower_bound)
 
     def clip_upper(self, upper_bound: Any) -> Self:
-        return self._with_binary(self._clip_op(min), upper_bound, propagate_null=False)
+        result = self._with_binary(self._clip_op(min), upper_bound, propagate_null=False)
+        return self._floats_if_mixed(result, upper_bound)
 
     # TODO(FBruzzesi): Do not fallback to super implementation
     def is_between(
@@ -724,22 +766,28 @@ class DictSeries(EagerSeries["NativeSeries"]):  # type: ignore[type-var]
             # e.g. `lit(None).fill_null(col("a"))`: broadcast the scalar receiver.
             receiver = self.native[0]
             result = list(fill) if receiver is None else [receiver] * len(fill)
-            return self._with_native(result, preserve_broadcast=False)
+            return self._floats_if_mixed(self._with_native(result), value)
         else:
             result = [
                 new if current is None else current
                 for current, new in zip(self.native, fill, strict=True)
             ]
-        return self._with_native(result, preserve_broadcast=True)
+        return self._floats_if_mixed(
+            self._with_native(result, preserve_broadcast=True), value
+        )
 
     def fill_nan(self, value: float | None) -> Self:
-        return self._with_native(
+        result = self._with_native(
             [
                 value if isinstance(current, float) and math.isnan(current) else current
                 for current in self.native
             ],
             preserve_broadcast=True,
         )
+        # Only float columns hold NaNs, so others keep their dtype (and values).
+        if not self.dtype.is_float():
+            return result
+        return self._floats_if_mixed(result, value)
 
     def replace_strict(
         self,
@@ -792,6 +840,9 @@ class DictSeries(EagerSeries["NativeSeries"]):  # type: ignore[type-var]
                     else replacement
                     for value, fill_value in zip(values, fill, strict=True)
                 ]
+        if return_dtype is None:
+            dtypes = [*map(self._operand_dtype, new), self._operand_dtype(default)]
+            result = floats_if_mixed(result, dtypes, self._version)
         return self._with_native(result)
 
     def mode(self, *, keep: ModeKeepStrategy) -> Self:
@@ -1135,7 +1186,7 @@ class DictSeries(EagerSeries["NativeSeries"]):  # type: ignore[type-var]
             msg = "Index values should not be null"
             raise ComputeError(msg)
         native = values.native
-        dtype = self.dtype
+        dtype = self._value_dtype
         if not isinstance(dtype, self._version.dtypes.Unknown) and values.dtype != dtype:
             native = cast_values(native, dtype, self._version)
         replacements = repeat(native[0], n_indices) if n_values == 1 else native
@@ -1384,6 +1435,55 @@ class DictSeries(EagerSeries["NativeSeries"]):  # type: ignore[type-var]
 
     bin_intervals = not_implemented()
     map: Any = not_implemented()
+
+
+def _with_rule_dtype(name: str, method: Callable[..., Any]) -> Callable[..., Any]:
+    signature = inspect.signature(method)
+    operands = SERIES_OPERANDS.get(name, ("other",) if name.startswith("__") else ())
+    independent = name in INPUT_INDEPENDENT
+
+    @functools.wraps(method)
+    def wrapper(receiver: Any, *args: Any, **kwargs: Any) -> Any:
+        result = method(receiver, *args, **kwargs)
+        series = receiver if isinstance(receiver, DictSeries) else receiver.compliant
+        dtype = series._declared_dtype
+        if not isinstance(result, DictSeries) or (dtype is None and not independent):
+            return result
+        bound = signature.bind(receiver, *args, **kwargs)
+        bound.apply_defaults()
+        arguments = bound.arguments
+        rule = method_dtype(
+            name,
+            series._version.dtypes.Unknown() if dtype is None else dtype,
+            arguments,
+            (
+                series._operand_dtype(arguments[arg])
+                for arg in operands
+                if arg in arguments
+            ),
+            series._version,
+        )
+        if not isinstance(rule, series._version.dtypes.Unknown):
+            result._declared_dtype = rule
+        return result
+
+    return wrapper
+
+
+def apply_dtype_rules(cls: type, namespace: str = "") -> None:
+    """Give results of `cls`' methods the dtypes which expressions' results get.
+
+    That is, by the rules in `pizzlies._plugin.schema`, if the input's dtype is known
+    (e.g. a frame's column). Otherwise they're inferred from the values, so e.g. adding 1 to an empty `Int64`
+    Series would give `Unknown`.
+    """
+    for name in RULE_NAMES:
+        prefix, _, attr = name.rpartition(".")
+        if prefix == namespace and callable(method := getattr(cls, attr, None)):
+            setattr(cls, attr, _with_rule_dtype(name, method))
+
+
+apply_dtype_rules(DictSeries)
 
 
 def _rolling_prefix_sums(

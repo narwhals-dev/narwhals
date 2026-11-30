@@ -7,7 +7,9 @@ from functools import lru_cache, partial
 from typing import TYPE_CHECKING, Any
 
 from narwhals.compliant import StringNamespace
+from narwhals.exceptions import ComputeError
 from pizzlies._plugin._vendored import SeriesNamespace
+from pizzlies._plugin.series import apply_dtype_rules
 from pizzlies._plugin.utils import parse_datetime_format, parse_time_format
 
 if TYPE_CHECKING:
@@ -162,6 +164,13 @@ class DictSeriesStringNamespace(
 
     def to_datetime(self, format: str | None) -> DictSeries:
         fmt = parse_datetime_format(self.native) if format is None else format
+        if format is None and fmt.endswith("%z"):
+            # As in Polars: the dtype can't depend on the data, see `_plugin.schema`.
+            msg = (
+                "`to_datetime` was called with no format, but a time zone is part of "
+                "the data. Pass a format, e.g. one ending in `%z`."
+            )
+            raise ComputeError(msg)
 
         def parse(value: str) -> datetime:
             parsed = datetime.strptime(value, fmt)  # noqa: DTZ007
@@ -197,3 +206,6 @@ class DictSeriesStringNamespace(
 
     def pad_end(self, length: int, fill_char: str) -> DictSeries:
         return self._unary(lambda value: value.ljust(length, fill_char))
+
+
+apply_dtype_rules(DictSeriesStringNamespace, "str")
