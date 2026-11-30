@@ -23,6 +23,7 @@ from narwhals.exceptions import (
     UnsupportedDTypeError,
 )
 from tests.utils import (
+    DUCKDB_VERSION,
     PANDAS_VERSION,
     POLARS_VERSION,
     Constructor,
@@ -407,12 +408,27 @@ def test_bin_intervals_scalar(
     xfail_builtin_dask(df, request)
     a = nw.col("a")
     result = df.select(
+        a.min().bin_intervals([1], labels=False),
+        total=a.sum().bin_intervals([5], labels=False),
+    )
+    assert_equal_data(result, {"a": [0], "total": [1]})
+
+
+def test_bin_intervals_broadcast_and_over(
+    constructor: Constructor, request: pytest.FixtureRequest
+) -> None:
+    if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
+        pytest.skip(reason="`over` requires DuckDB 1.3.0")
+    xfail_polars(constructor, request)
+    df = nw.from_native(constructor({"g": [0, 1, 0], "a": [2, 0, 3]}))
+    xfail_builtin_dask(df, request)
+    a = nw.col("a")
+    result = df.select(
         "g",
         a.min().bin_intervals([1], labels=False),
         over=a.max().over("g").bin_intervals([3], labels=False),
-        total=a.sum().bin_intervals([5], labels=False),
     )
-    expected = {"g": [0, 0, 1], "a": [0, 0, 0], "over": [1, 1, 0], "total": [1, 1, 1]}
+    expected = {"g": [0, 0, 1], "a": [0, 0, 0], "over": [1, 1, 0]}
     assert_equal_data(result.sort("g", "over"), expected)
 
 
