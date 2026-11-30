@@ -36,6 +36,7 @@ __all__ = [
     "csv_to_native",
     "dtypes_compatible",
     "first_non_null",
+    "floats_if_mixed",
     "infer_dtype",
     "is_native_column",
     "is_native_frame",
@@ -53,6 +54,9 @@ __all__ = [
 
 INFER_SAMPLE_SIZE = 5
 """How many non-null values are inspected when inferring a column's dtype."""
+
+INFER_SCHEMA_LENGTH = 100
+"""How many rows are inspected when inferring a frame's schema, as in Polars."""
 
 EPOCH_DATE = date(1970, 1, 1)
 EPOCH_NAIVE = datetime(1970, 1, 1)
@@ -178,13 +182,18 @@ def _dtype_of_value(value: Any, version: Version) -> DType:
     return native_to_narwhals_dtype(type(value), version)
 
 
-def infer_dtype(values: Iterable[Any], version: Version) -> DType:
+def infer_dtype(
+    values: Iterable[Any], version: Version, *, max_rows: int | None = None
+) -> DType:
     """Infer the Narwhals dtype from the first `INFER_SAMPLE_SIZE` non-null values.
 
-    Mixed `Int64`/`Float64` samples promote to `Float64`; any other mixture is
-    reported as `Unknown`.
+    Only the first `max_rows` values are inspected, if given: without non-null values
+    among them, the dtype is `Unknown`. Mixed `Int64`/`Float64` samples promote to
+    `Float64`; any other mixture is reported as `Unknown`.
     """
     dtypes = version.dtypes
+    if max_rows is not None:
+        values = islice(values, max_rows)
     non_null = (value for value in values if value is not None)
     first = next(non_null, None)
     if first is None:
@@ -785,6 +794,20 @@ def first_non_null(values: Iterable[Any]) -> Any:
     return next((value for value in values if value is not None), None)
 
 
+def floats_if_mixed(
+    values: list[Any], dtypes: Iterable[DType], version: Version
+) -> list[Any]:
+    """`values`, with ints as floats if `dtypes` (the operands') mix Int64 and Float64.
+
+    The result's dtype is then `Float64` (see `pizzlies._plugin.schema.supertype`), so
+    its values must be floats, even those taken from the integer operand.
+    """
+    found = set(dtypes)
+    if version.dtypes.Int64() not in found or version.dtypes.Float64() not in found:
+        return values
+    return [float(value) if type(value) is int else value for value in values]
+
+
 def _to_float_column(values: Iterable[Any]) -> list[Any]:
     return [None if value is None else float(value) for value in values]
 
@@ -997,3 +1020,43 @@ def gatherer(indices: Sequence[int]) -> Callable[[Sequence[Any]], list[Any]]:
         getter = itemgetter(*indices)
         return lambda column: list(getter(column))
     return lambda column: [column[i] for i in indices]
+
+
+# --- Columns read by expressions ----------------------------------------------------
+
+
+def _nodes_input_columns(nodes: Iterable[Any]) -> set[str] | None:
+    """The columns read by an expression with these (Narwhals) `nodes`, if known."""
+    columns: set[str] = set()
+    for node in nodes:
+        if node.name == "col":
+            columns.update(node.kwargs["names"])
+        elif node.kind.name in {"ALL", "EXCLUDE", "NTH", "SELECTOR"}:
+            # These depend on which columns the input has, and in which order.
+            return None
+        for key in ("partition_by", "order_by"):
+            columns.update(node.kwargs.get(key) or ())
+        for arg in node.exprs:
+            if isinstance(arg, str):
+                if not node.str_as_lit:
+                    columns.add(arg)
+            elif (sub_nodes := getattr(arg, "_nodes", None)) is not None:
+                if (sub_columns := _nodes_input_columns(sub_nodes)) is None:
+                    return None
+                columns |= sub_columns
+    return columns
+
+
+def exprs_input_columns(exprs: Iterable[Any]) -> frozenset[str] | None:
+    """The columns read by `exprs` (expressions or names), or `None` if unknown."""
+    columns: set[str] = set()
+    for expr in exprs:
+        if isinstance(expr, str):
+            columns.add(expr)
+            continue
+        if (metadata := getattr(expr, "_opt_metadata", None)) is None:
+            return None  # e.g. built by Narwhals internally
+        if (expr_columns := _nodes_input_columns(metadata.iter_nodes_reversed())) is None:
+            return None
+        columns |= expr_columns
+    return frozenset(columns)
