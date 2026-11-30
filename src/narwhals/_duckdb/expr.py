@@ -11,6 +11,7 @@ from narwhals._duckdb.expr_map import DuckDBExprMapNamespace
 from narwhals._duckdb.expr_str import DuckDBExprStringNamespace
 from narwhals._duckdb.expr_struct import DuckDBExprStructNamespace
 from narwhals._duckdb.utils import (
+    NW_TO_DUCKDB_DTYPES,
     DeferredTimeZone,
     F,
     col,
@@ -183,6 +184,12 @@ class DuckDBExpr(SQLExpr["DuckDBLazyFrame", "Expression"]):
             # DuckDB<2 rejects aggregates in `select`, and `aggregate` rejects windows.
             aliased = [expr.alias(f"{i}") for i, expr in enumerate(exprs)]
             return list(df._with_native(df.native.aggregate(aliased)).schema.values())
+
+    def _bin_edge_lit(self, edge: float, dtype: IntoDType) -> Expression:
+        if isinstance(edge, int) and not -(2**63) <= edge < 2**64:
+            # DuckDB<1.5 reads ints beyond 64 bits as DOUBLE, so parse the exact text.
+            return lit(str(edge)).cast(NW_TO_DUCKDB_DTYPES[dtype.base_type()])
+        return lit(edge)
 
     def __invert__(self) -> Self:
         invert = cast("Callable[..., Expression]", operator.invert)

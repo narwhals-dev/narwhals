@@ -499,6 +499,30 @@ def test_bin_intervals_int128(constructor: Constructor) -> None:
     assert_equal_data(result, {"a": [0, 1]})
 
 
+@pytest.mark.parametrize(
+    ("right_closed", "expected"), [(False, [0, 1, 1]), (True, [0, 0, 1])]
+)
+def test_bin_intervals_int128_edges_beyond_64_bits(
+    constructor: Constructor,
+    request: pytest.FixtureRequest,
+    *,
+    right_closed: bool,
+    expected: list[int],
+) -> None:
+    if not any(x in str(constructor) for x in ("duckdb", "polars")):
+        pytest.skip("Int128 is not supported")
+    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.18"):
+        pytest.skip("Int128 requires Polars 1.18")
+    xfail_polars(constructor, request, precision=True)
+    df = nw.from_native(constructor({"a": [1, 2, 3]}))
+    # Built from 64-bit literals: an untyped `2**64` would itself be imprecise.
+    two_64 = nw.lit(2**32, nw.Int128) * 2**32
+    bins = (nw.col("a").cast(nw.Int128) + two_64).bin_intervals(
+        [2**64 + 2], labels=False, right_closed=right_closed
+    )
+    assert_equal_data(df.select(bins), {"a": expected})
+
+
 def test_bin_intervals_sqlframe_standalone() -> None:
     pytest.importorskip("sqlframe")
     from sqlframe.standalone import StandaloneSession
