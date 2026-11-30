@@ -10,9 +10,7 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
-# Raise to the first Narwhals release with `native_repr` before tagging pizzlies: the
-# publish workflow runs the tests against this floor, and the repr tests need it.
-dependencies = ["narwhals>=2.29.0"]
+dependencies = ["narwhals>=2.30.0"]
 
 [project.optional-dependencies]
 # Zstd-compressed Parquet (Polars' default) on Python < 3.14, which lacks `compression.zstd`.
