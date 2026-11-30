@@ -15,7 +15,6 @@ from typing import (
     overload,
 )
 
-from narwhals._compliant.selectors import is_compliant_selector
 from narwhals._exceptions import issue_warning
 from narwhals._expression_parsing import (
     _parse_into_expr,
@@ -227,6 +226,8 @@ class BaseFrame(Generic[_FrameT]):
     def select(
         self, *exprs: IntoExpr | Iterable[IntoExpr], **named_exprs: IntoExpr
     ) -> Self:
+        from narwhals._compliant.selectors import is_compliant_selector
+
         flat_exprs = tuple(flatten(exprs))
         if flat_exprs and all(isinstance(x, str) for x in flat_exprs) and not named_exprs:
             # fast path!
