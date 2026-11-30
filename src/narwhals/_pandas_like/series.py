@@ -791,18 +791,13 @@ class PandasLikeSeries(EagerSeries[Any]):
         impl = self._implementation
 
         dtype_backend = get_dtype_backend(native.dtype, impl)
-        native_dtype = (
-            narwhals_to_native_dtype(return_dtype, dtype_backend, impl, self._version)
-            if return_dtype
-            else None
-        )
 
         # Use pandas Index.get_indexer to find positions of values in old
         idxs = namespace.Index(old).get_indexer(native)
         was_matched = idxs >= 0
 
         native_result = self._replacements(
-            new, idxs, was_matched, native_dtype, dtype_backend
+            new, idxs, was_matched, return_dtype, dtype_backend
         )
 
         default_native = None
@@ -840,8 +835,10 @@ class PandasLikeSeries(EagerSeries[Any]):
         ):
             # `where` and `cast` wrap integers that overflow (1000 -> -24 for Int8)
             # instead of raising, so compare the `default` values in use to the result.
+            # `to_numeric`: a castable `default` (e.g. "5") is compared by value.
             default_in_use = ~was_matched & namespace.notna(default_native)
-            if ((result.native != default_native) & default_in_use).any():
+            expected = namespace.to_numeric(default_native)
+            if ((result.native != expected) & default_in_use).any():
                 msg = f"`default` has values in use that don't fit {return_dtype}."
                 raise InvalidOperationError(msg)
         return result
@@ -851,16 +848,28 @@ class PandasLikeSeries(EagerSeries[Any]):
         new: Sequence[Any],
         idxs: _1DArrayInt,
         was_matched: _1DArrayBool,
-        native_dtype: Any,
+        return_dtype: IntoDType | None,
         dtype_backend: DTypeBackend,
     ) -> Any:
         """Return each matched row's replacement, unmatched rows hold any value."""
         namespace = self.__native_namespace__()
         array_funcs = self._array_funcs
-        if native_dtype is not None and not was_matched.any():
+        native_dtype = (
+            narwhals_to_native_dtype(
+                return_dtype, dtype_backend, self._implementation, self._version
+            )
+            if return_dtype
+            else None
+        )
+        if return_dtype is not None and not was_matched.any():
             # No replacement is in use: every row is filled from `default`, or null.
+            # An integer placeholder keeps integer dtypes exact, without it pandas
+            # fills with NaN as float64, which rounds large defaults.
             return namespace.Series(
-                index=self.native.index, dtype=native_dtype, name=self.name
+                0 if return_dtype.is_integer() else None,
+                index=self.native.index,
+                dtype=native_dtype,
+                name=self.name,
             )
         if native_dtype is not None:
             # Only the replacements in use must fit `return_dtype`: overwrite the
