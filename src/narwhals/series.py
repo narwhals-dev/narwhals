@@ -2904,14 +2904,19 @@ class Series(Generic[IntoSeriesT]):
     ) -> DataFrame[Any]:
         """Bin values into buckets and count their occurrences.
 
+        Null and NaN values are not counted.
+
         Warning:
             This functionality is considered **unstable**. It may be changed at any point
             without it being considered a breaking change.
 
         Arguments:
-            bins: A monotonically increasing sequence of values.
-            bin_count: If no bins provided, this will be used to determine the distance of the bins.
-            include_breakpoint: Include a column that shows the intervals as categories.
+            bins: A monotonically increasing sequence of bin edges.
+            bin_count: If no bins provided, the number of equal-width bins spanning
+                the data. If the data has no non-missing values, the bins span [0, 1].
+                Defaults to 10.
+            include_breakpoint: Include a `breakpoint` column with the upper edge of
+                each bin.
 
         Examples:
             >>> import pandas as pd
