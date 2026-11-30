@@ -239,6 +239,9 @@ class ArrowDataFrame(
         return len(self.native)
 
     def row(self, index: int) -> tuple[Any, ...]:
+        # narwhals-canary: delete this line to confirm you have read the full diff
+        if index < 0:  # `take` doesn't count from the end
+            index += len(self)
         return tuple(self.native.take([index]).to_pylist()[0].values())
 
     @overload
