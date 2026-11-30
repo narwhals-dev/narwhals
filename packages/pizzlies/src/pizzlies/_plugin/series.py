@@ -1318,7 +1318,7 @@ class DictSeries(EagerSeries["NativeSeries"]):  # type: ignore[type-var]
     def _hist_no_bins(self, *, include_breakpoint: bool) -> DictDataFrame:
         from pizzlies._plugin.dataframe import DictDataFrame
 
-        # Typed like the result with bins: an empty column alone would infer `Unknown`.
+        # Without a schema, empty columns infer `Unknown`.
         dtypes = self._version.dtypes
         schema = {"breakpoint": dtypes.Float64(), "count": dtypes.Int64()}
         if not include_breakpoint:
