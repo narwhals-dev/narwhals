@@ -1315,20 +1315,24 @@ class DictSeries(EagerSeries["NativeSeries"]):  # type: ignore[type-var]
             return {"breakpoint": [float(edge) for edge in bins[1:]], "count": counts}
         return {"count": counts}
 
+    def _hist_no_bins(self, *, include_breakpoint: bool) -> DictDataFrame:
+        from pizzlies._plugin.dataframe import DictDataFrame
+
+        # Typed like the result with bins: an empty column alone would infer `Unknown`.
+        dtypes = self._version.dtypes
+        schema = {"breakpoint": dtypes.Float64(), "count": dtypes.Int64()}
+        if not include_breakpoint:
+            del schema["breakpoint"]
+        return DictDataFrame.from_dict({}, context=self, schema=schema)
+
     def hist_from_bins(
         self, bins: list[float], *, include_breakpoint: bool
     ) -> DictDataFrame:
         from pizzlies._plugin.dataframe import DictDataFrame
 
-        data: DictFrame
         if len(bins) <= 1:
-            data = (
-                {"breakpoint": [], "count": []} if include_breakpoint else {"count": []}
-            )
-        else:
-            data = self._hist_data(
-                self.native, bins, include_breakpoint=include_breakpoint
-            )
+            return self._hist_no_bins(include_breakpoint=include_breakpoint)
+        data = self._hist_data(self.native, bins, include_breakpoint=include_breakpoint)
         return DictDataFrame(data, version=self._version)
 
     def hist_from_bin_count(
@@ -1337,10 +1341,7 @@ class DictSeries(EagerSeries["NativeSeries"]):  # type: ignore[type-var]
         from pizzlies._plugin.dataframe import DictDataFrame
 
         if bin_count == 0:
-            data: DictFrame = (
-                {"breakpoint": [], "count": []} if include_breakpoint else {"count": []}
-            )
-            return DictDataFrame(data, version=self._version)
+            return self._hist_no_bins(include_breakpoint=include_breakpoint)
         values = [
             value
             for value in self.native
