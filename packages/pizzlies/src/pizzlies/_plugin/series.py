@@ -1272,7 +1272,7 @@ class DictSeries(EagerSeries["NativeSeries"]):  # type: ignore[type-var]
         right_closed: bool,
     ) -> Self:
         dtype = self.dtype
-        # `Unknown` means every value is null.
+        # `Unknown` admits all-null input; mixed types are not checked value by value.
         if not (
             dtype.is_integer()
             or dtype.is_float()
