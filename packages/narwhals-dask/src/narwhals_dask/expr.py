@@ -79,6 +79,15 @@ def trivial_binary_right(op: Callable[..., dx.Series]) -> Any:
     return lambda self, other: self._reverse_binary_op(op, other)
 
 
+def _cast_int_checked(series: pd.Series, dtype: Any) -> pd.Series:
+    result = series.astype(dtype)
+    # Casts between nullable ints wrap values that don't fit (1000 -> -24 for Int8).
+    if series.dtype.kind in "iu" and (result != series).any():
+        msg = f"`replace_strict` has values in use that don't fit {dtype}."
+        raise InvalidOperationError(msg)
+    return result
+
+
 class DaskExpr(CompliantExpr["DaskLazyFrame", "dx.Series"]):  # pyright: ignore[reportInvalidTypeArguments]
     _implementation: Implementation = Implementation.DASK
 
@@ -715,6 +724,13 @@ class DaskExpr(CompliantExpr["DaskLazyFrame", "dx.Series"]):  # pyright: ignore[
                         .convert_dtypes(dtype_backend="numpy_nullable")
                         .dtype
                     )
+                if return_dtype.is_integer():
+                    return [
+                        res.map_partitions(
+                            _cast_int_checked, native_dtype, meta=(res.name, native_dtype)
+                        )
+                        for res in results
+                    ]
                 return [res.astype(native_dtype) for res in results]
 
             return results

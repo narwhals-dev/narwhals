@@ -402,3 +402,25 @@ def test_replace_strict_null_default_int_return_dtype(
     )
     # No schema check: NumPy-backed pandas returns Float64 to hold the null.
     assert_equal_data(result, {"a": [0, None]})
+
+
+def test_replace_strict_dask_nullable_value_out_of_return_dtype_range(
+    request: pytest.FixtureRequest,
+) -> None:
+    # The `dask` constructor is NumPy-backed, while casts between nullable ints
+    # are the ones that wrap values around instead of raising.
+    pytest.importorskip("dask")
+    pd = pytest.importorskip("pandas")
+    import dask.dataframe as dd
+
+    frame = pd.DataFrame({"a": [1, 3]}).convert_dtypes()
+    df = nw.from_native(dd.from_pandas(frame, npartitions=1))
+    if type(df._compliant_frame).__module__.startswith("narwhals._dask"):
+        request.applymarker(
+            pytest.mark.xfail(
+                reason="Fixed in the narwhals-dask plugin only, the built-in backend is frozen"
+            )
+        )
+    expr = nw.col("a").replace_strict({1: 1000}, default=-1, return_dtype=nw.Int8)
+    with pytest.raises(InvalidOperationError):
+        df.select(expr).collect()
