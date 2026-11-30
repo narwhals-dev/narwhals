@@ -75,14 +75,16 @@ def test_collect_batches_invalid_backend(constructor: Constructor, backend: Any)
         lf.collect_batches(backend=backend)
 
 
-def test_collect_batches_polars_error() -> None:
+@pytest.mark.parametrize("chunk_size", [None, 1])
+def test_collect_batches_polars_error(chunk_size: int | None) -> None:
+    # The failing value comes after a valid one, so a backend that ends the
+    # stream early instead of raising would yield a partial result.
     pl = pytest.importorskip("polars")
-    lf = nw.from_native(pl.LazyFrame({"a": ["x"]})).with_columns(
+    lf = nw.from_native(pl.LazyFrame({"a": ["1", "x", "3"]})).with_columns(
         nw.col("a").cast(nw.Int64)
     )
-    batches = lf.collect_batches()
     with pytest.raises(InvalidOperationError):
-        next(batches)
+        list(lf.collect_batches(chunk_size=chunk_size))
 
 
 def test_collect_batches_duckdb_duplicate_names() -> None:
@@ -91,6 +93,18 @@ def test_collect_batches_duckdb_duplicate_names() -> None:
     lf = nw.from_native(duckdb.sql("SELECT 1 AS a, 2 AS a WHERE 1 = 0"))
     with pytest.raises(nw.exceptions.DuplicateError):
         list(lf.collect_batches())
+
+
+def test_collect_batches_duckdb_error_releases_connection() -> None:
+    duckdb = pytest.importorskip("duckdb")
+    pytest.importorskip("pyarrow")
+    con = duckdb.connect()
+    lf = nw.from_native(con.sql("SELECT 1 AS a, 2 AS a FROM range(100000)"))
+    # The exception info stays alive, as it would for a caller that keeps it.
+    with pytest.raises(nw.exceptions.DuplicateError) as excinfo:
+        list(lf.collect_batches(chunk_size=10))
+    assert excinfo.value is not None
+    assert con.execute("SELECT 42").fetchall() == [(42,)]
 
 
 @pytest.mark.parametrize("nw_stable", [nw_v1, nw_v2])

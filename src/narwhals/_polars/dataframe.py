@@ -806,7 +806,9 @@ class PolarsLazyFrame(PolarsBaseFrame[pl.LazyFrame]):
     def collect_batches(
         self, backend: _EagerAllowedImpl | None, chunk_size: int | None
     ) -> Iterator[CompliantDataFrameAny]:
-        if self._backend_version < (1, 34):
+        # Polars 1.34 to 1.36 end the native iterator without raising when the
+        # query fails, so a failed query reads as a shorter result.
+        if self._backend_version < (1, 37):
             yield from iter_slices(self.collect(backend), chunk_size)
             return
         batches = iter(self.native.collect_batches(chunk_size=chunk_size))

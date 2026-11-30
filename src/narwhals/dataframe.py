@@ -2586,8 +2586,9 @@ class LazyFrame(BaseFrame[LazyFrameT]):
             This functionality is considered **unstable**. It may be changed at any point
             without it being considered a breaking change.
 
-        Backends that can stream results (Polars, DuckDB) yield each batch as it is
-        produced. The others collect the whole result first and then split it.
+        Backends that can stream results (Polars 1.37+, DuckDB) yield each batch as it
+        is produced. The others, and older Polars versions, collect the whole result
+        first and then split it.
 
         Arguments:
             chunk_size: the most rows in each batch. If None, the backend decides how
