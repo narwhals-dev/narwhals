@@ -708,6 +708,13 @@ class DaskExpr(CompliantExpr["DaskLazyFrame", "dx.Series"]):  # pyright: ignore[
 
             if return_dtype:
                 native_dtype = narwhals_to_native_dtype(return_dtype, self._version)
+                if return_dtype.is_integer() or return_dtype.is_boolean():
+                    # NumPy ints and bools can't hold the nulls `default` may bring in.
+                    native_dtype = (
+                        pd.Series([], dtype=native_dtype)
+                        .convert_dtypes(dtype_backend="numpy_nullable")
+                        .dtype
+                    )
                 return [res.astype(native_dtype) for res in results]
 
             return results
