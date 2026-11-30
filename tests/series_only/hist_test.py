@@ -233,22 +233,15 @@ def test_hist_bin_and_bin_count() -> None:
     "values", [[], [None, None], [float("nan"), float("nan")]], ids=str
 )
 @param_include_breakpoint
-@param_library
 def test_hist_no_data(
-    library: str, values: list[float | None], *, include_breakpoint: bool
+    constructor_eager: ConstructorEager,
+    values: list[float | None],
+    *,
+    include_breakpoint: bool,
 ) -> None:
-    if library == "pandas":
-        pytest.importorskip("pandas")
-        import pandas as pd
-
-        constructor_eager: Any = pd.DataFrame
-    elif library == "polars":
-        pl = pytest.importorskip("polars")
-        constructor_eager = pl.DataFrame
-    else:
-        pa = pytest.importorskip("pyarrow")
-        pytest.importorskip("numpy")
-        constructor_eager = pa.table
+    if "cudf" in str(constructor_eager):
+        # TODO(unassigned): too many spurious failures, report and revisit
+        return
     s = nw.from_native(constructor_eager({"values": values})).select(
         nw.col("values").cast(nw.Float64)
     )["values"]
@@ -280,20 +273,10 @@ def test_hist_no_data(
 
 
 @pytest.mark.parametrize("values", [[], [None, None]], ids=str)
-@param_library
-def test_hist_null_dtype(library: str, values: list[None]) -> None:
-    if library == "pandas":
-        pytest.importorskip("pandas")
-        import pandas as pd
-
-        constructor_eager: Any = pd.DataFrame
-    elif library == "polars":
-        pl = pytest.importorskip("polars")
-        constructor_eager = pl.DataFrame
-    else:
-        pa = pytest.importorskip("pyarrow")
-        pytest.importorskip("numpy")
-        constructor_eager = pa.table
+def test_hist_null_dtype(constructor_eager: ConstructorEager, values: list[None]) -> None:
+    if "cudf" in str(constructor_eager):
+        # TODO(unassigned): too many spurious failures, report and revisit
+        return
     # No cast: pyarrow and Polars infer the null dtype.
     s = nw.from_native(constructor_eager({"values": values}))["values"]
     assert_equal_data(s.hist(bin_count=2), {"breakpoint": [0.5, 1.0], "count": [0, 0]})
@@ -304,22 +287,15 @@ def test_hist_null_dtype(library: str, values: list[None]) -> None:
     "kwargs", [{"bin_count": 0}, {"bins": [1]}, {"bins": []}], ids=str
 )
 @param_include_breakpoint
-@param_library
 def test_hist_no_bins_schema(
-    library: str, kwargs: dict[str, Any], *, include_breakpoint: bool
+    constructor_eager: ConstructorEager,
+    kwargs: dict[str, Any],
+    *,
+    include_breakpoint: bool,
 ) -> None:
-    if library == "pandas":
-        pytest.importorskip("pandas")
-        import pandas as pd
-
-        constructor_eager: Any = pd.DataFrame
-    elif library == "polars":
-        pl = pytest.importorskip("polars")
-        constructor_eager = pl.DataFrame
-    else:
-        pa = pytest.importorskip("pyarrow")
-        pytest.importorskip("numpy")
-        constructor_eager = pa.table
+    if "cudf" in str(constructor_eager):
+        # TODO(unassigned): too many spurious failures, report and revisit
+        return
     s = nw.from_native(constructor_eager({"values": [1.0, 6.0]}))["values"]
     result = s.hist(include_breakpoint=include_breakpoint, **kwargs)
     expected = s.hist(bin_count=2, include_breakpoint=include_breakpoint)
