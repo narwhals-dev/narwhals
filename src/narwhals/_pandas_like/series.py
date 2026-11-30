@@ -835,12 +835,15 @@ class PandasLikeSeries(EagerSeries[Any]):
         ):
             # `where` and `cast` wrap integers that overflow (1000 -> -24 for Int8)
             # instead of raising, so compare the `default` values in use to the result.
-            # `to_numeric`: a castable `default` (e.g. "5") is compared by value.
             default_in_use = ~was_matched & namespace.notna(default_native)
-            expected = namespace.to_numeric(default_native)
-            if ((result.native != expected) & default_in_use).any():
-                msg = f"`default` has values in use that don't fit {return_dtype}."
-                raise InvalidOperationError(msg)
+            if default_in_use.any():
+                if self._is_native(default_native):
+                    default_native = default_native[default_in_use]
+                # `to_numeric`: a castable `default` (e.g. "5") is compared by value.
+                expected = namespace.to_numeric(default_native)
+                if (result.native[default_in_use] != expected).any():
+                    msg = f"`default` has values in use that don't fit {return_dtype}."
+                    raise InvalidOperationError(msg)
         return result
 
     def _replacements(

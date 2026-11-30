@@ -81,6 +81,8 @@ tests/expr_and_series/replace_strict_test.py::test_replace_strict_expr_basic[dic
 tests/expr_and_series/replace_strict_test.py::test_replace_strict_expr_basic[dict-old2-None-return_dtype2]
 tests/expr_and_series/replace_strict_test.py::test_replace_strict_expr_basic[dict[lazy]-old0-new0-return_dtype0]
 tests/expr_and_series/replace_strict_test.py::test_replace_strict_expr_basic[dict[lazy]-old2-None-return_dtype2]
+tests/expr_and_series/replace_strict_test.py::test_replace_strict_unused_default_not_castable_to_return_dtype[dict[lazy]]
+tests/expr_and_series/replace_strict_test.py::test_replace_strict_unused_default_not_castable_to_return_dtype[dict]
 tests/expr_and_series/replace_strict_test.py::test_replace_strict_unused_default_out_of_return_dtype_range[dict[lazy]]
 tests/expr_and_series/replace_strict_test.py::test_replace_strict_unused_default_out_of_return_dtype_range[dict]
 tests/expr_and_series/replace_strict_test.py::test_replace_strict_unused_value_out_of_return_dtype_range[dict-data0-mapping0-expected0]

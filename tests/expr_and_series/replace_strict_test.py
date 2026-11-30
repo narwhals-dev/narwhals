@@ -424,3 +424,19 @@ def test_replace_strict_dask_nullable_value_out_of_return_dtype_range(
     expr = nw.col("a").replace_strict({1: 1000}, default=-1, return_dtype=nw.Int8)
     with pytest.raises(InvalidOperationError):
         df.select(expr).collect()
+
+
+def test_replace_strict_unused_default_not_castable_to_return_dtype(
+    constructor: Constructor, request: pytest.FixtureRequest
+) -> None:
+    xfail_if_pyspark_connect(constructor, request)
+
+    if "polars" in str(constructor) and polars_lt_v1:
+        pytest.skip(reason=pl_skip_reason)
+
+    df = nw.from_native(constructor({"a": [1, 1]}))
+    result = df.select(
+        nw.col("a").replace_strict({1: 10}, default="unused", return_dtype=nw.Int8)
+    )
+    assert result.collect_schema() == {"a": nw.Int8()}
+    assert_equal_data(result, {"a": [10, 10]})
