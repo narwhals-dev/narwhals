@@ -20,6 +20,7 @@ common encodings and compression codecs (zstd needs Python 3.14+, or
 
 from __future__ import annotations
 
+import sys
 from typing import TYPE_CHECKING, Any
 
 import narwhals as nw
@@ -102,13 +103,17 @@ __version__: str
 BACKEND = PluginName("pizzlies")
 """This package's plugin name, for any Narwhals function which takes a `backend`."""
 
+# Passing the module itself, rather than `BACKEND`, spares Narwhals from looking it up in
+# the installed entry points, which (with `importlib.metadata`) is slow.
+_SELF = sys.modules[__name__]
+
 
 def from_dict(
     data: Mapping[str, Any],
     schema: IntoSchema | Mapping[str, IntoDType | None] | None = None,
 ) -> DataFrame[Any]:
     """Instantiate a DataFrame from a dictionary of columns, see `narwhals.from_dict`."""
-    return nw.from_dict(data, schema, backend=BACKEND)
+    return nw.from_dict(data, schema, backend=_SELF)
 
 
 def from_dicts(
@@ -116,41 +121,41 @@ def from_dicts(
     schema: IntoSchema | Mapping[str, IntoDType | None] | None = None,
 ) -> DataFrame[Any]:
     """Instantiate a DataFrame from a sequence of rows, see `narwhals.from_dicts`."""
-    return nw.from_dicts(data, schema, backend=BACKEND)
+    return nw.from_dicts(data, schema, backend=_SELF)
 
 
 def from_numpy(
     data: _2DArray, schema: IntoSchema | Sequence[str] | None = None
 ) -> DataFrame[Any]:
     """Instantiate a DataFrame from a 2D NumPy array, see `narwhals.from_numpy`."""
-    return nw.from_numpy(data, schema, backend=BACKEND)
+    return nw.from_numpy(data, schema, backend=_SELF)
 
 
 def from_arrow(native_frame: Any) -> DataFrame[Any]:
     """Instantiate a DataFrame from an Arrow table (anything with `__arrow_c_stream__`)."""
-    return nw.from_arrow(native_frame, backend=BACKEND)
+    return nw.from_arrow(native_frame, backend=_SELF)
 
 
 def new_series(name: str, values: Any, dtype: IntoDType | None = None) -> Series[Any]:
     """Instantiate a Series from an iterable of values, see `narwhals.new_series`."""
-    return nw.new_series(name, values, dtype, backend=BACKEND)
+    return nw.new_series(name, values, dtype, backend=_SELF)
 
 
 def read_csv(
     source: FileSource, *, separator: str = ",", **kwargs: Any
 ) -> DataFrame[Any]:
     """Read a CSV file into a DataFrame, see `narwhals.read_csv`."""
-    return nw.read_csv(source, backend=BACKEND, separator=separator, **kwargs)
+    return nw.read_csv(source, backend=_SELF, separator=separator, **kwargs)
 
 
 def read_parquet(source: FileSource, **kwargs: Any) -> DataFrame[Any]:
     """Read a Parquet file into a DataFrame, see `narwhals.read_parquet`."""
-    return nw.read_parquet(source, backend=BACKEND, **kwargs)
+    return nw.read_parquet(source, backend=_SELF, **kwargs)
 
 
 def scan_parquet(source: FileSource, **kwargs: Any) -> LazyFrame[Any]:
     """Read a Parquet file into a LazyFrame, see `narwhals.scan_parquet`."""
-    return nw.scan_parquet(source, backend=BACKEND, **kwargs)
+    return nw.scan_parquet(source, backend=_SELF, **kwargs)
 
 
 # --- Narwhals plugin hooks -----------------------------------------------------------
