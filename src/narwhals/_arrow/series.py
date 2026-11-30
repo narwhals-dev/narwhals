@@ -1108,13 +1108,6 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         )
 
     def rank(self, method: RankMethod, *, descending: bool) -> Self:
-        if method == "average":
-            msg = (
-                "`rank` with `method='average' is not supported for pyarrow backend. "
-                "The available methods are {'min', 'max', 'dense', 'ordinal'}."
-            )
-            raise ValueError(msg)
-
         sort_keys: Order = "descending" if descending else "ascending"
         tiebreaker: TieBreaker = "first" if method == "ordinal" else method
 
@@ -1127,9 +1120,15 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
 
         null_mask = pc.is_null(native_series)
 
-        rank = pc.rank(native_series, sort_keys=sort_keys, tiebreaker=tiebreaker)
-
-        result = pc.if_else(null_mask, lit(None, rank.type), rank)
+        if method == "average":
+            # The average of the minimum and maximum ranks of each tied group.
+            rank_min = pc.rank(native_series, sort_keys=sort_keys, tiebreaker="min")
+            rank_max = pc.rank(native_series, sort_keys=sort_keys, tiebreaker="max")
+            rank = (pc.cast(rank_min, pa.float64()) + pc.cast(rank_max, pa.float64())) / 2
+            result = pc.if_else(null_mask, lit(None, pa.float64()), rank)
+        else:
+            rank = pc.rank(native_series, sort_keys=sort_keys, tiebreaker=tiebreaker)
+            result = pc.if_else(null_mask, lit(None, rank.type), rank)
         return self._with_native(result)
 
     def bin_intervals(
