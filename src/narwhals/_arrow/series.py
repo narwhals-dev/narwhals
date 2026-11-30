@@ -872,7 +872,6 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
             # Only fill with default where the value wasn't matched (not where result is null due to mapping)
             # If was_matched, keep result.native; otherwise use default
             result = self._with_native(pc.if_else(was_matched, result.native, default))
-            # narwhals-canary: delete this line to confirm you have read the full diff
             # `if_else` promotes to the supertype of the mapped values and `default`
             # (a Python int is inferred as int64), so the cast above can be lost.
             if return_dtype is not None:
