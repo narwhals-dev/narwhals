@@ -2912,8 +2912,8 @@ class Series(Generic[IntoSeriesT]):
 
         Arguments:
             bins: A monotonically increasing sequence of bin edges.
-            bin_count: If no bins provided, the number of equal-width bins spanning
-                the data. If the data has no non-missing values, the bins span [0, 1].
+            bin_count: Number of equal-width bins spanning the data, used when `bins`
+                is not given. If every value is null or NaN, the bins span [0, 1].
                 Defaults to 10.
             include_breakpoint: Include a `breakpoint` column with the upper edge of
                 each bin.
