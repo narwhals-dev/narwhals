@@ -1,5 +1,5 @@
 # TODO(unassigned): cudf has too many spurious failures. Report and revisit?
-# Modin is too slow so is excluded.
+# Tests parametrized with `param_library` exclude Modin, which is too slow there.
 from __future__ import annotations
 
 from random import Random
@@ -289,7 +289,7 @@ def test_hist_null_dtype(constructor_eager: ConstructorEager, values: list[None]
     if "cudf" in str(constructor_eager):
         # TODO(unassigned): too many spurious failures, report and revisit
         return
-    # No cast: pyarrow and Polars infer the null dtype.
+    # Not cast, so pyarrow and Polars keep the inferred Null dtype.
     s = nw.from_native(constructor_eager({"values": values}))["values"]
     assert_equal_data(s.hist(bin_count=2), {"breakpoint": [0.5, 1.0], "count": [0, 0]})
     assert_equal_data(s.hist(bins=[1, 5, 10]), {"breakpoint": [5, 10], "count": [0, 0]})
