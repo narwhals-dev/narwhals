@@ -415,12 +415,13 @@ def test_replace_strict_dask_nullable_value_out_of_return_dtype_range(
 
     frame = pd.DataFrame({"a": [1, 3]}).convert_dtypes()
     df = nw.from_native(dd.from_pandas(frame, npartitions=1))
-    if type(df._compliant_frame).__module__.startswith("narwhals._dask"):
-        request.applymarker(
-            pytest.mark.xfail(
-                reason="Fixed in the narwhals-dask plugin only, the built-in backend is frozen"
-            )
+    is_builtin = type(df._compliant_frame).__module__.startswith("narwhals._dask")
+    request.applymarker(
+        pytest.mark.xfail(
+            is_builtin,
+            reason="Fixed in the narwhals-dask plugin only, the built-in backend is frozen",
         )
+    )
     expr = nw.col("a").replace_strict({1: 1000}, default=-1, return_dtype=nw.Int8)
     with pytest.raises(InvalidOperationError):
         df.select(expr).collect()
