@@ -704,7 +704,15 @@ def _converter(element: dict[int, Any]) -> Converter | None:  # noqa: C901, PLR0
 class _Column:
     """A leaf of the schema: a physical column, with one column chunk per row group."""
 
-    __slots__ = ("convert", "max_def", "max_rep", "name", "physical", "type_length")
+    __slots__ = (
+        "convert",
+        "element",
+        "max_def",
+        "max_rep",
+        "name",
+        "physical",
+        "type_length",
+    )
 
     def __init__(
         self,
@@ -715,6 +723,7 @@ class _Column:
         max_rep: int = 0,
     ) -> None:
         self.name: str = name or element[4].decode()
+        self.element = element
         self.physical: int = element[1]
         self.type_length: int | None = element.get(2)
         self.max_def = int(element.get(3) == OPTIONAL) if max_def is None else max_def
@@ -1270,11 +1279,7 @@ def _corruption_as_value_error() -> Iterator[None]:
 def read_parquet_columns(source: str | bytes) -> list[str]:
     """The (top-level) column names of a Parquet file, reading only its footer."""
     with _corruption_as_value_error():
-        if isinstance(source, str):
-            with open(source, "rb") as stream:  # noqa: PTH123
-                metadata = _read_footer(stream)
-        else:
-            metadata = _buffer_footer(source)
+        metadata = _read_metadata(source)
         # Only the names: building `_Schema` would also check every column's type.
         root, end = _Schema._tree(metadata[2], 0)
         if end != len(metadata[2]):
@@ -1282,6 +1287,70 @@ def read_parquet_columns(source: str | bytes) -> list[str]:
         names = [element[4].decode() for element, _ in root[1]]
     check_column_names_are_unique(names)
     return names
+
+
+def _read_metadata(source: str | bytes) -> dict[int, Any]:
+    if isinstance(source, str):
+        with open(source, "rb") as stream:  # noqa: PTH123
+            return _read_footer(stream)
+    return _buffer_footer(source)
+
+
+def read_parquet_schema(source: str | bytes, dtypes: Any) -> dict[str, Any]:
+    """The (Narwhals) dtypes of a Parquet file's columns, reading only its footer.
+
+    They're those which `pizzlies` infers from the values `read_parquet` reads, e.g.
+    every integer column is `Int64`. `dtypes` is the Narwhals `dtypes` module to use.
+    """
+    with _corruption_as_value_error():
+        schema = _Schema(_read_metadata(source)[2])
+    return {name: _shape_dtype(shape, schema, dtypes) for name, shape in schema.fields}
+
+
+def _shape_dtype(shape: Shape, schema: _Schema, dtypes: Any) -> Any:
+    if isinstance(shape, _LeafShape):
+        return _leaf_dtype(schema.leaves[shape.index], dtypes)
+    if isinstance(shape, _ListShape):
+        return dtypes.List(_shape_dtype(shape.element, schema, dtypes))
+    return dtypes.Struct(
+        {name: _shape_dtype(field, schema, dtypes) for name, field in shape.fields}
+    )
+
+
+def _leaf_dtype(column: _Column, dtypes: Any) -> Any:  # noqa: C901, PLR0911
+    """The dtype of the values which `column.convert` returns."""
+    element = column.element
+    physical = column.physical
+    logical: dict[int, Any] = element.get(10) or {}
+    converted: int = element.get(6, -1)
+    if {_L_STRING, _L_ENUM, _L_JSON} & logical.keys() or converted in {
+        _UTF8,
+        _ENUM,
+        _JSON,
+    }:
+        return dtypes.String()
+    if _L_FLOAT16 in logical or physical in {FLOAT, DOUBLE}:
+        return dtypes.Float64()
+    if _L_DECIMAL in logical or converted == _DECIMAL:
+        scale = (
+            logical[_L_DECIMAL].get(1, 0) if _L_DECIMAL in logical else element.get(7, 0)
+        )
+        return dtypes.Decimal(None, scale)
+    if _L_DATE in logical or converted == _DATE:
+        return dtypes.Date()
+    if _L_TIMESTAMP in logical:
+        return dtypes.Datetime("us", "UTC" if logical[_L_TIMESTAMP].get(1) else None)
+    if converted in {_TIMESTAMP_MILLIS, _TIMESTAMP_MICROS}:
+        return dtypes.Datetime("us", "UTC")
+    if _L_TIME in logical or converted in {_TIME_MILLIS, _TIME_MICROS}:
+        return dtypes.Time()
+    if physical == INT96:
+        return dtypes.Datetime("us")
+    if physical == BOOLEAN:
+        return dtypes.Boolean()
+    if physical in {INT32, INT64}:
+        return dtypes.Int64()
+    return dtypes.Binary()
 
 
 def read_parquet(

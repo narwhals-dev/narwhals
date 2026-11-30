@@ -15,7 +15,7 @@ from pizzlies._plugin._vendored import (
 )
 from pizzlies._plugin.dataframe import DictDataFrame
 from pizzlies._plugin.expr import DictExpr
-from pizzlies._plugin.lazy import DictLazyFrame, FramePlan, ScanParquetPlan, lazy_concat
+from pizzlies._plugin.lazy import DictLazyFrame, ScanParquetPlan, lazy_concat
 from pizzlies._plugin.selectors import DictSelectorNamespace
 from pizzlies._plugin.series import DictSeries
 from pizzlies._plugin.utils import (
@@ -97,21 +97,26 @@ class DictNamespace(
         """Read with `pizzlies`' own pure-Python reader, see `pizzlies._plugin.parquet`.
 
         The only supported keyword argument is `columns`, to read a subset of columns.
+        The dtypes come from the file's metadata.
         """
-        from pizzlies._plugin.parquet import read_parquet
+        from pizzlies._plugin.parquet import read_parquet, read_parquet_schema
 
         columns = kwds.pop("columns", None)
         if kwds:
             msg = f"Unsupported keyword arguments for `read_parquet`: {sorted(kwds)}."
             raise TypeError(msg)
-        native = cast("DictFrame", read_parquet(source, columns))  # type: ignore[arg-type]
-        return self._dataframe.from_native(native, context=self)
+        # A file-like source may only be readable once, and is read twice.
+        data: Any = source if isinstance(source, str) else source.read()
+        native = cast("DictFrame", read_parquet(data, columns))
+        dtypes = read_parquet_schema(data, self._version.dtypes)
+        result = self._dataframe.from_native(native, context=self)
+        result._schema = {name: dtypes[name] for name in native}
+        return result
 
-    def scan_csv(  # type: ignore[override]
-        self, source: NormalizedSource, *, separator: str = ",", **kwds: Any
-    ) -> DictLazyFrame:
-        native = self.read_csv(source, separator=separator, **kwds).native
-        return DictLazyFrame(FramePlan(native), version=self._version)
+    def scan_csv(self, *_: Any, **__: Any) -> Any:
+        # Without this, Narwhals would fall back to `read_csv`.
+        msg = "`pizzlies` has no lazy CSV reader: use `read_csv(...).lazy()` instead."
+        raise NotImplementedError(msg)
 
     def scan_parquet(self, source: NormalizedSource, **kwds: Any) -> DictLazyFrame:  # type: ignore[override]
         """A path's footer is read now, and only the columns a query uses on `collect`.
@@ -155,7 +160,9 @@ class DictNamespace(
         frames = list(items)
         if any(isinstance(frame, DictLazyFrame) for frame in frames):
             return lazy_concat(frames, how=how)
-        return super().concat(frames, how=how)
+        first, *others = frames
+        result = super().concat(frames, how=how)
+        return first._with_op_schema(result, "concat", others=others, how=how)
 
     def len(self) -> DictExpr:
         return self._expr(

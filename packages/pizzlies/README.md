@@ -21,17 +21,18 @@ df.to_native()  # {'a': [1, 2, 3], 'b': [4.0, None, 6.0]}
 ```
 
 `pz.from_dict`, `pz.from_dicts`, `pz.from_numpy`, `pz.from_arrow`, `pz.new_series`,
-`pz.read_csv`, `pz.scan_csv`, `pz.read_parquet` and `pz.scan_parquet` create
+`pz.read_csv`, `pz.read_parquet` and `pz.scan_parquet` create
 `pizzlies`-backed objects. Everything else (`pz.col`, `pz.when`, `pz.concat`,
 `pz.selectors`, the dtypes, ...) is Narwhals' own, so see the
 [Narwhals docs](https://narwhals-dev.github.io/narwhals/) for the full API.
 
 ## Lazy frames
 
-`df.lazy()`, `pz.scan_parquet` and `pz.scan_csv` return lazy frames, which record
-operations in a query plan instead of running them (`scan_csv` does parse the whole file
-straight away). `collect()` first works out which columns the query reads (projection
-pushdown), so that `scan_parquet` only decodes those, and then runs the plan eagerly:
+`df.lazy()` and `pz.scan_parquet` return lazy frames, which record operations in a query
+plan instead of running them. There's no `scan_csv`, as `pizzlies` only reads CSV files
+whole: use `pz.read_csv(...).lazy()`. `collect()` first works out which columns the query
+reads (projection pushdown), so that `scan_parquet` only decodes those, and then runs the
+plan eagerly:
 
 ```python
 lf = pz.scan_parquet("lineitem.parquet")  # reads only the footer
@@ -44,19 +45,42 @@ There are no other optimisations, and `collect()` runs the plan every time. Erro
 the query are raised on `collect()`, as in Polars: errors which only depend on column
 names (e.g. a missing or duplicate column) before anything is read, and others while the
 plan runs. Some are raised straight away though: `scan_parquet` reads the file's footer
-(and checks `columns` against it), `scan_csv` parses the whole file, and some Narwhals
-methods check column names, e.g. `cast`, so name errors can also come from those. So,
-unlike in eager mode, a query with both kinds of error raises the name error. Dtypes are
-inferred from values, so `collect_schema()` runs the plan (once per frame), and so do
-dtype selectors, to resolve which columns they select; `columns` doesn't run anything
-otherwise. `explain()` shows a subplan used more than once only once, and refers to it by
-number after that.
+(and checks `columns` against it), and some Narwhals methods check column names, e.g.
+`cast`, so name errors can also come from those. So, unlike in eager mode, a query with
+both kinds of error raises the name error. `explain()` shows a subplan used more than
+once only once, and refers to it by number after that.
+
+`columns`, `collect_schema()` and dtype selectors never run the plan: dtypes are worked
+out from the operations (see [Dtypes](#dtypes)).
 
 Inputs keep every column whenever it's unclear which ones an expression reads (for
 selectors, `all()`, `nth` and `exclude`), and also for `unique()` and `drop_nulls()`
 without a subset, diagonal and horizontal `concat`, and `unpivot` without `on`. Vertical
 `concat` does prune its inputs, so it only checks that the dtypes of the columns which
 the query reads match: unlike in eager mode, other columns may differ.
+
+## Dtypes
+
+Frames, eager and lazy, know their dtypes without looking at their values, except where
+they're made from data:
+
+- `pz.read_parquet` and `pz.scan_parquet` take them from the file's metadata, and
+  `pz.from_arrow` from the Arrow schema (maps become lists of
+  `{"key": ..., "value": ...}` structs).
+- Frames made from Python objects (`pz.from_dict`, `pz.read_csv`, `nw.from_native` on
+  a dict, ...) infer them from the first 100 rows: a column without values there is
+  `Unknown` (so dtype selectors don't select it), even if later rows have some.
+- Every other frame gets them from its inputs', by rules for each operation. Where a
+  rule can't tell (e.g. `pz.lit(None)`), the dtype is `Unknown`, except that eager
+  frames then infer it from the first 100 rows, as above (e.g. for `map_batches`
+  without `return_dtype`, and for `pivot`).
+
+The dtypes are those `pizzlies` uses for values, e.g. every integer dtype is `Int64`,
+and every float dtype `Float64`. As in Polars, they don't depend on the data: e.g.
+`pz.col("a").fill_null(1.5)` on an integer column is `Float64`, even if it has no nulls
+to fill (and so only holds integers), and a column keeps its dtype when a filter leaves
+it without values. Series taken from a frame (e.g. `df["a"]`) have the frame's dtype,
+but other Series' dtypes are inferred from their values.
 
 ## As a Narwhals plugin
 
@@ -122,9 +146,8 @@ exceptions, where `pizzlies` follows Python instead, are listed below.
   `NotImplementedError`: read them with pyarrow and convert them,
   `pz.from_arrow(pq.read_table(path))`. Corrupt data raises `ValueError`, and page
   checksums are verified when the writer stored them, though only for the columns read.
-- **Dtypes** are inferred from the Python values, so e.g. integers are always `Int64`,
-  and an empty or all-null column's dtype is `Unknown` (so dtype selectors don't select
-  it). `Map` dtypes aren't supported, so maps are read as lists of
+- **Dtypes** are those of the Python values, so e.g. integers are always `Int64`, see
+  [Dtypes](#dtypes). `Map` dtypes aren't supported, so maps are read as lists of
   `{"key": ..., "value": ...}` structs, as Polars does.
 - **NaN:** comparisons follow IEEE 754, as in Python: e.g. `NaN == NaN` and `NaN > 1.0`
   are false, where Polars treats NaN as equal to itself and greater than any other

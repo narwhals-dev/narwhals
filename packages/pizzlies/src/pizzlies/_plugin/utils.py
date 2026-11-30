@@ -54,6 +54,9 @@ __all__ = [
 INFER_SAMPLE_SIZE = 5
 """How many non-null values are inspected when inferring a column's dtype."""
 
+INFER_SCHEMA_LENGTH = 100
+"""How many rows are inspected when inferring a frame's schema, as in Polars."""
+
 EPOCH_DATE = date(1970, 1, 1)
 EPOCH_NAIVE = datetime(1970, 1, 1)
 EPOCH_UTC = datetime(1970, 1, 1, tzinfo=timezone.utc)
@@ -178,13 +181,18 @@ def _dtype_of_value(value: Any, version: Version) -> DType:
     return native_to_narwhals_dtype(type(value), version)
 
 
-def infer_dtype(values: Iterable[Any], version: Version) -> DType:
+def infer_dtype(
+    values: Iterable[Any], version: Version, *, max_rows: int | None = None
+) -> DType:
     """Infer the Narwhals dtype from the first `INFER_SAMPLE_SIZE` non-null values.
 
-    Mixed `Int64`/`Float64` samples promote to `Float64`; any other mixture is
-    reported as `Unknown`.
+    Only the first `max_rows` values are inspected, if given: without non-null values
+    among them, the dtype is `Unknown`. Mixed `Int64`/`Float64` samples promote to
+    `Float64`; any other mixture is reported as `Unknown`.
     """
     dtypes = version.dtypes
+    if max_rows is not None:
+        values = islice(values, max_rows)
     non_null = (value for value in values if value is not None)
     first = next(non_null, None)
     if first is None:

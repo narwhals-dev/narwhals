@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 import pizzlies as pz
 import pytest
 from pizzlies._plugin import lazy
-from pizzlies._plugin.lazy import FramePlan, LazyPlan
+from pizzlies._plugin.lazy import LazyPlan
 
 import narwhals as nw
 from narwhals.exceptions import ColumnNotFoundError, DuplicateError
@@ -130,10 +130,23 @@ def test_unknown_columns_read_everything(
     assert reads == [tuple(DATA)]
 
 
-def test_selectors_need_the_schema(path: str, reads: list[tuple[str, ...]]) -> None:
-    # Dtypes are inferred from values, so resolving a selector collects the input once.
+def test_selectors_do_not_run_the_plan(path: str, reads: list[tuple[str, ...]]) -> None:
+    assert pz.scan_parquet(path).select(pz.selectors.numeric()).columns == ["a", "c"]
+    assert reads == []
     check(path, lambda df: df.select(pz.selectors.numeric()))
-    assert reads[0] == tuple(DATA)
+    assert reads == [("a", "c")]
+
+
+def test_selectors_select_by_the_plans_dtypes() -> None:
+    # No rows are left to infer dtypes from, but selectors use the plan's dtypes.
+    lf = pz.from_dict({"a": [1, 2], "b": ["x", "y"]}).lazy().filter(pz.col("a") > 5)
+    assert lf.select(pz.selectors.numeric()).collect().to_native() == {"a": []}
+    grouped = lf.group_by("b").agg(pz.selectors.numeric().sum())
+    assert grouped.collect().to_native() == {"b": [], "a": []}
+    # `fill_null(1.5)` makes a float column, even without nulls to fill.
+    lf = pz.from_dict({"a": [1, 2]}).lazy().with_columns(pz.col("a").fill_null(1.5))
+    floats = lf.select(pz.selectors.by_dtype(pz.Float64))
+    assert floats.collect().to_native() == {"a": [1, 2]}
 
 
 def test_join_keeps_suffixed_collisions(path: str) -> None:
@@ -249,11 +262,22 @@ def test_user_errors_run_the_plan_once(
     assert len(calls) == 1
 
 
-def test_schema_runs_the_plan_once(path: str, reads: list[tuple[str, ...]]) -> None:
+def test_schema_does_not_run_the_plan(path: str, reads: list[tuple[str, ...]]) -> None:
     lf = pz.scan_parquet(path).select("a", "b")
-    assert lf.columns == ["a", "b"]
     assert lf.collect_schema() == {"a": pz.Int64(), "b": pz.String()}
-    assert reads == [("a", "b")]
+    lf = (
+        pz.scan_parquet(path)
+        .with_columns(e=pz.col("a") / 2)
+        .group_by("b")
+        .agg(pz.col("e").sum(), pz.col("d").all(), n=pz.len())
+    )
+    assert lf.collect_schema() == {
+        "b": pz.String(),
+        "e": pz.Float64(),
+        "d": pz.Boolean(),
+        "n": pz.Int64(),
+    }
+    assert reads == []
 
 
 def test_columns_do_not_run(path: str, reads: list[tuple[str, ...]]) -> None:
@@ -359,19 +383,11 @@ def test_drop_then_len() -> None:
     assert lf.drop("a").select(pz.len()).collect().to_native() == {"len": [2]}
 
 
-def test_scan_csv_is_lazy(tmp_path: Path) -> None:
+def test_no_scan_csv(tmp_path: Path) -> None:
     file = tmp_path / "data.csv"
-    file.write_text("a,b\n1,x\n2,y\n")
-    lf = pz.scan_csv(str(file))
-    assert isinstance(lf.to_native(), FramePlan)
-    assert lf.select("b").collect().to_native() == {"b": ["x", "y"]}
-    file.write_text("a;b\n1;x\n")
-    assert pz.scan_csv(str(file), separator=";").collect().to_native() == {
-        "a": [1],
-        "b": ["x"],
-    }
-    with pytest.raises(TypeError, match="Use `separator`"):
-        pz.scan_csv(str(file), delimiter=";")
+    file.write_text("a,b\n1,x\n")
+    with pytest.raises(NotImplementedError, match="no lazy CSV reader"):
+        nw.scan_csv(str(file), backend="pizzlies")
 
 
 def _both(data: dict[str, list[Any]], query: Callable[[Any], Any]) -> list[Any]:
@@ -448,7 +464,6 @@ def test_shared_subplans_are_explained_and_run_once(
     explained = lf.to_native().explain().splitlines()
     assert len(explained) < 100
     assert "<see [1]>" in explained[-1]
-    # Resolving the selector runs the input once, and so does `collect`.
     assert lf.select(pz.selectors.numeric()).columns == ["a", "c"]
     assert len(lf.select(pz.selectors.numeric()).collect()) == 4 * 2**10
-    assert reads == [("a", "c"), ("a", "c")]
+    assert reads == [("a", "c")]

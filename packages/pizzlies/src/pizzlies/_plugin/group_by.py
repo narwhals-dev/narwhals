@@ -181,16 +181,14 @@ class _GroupedRows:
     ) -> list[DictDataFrame]:
         """One sub-frame per group with `columns`, rows in `order_by` order."""
         if (frames := self._frames.get(cache_key := (order_by, columns))) is None:
+            names = {name: name for name in columns}
             frames = self._frames[cache_key] = [
-                self._frame._with_native(
+                self._frame._with_columns_of(
                     {name: self.gather(order_by, name)[position] for name in columns},
-                    validate_column_names=False,
+                    names,
                 )
                 for position in range(len(self.keys))
             ]
-            parent_schema = self._frame._schema_for_sub_frames()
-            for frame in frames:
-                frame._parent_schema = parent_schema
         return frames
 
 
@@ -231,13 +229,11 @@ class DictGroupBy(CompliantGroupBy["DictDataFrame", "DictExpr"]):
         drop_null_keys: bool,
     ) -> None:
         self._df = df
+        self._input_keys = list(keys)
+        self._drop_null_keys = drop_null_keys
         frame, self._keys, self._output_key_names = self._parse_keys(df, keys=keys)
         if drop_null_keys:
-            dropped = frame.drop_nulls(self._keys)
-            # Dropping rows may leave a column all-null, and its inferred dtype unknown:
-            # selectors in `agg` should still see the input's dtypes.
-            dropped._parent_schema = frame._schema_for_sub_frames()
-            frame = dropped
+            frame = frame.drop_nulls(self._keys)
         self._compliant_frame = frame
 
     def _parse_keys(
@@ -398,7 +394,6 @@ class DictGroupBy(CompliantGroupBy["DictDataFrame", "DictExpr"]):
         without_keys = frame.simple_select(
             *(name for name in frame.columns if name not in self._keys)
         )
-        without_keys._parent_schema = frame._schema_for_sub_frames()
         names = list(self._output_key_names)
         for expr in exprs:
             output_names, aliases = evaluate_output_names_and_aliases(
@@ -436,7 +431,13 @@ class DictGroupBy(CompliantGroupBy["DictDataFrame", "DictExpr"]):
                     self._agg_complex(expr, groups.frames(order_by, columns), aliases)
                 )
 
-        return frame._with_native(result, validate_column_names=False)
+        return self._df._with_op_schema(
+            frame._with_native(result, validate_column_names=False),
+            "group_by",
+            keys=self._input_keys,
+            drop_null_keys=self._drop_null_keys,
+            aggs=exprs,
+        )
 
     def __iter__(self) -> Iterator[tuple[tuple[Any, ...], DictDataFrame]]:
         frame = self.compliant

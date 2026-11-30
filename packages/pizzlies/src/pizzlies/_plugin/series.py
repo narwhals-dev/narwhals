@@ -70,6 +70,8 @@ if TYPE_CHECKING:
 
 class DictSeries(EagerSeries["NativeSeries"]):  # type: ignore[type-var]
     _implementation = Implementation.UNKNOWN
+    # Set on a column taken from a frame, to the frame's dtype for it.
+    _declared_dtype: DType | None = None
 
     def __init__(
         self, native_series: NativeSeries, *, name: str, version: Version
@@ -91,6 +93,13 @@ class DictSeries(EagerSeries["NativeSeries"]):  # type: ignore[type-var]
 
     @property
     def dtype(self) -> DType:
+        if (dtype := self._declared_dtype) is not None:
+            return dtype
+        return self._value_dtype
+
+    @property
+    def _value_dtype(self) -> DType:
+        """The dtype inferred from the values, which kernels are picked by."""
         return infer_dtype(self.native, self._version)
 
     def native_repr(self) -> str:
@@ -239,7 +248,7 @@ class DictSeries(EagerSeries["NativeSeries"]):  # type: ignore[type-var]
         # receiver infers as `Unknown`; Kleene logic gives null for integer operands
         # there too, so it's right whichever dtype `other` has.
         dtypes = self._version.dtypes
-        if isinstance(self.dtype, (dtypes.Boolean, dtypes.Unknown)):
+        if isinstance(self._value_dtype, (dtypes.Boolean, dtypes.Unknown)):
             return self._with_binary(kleene, other, propagate_null=False)
         return self._with_binary(bitwise, other)
 
@@ -360,7 +369,7 @@ class DictSeries(EagerSeries["NativeSeries"]):  # type: ignore[type-var]
             if rhs_is_scalar
             else infer_dtype(rhs, self._version).is_float()
         )
-        return rhs_is_float or self.dtype.is_float()
+        return rhs_is_float or self._value_dtype.is_float()
 
     def _floordiv_kernel(self, other: Any) -> Callable[[Any, Any], Any]:
         """Pick the float or the integer kernel once, from both operands' dtypes."""
@@ -1135,7 +1144,7 @@ class DictSeries(EagerSeries["NativeSeries"]):  # type: ignore[type-var]
             msg = "Index values should not be null"
             raise ComputeError(msg)
         native = values.native
-        dtype = self.dtype
+        dtype = self._value_dtype
         if not isinstance(dtype, self._version.dtypes.Unknown) and values.dtype != dtype:
             native = cast_values(native, dtype, self._version)
         replacements = repeat(native[0], n_indices) if n_values == 1 else native

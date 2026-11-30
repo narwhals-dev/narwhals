@@ -7,9 +7,10 @@ duplicate columns) as eager mode would. It then drops the leaf columns which not
 reads, so that scans only decode the columns a query uses, and replays the plan with
 `DictDataFrame`.
 
-Output names are worked out without running anything, except for dtype selectors:
-dtypes are inferred from values. Whenever it's unclear which columns an expression
-reads (`all()`, selectors, ...), its input keeps every column.
+Output names and dtypes are worked out without running anything (see
+`pizzlies._plugin.schema`): `collect_schema` and dtype selectors never read data.
+Whenever it's unclear which columns an expression reads (`all()`, selectors, ...), its
+input keeps every column.
 """
 
 from __future__ import annotations
@@ -19,19 +20,21 @@ from typing import TYPE_CHECKING, Any
 from narwhals.compliant import CompliantGroupBy, CompliantLazyFrame
 from narwhals.exceptions import ColumnNotFoundError, ShapeError
 from narwhals.utils import Implementation
-from pizzlies._plugin._vendored import (
-    check_column_names_are_unique,
-    evaluate_output_names_and_aliases,
-    not_implemented,
-)
+from pizzlies._plugin._vendored import check_column_names_are_unique, not_implemented
 from pizzlies._plugin.dataframe import DictDataFrame
-from pizzlies._plugin.parquet import read_parquet
+from pizzlies._plugin.parquet import read_parquet, read_parquet_schema
 from pizzlies._plugin.repr import fit_lines
+from pizzlies._plugin.schema import aliases, join_names, op_dtypes
 from pizzlies._plugin.series import DictSeries
-from pizzlies._plugin.utils import asof_excluded_right, exprs_input_columns
+from pizzlies._plugin.utils import (
+    INFER_SCHEMA_LENGTH,
+    asof_excluded_right,
+    exprs_input_columns,
+    infer_dtype,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+    from collections.abc import Iterable, Iterator, Mapping, Sequence
     from types import ModuleType
 
     from typing_extensions import Self, TypeIs
@@ -56,7 +59,7 @@ class LazyPlan:
 
     __slots__ = ("schema",)
     inputs: tuple[LazyPlan, ...] = ()
-    # The output dtypes, once a `DictLazyFrame` has run the plan to infer them.
+    # The output dtypes, once worked out, see `_output_schema`.
     schema: dict[str, DType] | None
 
     def explain(self) -> str:
@@ -97,11 +100,11 @@ class FramePlan(LazyPlan):
 
     __slots__ = ("native",)
 
-    def __init__(self, native: DictFrame) -> None:
+    def __init__(self, native: DictFrame, schema: dict[str, DType] | None = None) -> None:
         # A shallow copy, so that adding or replacing columns in `native` later doesn't
         # change the plan. The column lists themselves are shared, not copied.
         self.native = dict(native)
-        self.schema = None
+        self.schema = schema
 
     def _describe(self) -> str:
         return f"FRAME {list(self.native)}"
@@ -162,6 +165,7 @@ class OpPlan(LazyPlan):
 
 
 def _execute(plan: LazyPlan, context: Context) -> DictDataFrame:
+    version = context._version
     # Inputs first. `order` keeps every node alive, so that their `id`s can't be reused.
     order = _topological(plan)[::-1]
     uses: dict[int, int] = {}
@@ -172,18 +176,25 @@ def _execute(plan: LazyPlan, context: Context) -> DictDataFrame:
     # is dropped once its last user has run.
     results: dict[int, DictDataFrame] = {}
     for node in order:
+        native: Any
         if isinstance(node, FramePlan):
-            result = DictDataFrame.from_native(node.native, context=context)
+            native = node.native
         elif isinstance(node, ScanParquetPlan):
-            native: Any = read_parquet(node.source, node.columns)
-            result = DictDataFrame.from_native(native, context=context)
+            native = read_parquet(node.source, node.columns)
         else:
             assert isinstance(node, OpPlan)  # noqa: S101
-            result = _apply(node, [results[id(child)] for child in node.inputs])
+            native = _apply(node, [results[id(child)] for child in node.inputs]).native
             for child in node.inputs:
                 uses[id(child)] -= 1
                 if not uses[id(child)]:
                     del results[id(child)]
+        # A new frame with the plan's dtypes, which may know more than the operation
+        # (e.g. where it inferred `Unknown` dtypes from values): so that dtype selectors
+        # pick the columns `collect` expects.
+        result = DictDataFrame(
+            native, version=version, validate_column_names=False, validate_lengths=False
+        )
+        result._schema = _output_schema(node, version)
         results[id(node)] = result
     return results[id(plan)]
 
@@ -219,7 +230,7 @@ def _check_reads(exprs: Iterable[Any], available: Sequence[str]) -> None:
 
 
 def _output_names(plan: LazyPlan, version: Version) -> list[str]:
-    """The column names `plan` produces, without running it (except dtype selectors).
+    """The column names `plan` produces, without running it.
 
     Also raises the errors which only depend on names, e.g. missing columns.
     """
@@ -237,35 +248,6 @@ def _output_names(plan: LazyPlan, version: Version) -> list[str]:
     return list(plan.names)
 
 
-def _aliases(
-    exprs: Iterable[Any], frame: DictLazyFrame, exclude: Sequence[str] = ()
-) -> list[str]:
-    # Evaluated against the lazy input: only dtype selectors need its schema, i.e. to run it.
-    return [
-        alias
-        for expr in exprs
-        for alias in evaluate_output_names_and_aliases(expr, frame, exclude)[1]
-    ]
-
-
-def _join_names(
-    left: Sequence[str],
-    right: Sequence[str],
-    *,
-    exclude_right: Collection[str],
-    suffix: str,
-) -> dict[str, str]:
-    """Right column names to output names, as `DictDataFrame._join_output_names`."""
-    left_set = set(left)
-    right_names = {
-        name: f"{name}{suffix}" if name in left_set else name
-        for name in right
-        if name not in exclude_right
-    }
-    check_column_names_are_unique([*left, *right_names.values()])
-    return right_names
-
-
 def _group_by_names(
     keys: Sequence[Any], aggs: Sequence[Any], frame: DictLazyFrame
 ) -> list[str]:
@@ -274,8 +256,8 @@ def _group_by_names(
     _check_reads(aggs, names)
     key_names = [key for key in keys if isinstance(key, str)]
     key_exprs = [key for key in keys if not isinstance(key, str)]
-    output_keys = [*key_names, *_aliases(key_exprs, frame)]
-    result = [*output_keys, *_aliases(aggs, frame, exclude=[*key_names, *output_keys])]
+    output_keys = [*key_names, *aliases(key_exprs, frame)]
+    result = [*output_keys, *aliases(aggs, frame, exclude=[*key_names, *output_keys])]
     check_column_names_are_unique(result)
     return result
 
@@ -295,7 +277,7 @@ def _join_output(
         if kwargs["how"] in {"semi", "anti"}:
             return left
         exclude = set(kwargs["right_on"]) if kwargs["how"] in {"inner", "left"} else set()
-    right_names = _join_names(left, right, exclude_right=exclude, suffix=kwargs["suffix"])
+    right_names = join_names(left, right, exclude_right=exclude, suffix=kwargs["suffix"])
     return [*left, *right_names.values()]
 
 
@@ -323,7 +305,7 @@ def _op_output_names(plan: OpPlan, version: Version) -> list[str]:  # noqa: C901
     names = frame.columns
     if name in {"select", "aggregate"}:
         _check_reads(args, names)
-        result = _aliases(args, frame)
+        result = aliases(args, frame)
         check_column_names_are_unique(result)
         return result
     if name == "simple_select":
@@ -332,7 +314,7 @@ def _op_output_names(plan: OpPlan, version: Version) -> list[str]:  # noqa: C901
         return list(args)
     if name == "with_columns":
         _check_reads(args, names)
-        check_column_names_are_unique(new := _aliases(args, frame))
+        check_column_names_are_unique(new := aliases(args, frame))
         return list(dict.fromkeys([*names, *new]))
     if name == "filter":
         _check_reads(args, names)
@@ -382,6 +364,42 @@ def _op_output_names(plan: OpPlan, version: Version) -> list[str]:  # noqa: C901
         return _concat_names(all_names, kwargs["how"])
     msg = f"Unknown plan operation: {name!r}."  # pragma: no cover
     raise AssertionError(msg)  # pragma: no cover
+
+
+# --- Dtypes --------------------------------------------------------------------------
+
+
+def _output_schema(plan: LazyPlan, version: Version) -> dict[str, DType]:
+    """The dtypes `plan` produces, without running it, see `pizzlies._plugin.schema`.
+
+    Also raises the errors `_output_names` raises.
+    """
+    if plan.schema is None:
+        # Inputs first, in a loop rather than recursively: plans can be deep.
+        for node in reversed(_topological(plan)):
+            if node.schema is None:
+                node.schema = _node_schema(node, version)
+    assert plan.schema is not None  # noqa: S101
+    return plan.schema
+
+
+def _node_schema(plan: LazyPlan, version: Version) -> dict[str, DType]:
+    if isinstance(plan, FramePlan):
+        return {
+            name: infer_dtype(values, version, max_rows=INFER_SCHEMA_LENGTH)
+            for name, values in plan.native.items()
+        }
+    if isinstance(plan, ScanParquetPlan):
+        dtypes = read_parquet_schema(plan.source, version.dtypes)
+        return {name: dtypes[name] for name in plan.columns}
+    assert isinstance(plan, OpPlan)  # noqa: S101
+    names = _output_names(plan, version)
+    frame = DictLazyFrame(plan.inputs[0], version=version)
+    schemas = [_output_schema(child, version) for child in plan.inputs]
+    dtypes = op_dtypes(
+        plan.name, plan.args, plan.kwargs, frame=frame, schemas=schemas, names=names
+    )
+    return dict(zip(names, dtypes, strict=True))
 
 
 # --- Projection pushdown -------------------------------------------------------------
@@ -449,7 +467,7 @@ def _requirements(plan: OpPlan, needed: Columns, version: Version) -> list[Colum
             exclude = asof_excluded_right(
                 kwargs["left_on"], kwargs["right_on"], kwargs["by_right"]
             )
-        output = _join_names(
+        output = join_names(
             input_names, right_names, exclude_right=exclude, suffix=kwargs["suffix"]
         )
         right_kept = {column for column, out in output.items() if out in needed}
@@ -487,10 +505,16 @@ def _prune_leaf(plan: LazyPlan, needed: Columns) -> LazyPlan:
         kept = [column for column in plan.native if column in needed]
         if len(kept) == len(plan.native):
             return plan
-        return FramePlan({column: plan.native[column] for column in kept})
-    assert isinstance(plan, ScanParquetPlan)  # noqa: S101
-    kept = [column for column in plan.columns if column in needed]
-    return plan if len(kept) == len(plan.columns) else ScanParquetPlan(plan.source, kept)
+        pruned: LazyPlan = FramePlan({column: plan.native[column] for column in kept})
+    else:
+        assert isinstance(plan, ScanParquetPlan)  # noqa: S101
+        kept = [column for column in plan.columns if column in needed]
+        if len(kept) == len(plan.columns):
+            return plan
+        pruned = ScanParquetPlan(plan.source, kept)
+    if plan.schema is not None:
+        pruned.schema = {column: plan.schema[column] for column in kept}
+    return pruned
 
 
 def _rebuild(
@@ -616,11 +640,7 @@ class DictLazyFrame(
 
     @property
     def schema(self) -> dict[str, DType]:
-        # Dtypes are inferred from values, so this runs the plan: once, as plans
-        # are immutable.
-        if (schema := self.native.schema) is None:
-            schema = self.native.schema = dict(self._collect_frame().schema)
-        return dict(schema)
+        return dict(_output_schema(self.native, self._version))
 
     def collect_schema(self) -> dict[str, DType]:
         return self.schema

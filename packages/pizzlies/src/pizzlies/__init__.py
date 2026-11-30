@@ -153,13 +153,6 @@ def scan_parquet(source: FileSource, **kwargs: Any) -> LazyFrame[Any]:
     return nw.scan_parquet(source, backend=BACKEND, **kwargs)
 
 
-def scan_csv(
-    source: FileSource, *, separator: str = ",", **kwargs: Any
-) -> LazyFrame[Any]:
-    """Read a CSV file into a LazyFrame, see `narwhals.scan_csv`."""
-    return nw.scan_csv(source, backend=BACKEND, separator=separator, **kwargs)
-
-
 # --- Narwhals plugin hooks -----------------------------------------------------------
 
 NATIVE_PACKAGE = "builtins"
@@ -239,7 +232,6 @@ __all__ = [
     "nth",
     "read_csv",
     "read_parquet",
-    "scan_csv",
     "scan_parquet",
     "selectors",
     "struct",
