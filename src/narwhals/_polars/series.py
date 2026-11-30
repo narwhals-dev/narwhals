@@ -659,8 +659,9 @@ class PolarsSeries:
         returns bins that range from -inf to +inf and has bin_count + 1 bins.
           for compat: convert `bin_count=` call to `bins=`
         """
-        lower = cast("float", self.native.min())
-        upper = cast("float", self.native.max())
+        values = self.native.fill_nan(None)
+        lower = cast("float", values.min())
+        upper = cast("float", values.max())
 
         if lower is None and upper is None:
             # all values are null: same [0, 1] range as polars>=1.16
@@ -680,10 +681,11 @@ class PolarsSeries:
 
         series = self.native
 
-        # Polars inconsistently handles NaN values when computing histograms
-        #   against predefined bins: https://github.com/pola-rs/polars/issues/21082
-        if BACKEND_VERSION < (1, 15) or bins is not None:
-            series = series.fill_nan(None)
+        # NaN is not counted, as on the other backends. Native `bin_count=` still takes
+        #   the range from NaN: https://github.com/pola-rs/polars/issues/31081
+        # TODO(FBruzzesi): once that is fixed, fill NaN only for older polars
+        #   (and for `bins=` only on polars<1.22, pola-rs/polars#21082).
+        series = series.fill_nan(None)
 
         df = series.hist(
             bins,

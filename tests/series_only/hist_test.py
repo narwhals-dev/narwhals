@@ -229,11 +229,13 @@ def test_hist_bin_and_bin_count() -> None:
         s.hist(bins=[1, 3], bin_count=4)
 
 
-@pytest.mark.parametrize("values", [[], [None, None]])
+@pytest.mark.parametrize(
+    "values", [[], [None, None], [float("nan"), float("nan")]], ids=str
+)
 @param_include_breakpoint
 @param_library
 def test_hist_no_data(
-    library: str, values: list[None], *, include_breakpoint: bool
+    library: str, values: list[float | None], *, include_breakpoint: bool
 ) -> None:
     if library == "pandas":
         pytest.importorskip("pandas")
