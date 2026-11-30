@@ -475,15 +475,15 @@ def _enum_class(categories: tuple[str, ...]) -> type[enum.Enum]:
     unbounded so that evicting a class can't split equal values across two classes.
     """
     msg = (
-        f"pizzlies can't represent the Enum categories {list(categories)}: Python's "
-        "`enum` rejects '', 'mro' and `_sunder_` names, and drops `__dunder__` ones."
+        f"pizzlies can't represent the Enum categories {list(categories)}: some "
+        "aren't valid member names for Python's `enum`."
     )
     try:
         enum_class = cast(
             "type[enum.Enum]",
             enum.Enum("Enum", {category: category for category in categories}),
         )
-    except ValueError as exc:
+    except (ValueError, TypeError) as exc:
         raise InvalidOperationError(msg) from exc
     if len(enum_class) != len(categories):
         raise InvalidOperationError(msg)
