@@ -626,7 +626,10 @@ class PolarsSeries:
         # polars<1.22 can drop the max value: https://github.com/pola-rs/polars/issues/20879
         if BACKEND_VERSION < (1, 22):  # pragma: no cover
             bins = self._bins_from_bin_count(bin_count) if bin_count else []
-            return self.hist_from_bins(bins, include_breakpoint=include_breakpoint)
+            # Native `bins=` rejects the repeated edges of a range narrower than
+            #   `bin_count` floats; native `bin_count=` handles it from polars 1.16.
+            if BACKEND_VERSION < (1, 16) or len(set(bins)) == len(bins):
+                return self.hist_from_bins(bins, include_breakpoint=include_breakpoint)
         df = self._native_hist(
             None, bin_count=bin_count, include_breakpoint=include_breakpoint
         )

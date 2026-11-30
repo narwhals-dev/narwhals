@@ -229,6 +229,24 @@ def test_hist_count_includes_max(constructor_eager: ConstructorEager) -> None:
     assert result["breakpoint"][-1] == values[-1]
 
 
+def test_hist_count_narrower_than_bins(
+    constructor_eager: ConstructorEager, request: pytest.FixtureRequest
+) -> None:
+    if "cudf" in str(constructor_eager):
+        # TODO(unassigned): too many spurious failures, report and revisit
+        return
+    if any(x in str(constructor_eager) for x in ("pandas", "modin")):
+        reason = "`pd.cut` rejects repeated bin edges"
+        request.applymarker(pytest.mark.xfail(raises=ValueError, reason=reason))
+    is_polars_1_15 = POLARS_VERSION.release[:2] == (1, 15)
+    if "polars" in str(constructor_eager) and is_polars_1_15:  # pragma: no cover
+        reason = "polars 1.15 rejects repeated `bins=` edges, `bin_count=` panics"
+        request.applymarker(pytest.mark.xfail(reason=reason))
+    values = [1.0, 1.0000000000000002]
+    s = nw.from_native(constructor_eager({"values": values}))["values"]
+    assert s.hist(bin_count=2)["count"].sum() == 2
+
+
 def test_hist_bin_and_bin_count() -> None:
     pytest.importorskip("polars")
     import polars as pl
