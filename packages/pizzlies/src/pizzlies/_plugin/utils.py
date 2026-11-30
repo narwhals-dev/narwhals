@@ -474,10 +474,20 @@ def _enum_class(categories: tuple[str, ...]) -> type[enum.Enum]:
     equal-category Enums as equal, and caching reproduces that. The cache is
     unbounded so that evicting a class can't split equal values across two classes.
     """
-    return cast(
-        "type[enum.Enum]",
-        enum.Enum("Enum", {category: category for category in categories}),
+    msg = (
+        f"pizzlies can't represent the Enum categories {list(categories)}: some "
+        "aren't valid member names for Python's `enum`."
     )
+    try:
+        enum_class = cast(
+            "type[enum.Enum]",
+            enum.Enum("Enum", {category: category for category in categories}),
+        )
+    except (ValueError, TypeError) as exc:
+        raise InvalidOperationError(msg) from exc
+    if len(enum_class) != len(categories):
+        raise InvalidOperationError(msg)
+    return enum_class
 
 
 def _enum_caster(categories: tuple[str, ...]) -> Callable[[Any], enum.Enum]:
