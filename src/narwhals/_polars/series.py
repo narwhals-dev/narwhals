@@ -623,7 +623,8 @@ class PolarsSeries:
     ) -> PolarsDataFrame:
         from narwhals._polars.dataframe import PolarsDataFrame
 
-        if BACKEND_VERSION < (1, 16):  # pragma: no cover
+        # polars<1.22 can drop the max value: https://github.com/pola-rs/polars/issues/20879
+        if BACKEND_VERSION < (1, 22):  # pragma: no cover
             bins = self._bins_from_bin_count(bin_count) if bin_count else []
             return self.hist_from_bins(bins, include_breakpoint=include_breakpoint)
         df = self._native_hist(
@@ -632,7 +633,7 @@ class PolarsSeries:
         return PolarsDataFrame.from_native(df, context=self)
 
     def _bins_from_bin_count(self, bin_count: int) -> list[float]:  # pragma: no cover
-        """Bin edges that polars>=1.16 computes for `bin_count=`."""
+        """Bin edges that polars>=1.22 computes for `bin_count=`."""
         values = self._hist_values()
         lower = cast("float | None", values.min())
         upper = cast("float", values.max())
@@ -642,7 +643,8 @@ class PolarsSeries:
             lower -= 0.5
             upper += 0.5
         width = (upper - lower) / bin_count
-        return (pl.int_range(0, bin_count + 1, eager=True) * width + lower).to_list()
+        # `lower + bin_count * width` can round below `upper` and drop the max value
+        return [lower + width * index for index in range(bin_count)] + [upper]
 
     def _hist_values(self) -> pl.Series:
         native = self.native

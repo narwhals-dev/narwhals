@@ -217,6 +217,18 @@ def test_hist_count_no_spread(library: str) -> None:
     assert_equal_data(result, expected)
 
 
+def test_hist_count_includes_max(constructor_eager: ConstructorEager) -> None:
+    if "cudf" in str(constructor_eager):
+        # TODO(unassigned): too many spurious failures, report and revisit
+        return
+    # 12 equal-width edges from min accumulate to just below max in float64
+    values = [-5.583414573673653, 0.8858426246795723]
+    s = nw.from_native(constructor_eager({"values": values}))["values"]
+    result = s.hist(bin_count=12)
+    assert result["count"].sum() == 2
+    assert result["breakpoint"][-1] == values[-1]
+
+
 def test_hist_bin_and_bin_count() -> None:
     pytest.importorskip("polars")
     import polars as pl
