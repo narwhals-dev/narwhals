@@ -257,3 +257,139 @@ def test_mapping_key_not_in_series(constructor_eager: ConstructorEager) -> None:
 
     result = df["a"].replace_strict({1: "one", 2: "two", 3: "three"})
     assert_equal_data({"a": result}, {"a": ["one", "two"]})
+
+
+@pytest.mark.parametrize("default", [-1, nw.col("b")])
+def test_replace_strict_with_default_keeps_return_dtype(
+    constructor: Constructor, request: pytest.FixtureRequest, default: Any
+) -> None:
+    # https://github.com/narwhals-dev/narwhals/issues/4219
+    xfail_if_pyspark_connect(constructor, request)
+
+    if "polars" in str(constructor) and polars_lt_v1:
+        pytest.skip(reason=pl_skip_reason)
+
+    df = nw.from_native(constructor({"a": [1, 2, 3], "b": [5, 6, -1]}))
+    result = df.select(
+        nw.col("a").replace_strict({1: 0, 2: 1}, default=default, return_dtype=nw.Int8)
+    )
+    assert result.collect_schema() == {"a": nw.Int8()}
+    assert_equal_data(result, {"a": [0, 1, -1]})
+
+
+@pytest.mark.parametrize("default", ["other", nw.col("b")])
+def test_replace_strict_return_dtype_with_default_of_other_type(
+    constructor: Constructor, request: pytest.FixtureRequest, default: Any
+) -> None:
+    # https://github.com/narwhals-dev/narwhals/issues/4224
+    xfail_if_pyspark_connect(constructor, request)
+
+    if "polars" in str(constructor) and polars_lt_v1:
+        pytest.skip(reason=pl_skip_reason)
+
+    df = nw.from_native(constructor({"a": [1, 2, 3], "b": ["x", "y", "z"]}))
+    result = df.select(
+        nw.col("a").replace_strict(
+            {1: 10, 2: 20}, default=default, return_dtype=nw.String
+        )
+    )
+    expected = "other" if isinstance(default, str) else "z"
+    assert result.collect_schema() == {"a": nw.String()}
+    assert_equal_data(result, {"a": ["10", "20", expected]})
+
+
+@pytest.mark.parametrize(
+    ("data", "mapping", "expected"),
+    [
+        ([1], {1: 10, 2: 1000}, [10]),
+        ([2, 3], {1: 1000, 2: 10}, [10, -1]),
+        ([3], {1: 1000, 2: 2000}, [-1]),
+    ],
+)
+def test_replace_strict_unused_value_out_of_return_dtype_range(
+    constructor: Constructor,
+    request: pytest.FixtureRequest,
+    data: list[int],
+    mapping: dict[int, int],
+    expected: list[int],
+) -> None:
+    # https://github.com/narwhals-dev/narwhals/issues/4225
+    xfail_if_pyspark_connect(constructor, request)
+
+    if "polars" in str(constructor) and polars_lt_v1:
+        pytest.skip(reason=pl_skip_reason)
+
+    df = nw.from_native(constructor({"a": data}))
+    result = df.select(
+        nw.col("a").replace_strict(mapping, default=-1, return_dtype=nw.Int8)
+    )
+    assert result.collect_schema() == {"a": nw.Int8()}
+    assert_equal_data(result, {"a": expected})
+
+
+def test_replace_strict_unused_default_out_of_return_dtype_range(
+    constructor: Constructor, request: pytest.FixtureRequest
+) -> None:
+    xfail_if_pyspark_connect(constructor, request)
+
+    if "polars" in str(constructor) and polars_lt_v1:
+        pytest.skip(reason=pl_skip_reason)
+
+    df = nw.from_native(constructor({"a": [1, 3], "b": [1000, -1]}))
+    result = df.select(
+        nw.col("a").replace_strict({1: 0}, default=nw.col("b"), return_dtype=nw.Int8)
+    )
+    assert result.collect_schema() == {"a": nw.Int8()}
+    assert_equal_data(result, {"a": [0, -1]})
+
+
+@pytest.mark.parametrize(("mapping", "default"), [({1: 1000}, -1), ({1: 0}, 1000)])
+def test_replace_strict_used_value_out_of_return_dtype_range(
+    constructor: Constructor,
+    request: pytest.FixtureRequest,
+    mapping: dict[int, int],
+    default: int,
+) -> None:
+    xfail_if_pyspark_connect(constructor, request)
+
+    if "polars" in str(constructor):
+        if polars_lt_v1:
+            pytest.skip(reason=pl_skip_reason)
+        # With a `default`, Polars turns values that don't fit into nulls:
+        # https://github.com/pola-rs/polars/issues/21395
+        request.applymarker(pytest.mark.xfail(reason="Polars returns null"))
+
+    df = nw.from_native(constructor({"a": [1, 3]}))
+    if type(df._compliant_frame).__module__.startswith("narwhals._dask"):
+        # NumPy `astype` wraps the values around instead of raising.
+        request.applymarker(
+            pytest.mark.xfail(
+                reason="Fixed in the narwhals-dask plugin only, the built-in backend is frozen"
+            )
+        )
+    expr = nw.col("a").replace_strict(mapping, default=default, return_dtype=nw.Int8)
+    with pytest.raises(Exception):  # noqa: B017, PT011
+        df.lazy().select(expr).collect()
+
+
+def test_replace_strict_null_default_int_return_dtype(
+    constructor: Constructor, request: pytest.FixtureRequest
+) -> None:
+    # https://github.com/narwhals-dev/narwhals/issues/4226
+    xfail_if_pyspark_connect(constructor, request)
+
+    if "polars" in str(constructor) and polars_lt_v1:
+        pytest.skip(reason=pl_skip_reason)
+
+    df = nw.from_native(constructor({"a": [1, None]}))
+    if type(df._compliant_frame).__module__.startswith("narwhals._dask"):
+        request.applymarker(
+            pytest.mark.xfail(
+                reason="Fixed in the narwhals-dask plugin only, the built-in backend is frozen"
+            )
+        )
+    result = df.select(
+        nw.col("a").replace_strict({1: 0}, default=None, return_dtype=nw.Int8)
+    )
+    # No schema check: NumPy-backed pandas returns Float64 to hold the null.
+    assert_equal_data(result, {"a": [0, None]})
