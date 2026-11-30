@@ -5,7 +5,6 @@ import inspect
 import math
 import operator
 import random
-import statistics
 from collections import Counter
 from itertools import accumulate, compress, count, islice, pairwise, repeat
 from typing import TYPE_CHECKING, Any
@@ -846,6 +845,8 @@ class DictSeries(EagerSeries["NativeSeries"]):  # type: ignore[type-var]
         return self._with_native(result)
 
     def mode(self, *, keep: ModeKeepStrategy) -> Self:
+        import statistics  # Imports `fractions`, which is slow to import.
+
         values = canonical_nans(self.native)
         if keep == "all":
             modes = statistics.multimode(values)
