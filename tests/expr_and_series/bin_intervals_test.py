@@ -14,13 +14,16 @@ import pytest
 from packaging.version import Version as PkgVersion
 
 import narwhals as nw
+import narwhals.selectors as ncs
 from narwhals.exceptions import (
     ComputeError,
     DuplicateError,
     InvalidOperationError,
     ShapeError,
+    UnsupportedDTypeError,
 )
 from tests.utils import (
+    DUCKDB_VERSION,
     PANDAS_VERSION,
     POLARS_VERSION,
     Constructor,
@@ -55,25 +58,43 @@ def xfail_polars(
             request.applymarker(polars_precision)
 
 
+def xfail_builtin_dask(
+    df: nw.DataFrame[Any] | nw.LazyFrame[Any], request: pytest.FixtureRequest
+) -> None:
+    if type(df._compliant_frame).__module__.startswith("narwhals._dask"):
+        reason = (
+            "Implemented in the narwhals-dask plugin only, the built-in backend is frozen"
+        )
+        request.applymarker(pytest.mark.xfail(reason=reason, raises=NotImplementedError))
+
+
 def test_bin_intervals_expr(
     constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:
     xfail_polars(constructor, request)
-    if any(
-        x in str(constructor) for x in ("dask", "duckdb", "ibis", "pyspark", "sqlframe")
-    ):
-        reason = "`bin_intervals` is not implemented for Dask and the SQL backends"
-        request.applymarker(pytest.mark.xfail(reason=reason, raises=NotImplementedError))
     df = nw.from_native(constructor({"a": [-inf, 0.0, 1.0, 2.0, inf]}))
+    xfail_builtin_dask(df, request)
     a = nw.col("a")
     labels = ["lo", "mid", "hi"]
     result = df.select(
         a.bin_intervals([0, 2], labels=labels),
         index=a.bin_intervals([0, 2], labels=False, right_closed=True),
     )
-    label_dtype = nw.Categorical if df.implementation.is_pyarrow() else nw.Enum(labels)
+    impl = df.implementation
+    label_dtype: nw.dtypes.DType | type[nw.dtypes.DType] = nw.Enum(labels)
+    if impl.is_pyarrow():
+        label_dtype = nw.Categorical
+    elif impl.is_ibis() or impl.is_spark_like():
+        label_dtype = nw.String
+    index_dtype: type[nw.dtypes.DType] = nw.UInt32
+    if impl.is_spark_like():
+        index_dtype = nw.Int32
+    elif impl.is_dask():  # pragma: no cover
+        # Only the narwhals-dask plugin gets here. Any NumPy-backed float partition
+        # could hold NaN, which pandas treats as null.
+        index_dtype = nw.Float64
     schema = result.collect_schema()
-    assert schema == {"a": label_dtype, "index": nw.UInt32}
+    assert schema == {"a": label_dtype, "index": index_dtype}
     assert_equal_data(
         result, {"a": ["lo", "mid", "mid", "hi", "hi"], "index": [0, 0, 1, 1, 2]}
     )
@@ -121,14 +142,21 @@ def test_bin_intervals_group_by(
     ],
 )
 def test_bin_intervals_numeric_breakpoints(
-    constructor_eager: ConstructorEager,
+    constructor: Constructor,
     request: pytest.FixtureRequest,
     dtype: type[nw.dtypes.NumericType],
     breaks: list[float],
     expected: list[int],
 ) -> None:
-    xfail_polars(constructor_eager, request)
-    df = nw.from_native(constructor_eager({"a": [1, 2, 3]}), eager_only=True)
+    xfail_polars(constructor, request)
+    if dtype is nw.UInt64 and any(x in str(constructor) for x in ("pyspark", "sqlframe")):
+        request.applymarker(
+            pytest.mark.xfail(
+                reason="Spark has no unsigned integers", raises=UnsupportedDTypeError
+            )
+        )
+    df = nw.from_native(constructor({"a": [1, 2, 3]}))
+    xfail_builtin_dask(df, request)
     result = df.select(nw.col("a").cast(dtype).bin_intervals(breaks, labels=False))
     assert_equal_data(result, {"a": expected})
 
@@ -143,7 +171,7 @@ def test_bin_intervals_numeric_breakpoints(
     ],
 )
 def test_bin_intervals_large_integers(
-    constructor_eager: ConstructorEager,
+    constructor: Constructor,
     request: pytest.FixtureRequest,
     breaks: list[float],
     *,
@@ -151,19 +179,20 @@ def test_bin_intervals_large_integers(
     labels: list[str] | Literal[False],
     expected: list[int] | list[str],
 ) -> None:
-    xfail_polars(constructor_eager, request, precision=True)
-    data = {"a": [wide - 1, wide, wide + 1]}
-    series = nw.from_native(constructor_eager(data), eager_only=True)["a"]
-    result = series.bin_intervals(breaks, labels=labels, right_closed=right_closed)
-    assert_equal_series(result, expected, "a")
+    xfail_polars(constructor, request, precision=True)
+    df = nw.from_native(constructor({"a": [wide - 1, wide, wide + 1]}))
+    xfail_builtin_dask(df, request)
+    bins = nw.col("a").bin_intervals(breaks, labels=labels, right_closed=right_closed)
+    assert_equal_data(df.select(bins), {"a": expected})
 
 
 def test_bin_intervals_wide_breaks_on_floats(
-    constructor_eager: ConstructorEager, request: pytest.FixtureRequest
+    constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:
-    xfail_polars(constructor_eager, request, precision=True)
+    xfail_polars(constructor, request, precision=True)
     data = {"a": [float(wide - 1), float(wide + 1), float(wide + 3)]}
-    df = nw.from_native(constructor_eager(data), eager_only=True)
+    df = nw.from_native(constructor(data))
+    xfail_builtin_dask(df, request)
     a = nw.col("a")
     breaks = [wide, wide + 2]
     result = df.select(
@@ -174,11 +203,12 @@ def test_bin_intervals_wide_breaks_on_floats(
 
 
 def test_bin_intervals_breaks_outside_float64(
-    constructor_eager: ConstructorEager, request: pytest.FixtureRequest
+    constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:
-    xfail_polars(constructor_eager, request, precision=True)
+    xfail_polars(constructor, request, precision=True)
     data = {"i": [0, 1, 2, 3], "f": [-inf, -float_info.max, float_info.max, inf]}
-    df = nw.from_native(constructor_eager(data), eager_only=True)
+    df = nw.from_native(constructor(data))
+    xfail_builtin_dask(df, request)
     huge = 10**400
     result = df.select(
         integer=nw.col("i").bin_intervals([huge], labels=False),
@@ -191,13 +221,17 @@ def test_bin_intervals_breaks_outside_float64(
 
 
 def test_bin_intervals_nan_and_null(
-    constructor_eager: ConstructorEager, request: pytest.FixtureRequest
+    constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:
-    xfail_polars(constructor_eager, request)
-    data = {"a": [float("nan"), None, -1.0]}
-    series = nw.from_native(constructor_eager(data), eager_only=True)["a"]
-    expected = [None, None, 0] if series.implementation.is_pandas_like() else [1, None, 0]
-    assert_equal_series(series.bin_intervals([0], labels=False), expected, "a")
+    xfail_polars(constructor, request)
+    df = nw.from_native(constructor({"a": [-1.0, None, 4.0]}))
+    xfail_builtin_dask(df, request)
+    # NumPy-backed pandas and Dask turn NaN into null, so check which this backend did.
+    nan = nw.col("a") ** 0.5
+    result = df.select(a=nan.bin_intervals([3], labels=False), nan_is_null=nan.is_null())
+    nan_is_null = result.lazy().collect()["nan_is_null"][0]
+    expected = [None if nan_is_null else 1, None, 0]
+    assert_equal_data(result.select("a"), {"a": expected})
 
 
 def test_bin_intervals_pandas_missing_dtype() -> None:
@@ -370,14 +404,75 @@ def test_bin_intervals_scalar(
     constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:
     xfail_polars(constructor, request)
-    if any(
-        x in str(constructor) for x in ("dask", "duckdb", "ibis", "pyspark", "sqlframe")
-    ):
-        reason = "`bin_intervals` is not implemented for Dask and the SQL backends"
-        request.applymarker(pytest.mark.xfail(reason=reason, raises=NotImplementedError))
     df = nw.from_native(constructor({"g": [0, 1, 0], "a": [2, 0, 3]}))
-    result = df.select("g", nw.col("a").min().bin_intervals([1], labels=False))
-    assert_equal_data(result, {"g": [0, 1, 0], "a": [0, 0, 0]})
+    xfail_builtin_dask(df, request)
+    a = nw.col("a")
+    result = df.select(
+        a.min().bin_intervals([1], labels=False),
+        total=a.sum().bin_intervals([5], labels=False),
+    )
+    assert_equal_data(result, {"a": [0], "total": [1]})
+
+
+def test_bin_intervals_broadcast_and_over(
+    constructor: Constructor, request: pytest.FixtureRequest
+) -> None:
+    if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
+        pytest.skip(reason="`over` requires DuckDB 1.3.0")
+    xfail_polars(constructor, request)
+    df = nw.from_native(constructor({"g": [0, 1, 0], "a": [2, 0, 3]}))
+    xfail_builtin_dask(df, request)
+    a = nw.col("a")
+    result = df.select(
+        "g",
+        a.min().bin_intervals([1], labels=False),
+        over=a.max().over("g").bin_intervals([3], labels=False),
+    )
+    expected = {"g": [0, 0, 1], "a": [0, 0, 0], "over": [1, 1, 0]}
+    assert_equal_data(result.sort("g", "over"), expected)
+
+
+def test_bin_intervals_multi_output(
+    constructor: Constructor, request: pytest.FixtureRequest
+) -> None:
+    xfail_polars(constructor, request, precision=True)
+    df = nw.from_native(
+        constructor({"f": [0.5, 1.5, 2.5], "i": [wide - 1, wide, wide + 1]})
+    )
+    xfail_builtin_dask(df, request)
+    breaks = [wide]
+    result = df.select(
+        nw.col("f", "i").bin_intervals(breaks, labels=False),
+        ncs.string().bin_intervals(breaks, labels=False),
+    )
+    assert_equal_data(result, {"f": [0, 0, 0], "i": [0, 1, 1]})
+
+
+def test_bin_intervals_uint64_breaks_above_int64(
+    constructor: Constructor, request: pytest.FixtureRequest
+) -> None:
+    xfail_polars(constructor, request, precision=True)
+    if any(x in str(constructor) for x in ("pyspark", "sqlframe")):
+        reason = "Spark has no unsigned integers"
+        request.applymarker(
+            pytest.mark.xfail(reason=reason, raises=UnsupportedDTypeError)
+        )
+    int64_max = 2**63 - 1
+    df = nw.from_native(constructor({"a": [int64_max - 1, int64_max]}))
+    xfail_builtin_dask(df, request)
+    bins = nw.col("a").cast(nw.UInt64).bin_intervals([int64_max, 2**63 + 1], labels=False)
+    assert_equal_data(df.select(bins), {"a": [0, 1]})
+
+
+def test_bin_intervals_quoted_labels(
+    constructor: Constructor, request: pytest.FixtureRequest
+) -> None:
+    xfail_polars(constructor, request)
+    df = nw.from_native(constructor({"a": [0, 2]}))
+    xfail_builtin_dask(df, request)
+    labels = ["it's", "x\\y"]
+    result = df.select(nw.col("a").bin_intervals([1], labels=labels))
+    assert_equal_data(result, {"a": labels})
 
 
 @requires_polars_0208
@@ -391,3 +486,48 @@ def test_bin_intervals_polars_scalar_group_by() -> None:
     df = nw.from_native(pl.LazyFrame({"g": [0, 1, 0], "a": [2, 0, 3]}))
     bins = nw.col("a").min().bin_intervals([1], labels=False)
     assert_equal_data(df.group_by("g").agg(bins).sort("g"), {"g": [0, 1], "a": [1, 0]})
+
+
+def test_bin_intervals_int128(constructor: Constructor) -> None:
+    if not any(x in str(constructor) for x in ("duckdb", "polars")):
+        pytest.skip("Int128 is not supported")
+    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.18"):
+        pytest.skip("Int128 requires Polars 1.18")
+    df = nw.from_native(constructor({"a": [0, 1]}))
+    wide_int = nw.col("a").cast(nw.Int128) * 2**64
+    result = df.select(wide_int.bin_intervals([2**63 + 5], labels=False))
+    assert_equal_data(result, {"a": [0, 1]})
+
+
+@pytest.mark.parametrize(
+    ("right_closed", "expected"), [(False, [0, 1, 1]), (True, [0, 0, 1])]
+)
+def test_bin_intervals_int128_edges_beyond_64_bits(
+    constructor: Constructor,
+    request: pytest.FixtureRequest,
+    *,
+    right_closed: bool,
+    expected: list[int],
+) -> None:
+    if not any(x in str(constructor) for x in ("duckdb", "polars")):
+        pytest.skip("Int128 is not supported")
+    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.18"):
+        pytest.skip("Int128 requires Polars 1.18")
+    xfail_polars(constructor, request, precision=True)
+    df = nw.from_native(constructor({"a": [1, 2, 3]}))
+    # Built from 64-bit literals: an untyped `2**64` would itself be imprecise.
+    two_64 = nw.lit(2**32, nw.Int128) * 2**32
+    bins = (nw.col("a").cast(nw.Int128) + two_64).bin_intervals(
+        [2**64 + 2], labels=False, right_closed=right_closed
+    )
+    assert_equal_data(df.select(bins), {"a": expected})
+
+
+def test_bin_intervals_sqlframe_standalone() -> None:
+    pytest.importorskip("sqlframe")
+    from sqlframe.standalone import StandaloneSession
+
+    session = StandaloneSession.builder.getOrCreate()
+    df = nw.from_native(session.createDataFrame([(1,)], ["a"]))
+    with pytest.raises(InvalidOperationError, match="StandaloneSession"):
+        df.select(nw.col("a").bin_intervals([0], labels=False))

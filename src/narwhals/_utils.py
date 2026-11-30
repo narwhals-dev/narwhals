@@ -2231,10 +2231,13 @@ def bin_search_edges(
     round_edge = floor if right_closed else ceil
     bounds = [round_edge(edge) for edge in intervals]
     unsigned = dtype.is_unsigned_integer()
-    comparison_dtype = dtypes.UInt64 if unsigned else dtypes.Int64
-    lower = 0 if unsigned else -(2**63)
+    if isinstance(dtype, (dtypes.Int128, dtypes.UInt128)):
+        comparison_dtype, bits = dtype, 128
+    else:
+        comparison_dtype, bits = (dtypes.UInt64 if unsigned else dtypes.Int64), 64
+    lower = 0 if unsigned else -(2 ** (bits - 1))
     start = bisect_left(bounds, lower)
-    stop = bisect_left(bounds, lower + 2**64)
+    stop = bisect_left(bounds, lower + 2**bits)
     return BinSearchEdges(bounds[start:stop], start, comparison_dtype)
 
 

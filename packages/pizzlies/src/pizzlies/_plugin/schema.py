@@ -284,6 +284,7 @@ RULE_NAMES = frozenset(
         "abs",
         "round",
         "rank",
+        "bin_intervals",
         "fill_null",
         "fill_nan",
         "clip",
@@ -304,7 +305,7 @@ RULE_NAMES = frozenset(
 )
 
 # Methods whose rule doesn't depend on the input's dtype.
-INPUT_INDEPENDENT = frozenset({*_FIXED, "cast"})
+INPUT_INDEPENDENT = frozenset({*_FIXED, "cast", "bin_intervals"})
 
 # The arguments of Series methods whose dtypes the rules combine with the input's
 # (in expressions, the node's `exprs`). Binary operators combine `other`.
@@ -443,6 +444,10 @@ class Inference:
         if name == "rank":
             average = kwargs["method"] == "average"
             return dtypes.Float64() if average else dtypes.Int64()
+        if name == "bin_intervals":
+            labels = kwargs["labels"]
+            bins = dtypes.Int64() if labels is False else dtypes.Enum(labels)
+            return value_dtype(bins, self.version)
         if name in {"fill_null", "clip", "clip_lower", "clip_upper"}:
             if name == "fill_null" and kwargs["strategy"] is not None:
                 return dtype
