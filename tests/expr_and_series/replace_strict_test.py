@@ -9,6 +9,7 @@ import narwhals as nw
 from narwhals.exceptions import InvalidOperationError
 from tests.utils import (
     POLARS_VERSION,
+    PYSPARK_VERSION,
     Constructor,
     ConstructorEager,
     assert_equal_data,
@@ -358,6 +359,12 @@ def test_replace_strict_used_value_out_of_return_dtype_range(
         # With a `default`, Polars turns values that don't fit into nulls:
         # https://github.com/pola-rs/polars/issues/21395
         request.applymarker(pytest.mark.xfail(reason="Polars returns null"))
+    if (
+        "pyspark" in str(constructor)
+        and "sqlframe" not in str(constructor)
+        and PYSPARK_VERSION < PkgVersion("4")
+    ):
+        request.applymarker(pytest.mark.xfail(reason="Spark<4 (ANSI off) returns null"))
 
     df = nw.from_native(constructor({"a": [1, 3]}))
     if type(df._compliant_frame).__module__.startswith("narwhals._dask"):
@@ -368,8 +375,10 @@ def test_replace_strict_used_value_out_of_return_dtype_range(
             )
         )
     expr = nw.col("a").replace_strict(mapping, default=default, return_dtype=nw.Int8)
-    with pytest.raises(Exception):  # noqa: B017, PT011
+    with pytest.raises(Exception) as exc_info:  # noqa: PT011
         df.lazy().select(expr).collect()
+    # PySpark Connect raises this for `replace_strict` itself, not for the overflow.
+    assert not isinstance(exc_info.value, NotImplementedError)
 
 
 def test_replace_strict_null_default_int_return_dtype(
