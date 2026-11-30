@@ -11,7 +11,7 @@ is `Unknown`.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from narwhals.dependencies import is_narwhals_series, is_numpy_array_1d
 from narwhals.utils import Version
@@ -252,14 +252,90 @@ _SAME = {
 }
 
 
+_BINARY = {
+    "__add__",
+    "__sub__",
+    "__mul__",
+    "__truediv__",
+    "__floordiv__",
+    "__mod__",
+    "__pow__",
+    "__and__",
+    "__or__",
+    "__xor__",
+    "__neg__",
+    "__invert__",
+}
+
+# Methods with a rule in `Inference._method`, see `apply_dtype_rules`.
+RULE_NAMES = frozenset(
+    {
+        *_FIXED,
+        *_SAME,
+        *_BINARY,
+        *_REFLECTED,
+        "cast",
+        "sum",
+        "cum_sum",
+        "cum_prod",
+        "rolling_sum",
+        "floor",
+        "ceil",
+        "abs",
+        "round",
+        "rank",
+        "fill_null",
+        "fill_nan",
+        "clip",
+        "clip_lower",
+        "clip_upper",
+        "diff",
+        "replace_strict",
+        "list.sum",
+        "list.get",
+        "list.min",
+        "list.max",
+        "str.split",
+        "str.to_datetime",
+        "dt.replace_time_zone",
+        "dt.convert_time_zone",
+        "struct.field",
+    }
+)
+
+# Methods whose rule doesn't depend on the input's dtype.
+INPUT_INDEPENDENT = frozenset({*_FIXED, "cast"})
+
+# The arguments of Series methods whose dtypes the rules combine with the input's
+# (in expressions, the node's `exprs`). Binary operators combine `other`.
+SERIES_OPERANDS: dict[str, tuple[str, ...]] = {
+    "fill_null": ("value",),
+    "fill_nan": ("value",),
+    "clip": ("lower_bound", "upper_bound"),
+    "clip_lower": ("lower_bound",),
+    "clip_upper": ("upper_bound",),
+    "replace_strict": ("default",),
+}
+
+
+class _Node(NamedTuple):
+    name: str
+    kwargs: Mapping[str, Any]
+
+
 class Inference:
     """Works out the dtypes of expressions evaluated on `frame` (eager or lazy)."""
 
-    def __init__(self, frame: Any, schema: Mapping[str, DType]) -> None:
+    def __init__(
+        self,
+        version: Version,
+        frame: Any = None,
+        schema: Mapping[str, DType] | None = None,
+    ) -> None:
         self.frame = frame
-        self.schema = schema
-        self.version = frame._version
-        self.dtypes = frame._version.dtypes
+        self.schema = schema or {}
+        self.version = version
+        self.dtypes = version.dtypes
         self._unknown = self.dtypes.Unknown()
 
     def expr(self, expr: DictExpr, exclude: Sequence[str] = ()) -> list[DType]:
@@ -463,8 +539,20 @@ def frame_dtypes(
     schema: Mapping[str, DType],
     exclude: Sequence[str] = (),
 ) -> list[DType]:
-    inference = Inference(frame, schema)
+    inference = Inference(frame._version, frame, schema)
     return [dtype for expr in exprs for dtype in inference.expr(expr, exclude)]
+
+
+def method_dtype(
+    name: str,
+    dtype: DType,
+    kwargs: Mapping[str, Any],
+    operands: Iterable[DType],
+    version: Version,
+) -> DType:
+    """The dtype of method `name`'s result on a Series of `dtype`."""
+    args = [[operand] for operand in operands]
+    return Inference(version)._method(_Node(name, kwargs), dtype, args)
 
 
 # --- Operations ----------------------------------------------------------------------

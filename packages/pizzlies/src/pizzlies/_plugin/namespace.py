@@ -21,6 +21,7 @@ from pizzlies._plugin.series import DictSeries
 from pizzlies._plugin.utils import (
     csv_to_native,
     dtypes_compatible,
+    floats_if_mixed,
     has_nan,
     infer_dtype,
     skip_nan,
@@ -195,10 +196,12 @@ class DictNamespace(
         fast_reducer: Callable[[tuple[Any, ...]], Any] | None = None,
         *,
         fast_reducer_needs_no_nan: bool = False,
+        promote: bool = False,
     ) -> DictExpr:
         # `fast_reducer` must agree with `reducer` on null-free rows; it is applied
         # via `map` when no input column contains nulls, so C-level builtins
-        # (`all`, `sum`, ...) skip the per-row Python frame entirely.
+        # (`all`, `sum`, ...) skip the per-row Python frame entirely. With `promote`,
+        # the result's ints become floats if the inputs mix Int64 and Float64.
         def func(df: DictDataFrame) -> list[DictSeries]:
             series = list(chain.from_iterable(expr(df) for expr in exprs))
             aligned = self._series._align_full_broadcast(*series)
@@ -211,6 +214,9 @@ class DictNamespace(
                 else reducer
             )
             result = list(map(func, zip(*columns, strict=True)))
+            if promote:
+                dtypes = (s.dtype for s in aligned)
+                result = floats_if_mixed(result, dtypes, self._version)
             return [aligned[0]._with_native(result)]
 
         return self._expr._from_callable(
@@ -249,6 +255,7 @@ class DictNamespace(
             exprs,
             lambda row: sum(value for value in row if value is not None),
             fast_reducer=sum,
+            promote=True,
         )
 
     def mean_horizontal(self, *exprs: DictExpr) -> DictExpr:
@@ -264,6 +271,7 @@ class DictNamespace(
             lambda row: min(skip_nan([v for v in row if v is not None]), default=None),
             fast_reducer=min,
             fast_reducer_needs_no_nan=True,
+            promote=True,
         )
 
     def max_horizontal(self, *exprs: DictExpr) -> DictExpr:
@@ -272,11 +280,14 @@ class DictNamespace(
             lambda row: max(skip_nan([v for v in row if v is not None]), default=None),
             fast_reducer=max,
             fast_reducer_needs_no_nan=True,
+            promote=True,
         )
 
     def coalesce(self, *exprs: DictExpr) -> DictExpr:
         return self._horizontal(
-            exprs, lambda row: next((value for value in row if value is not None), None)
+            exprs,
+            lambda row: next((value for value in row if value is not None), None),
+            promote=True,
         )
 
     def concat_str(
@@ -303,7 +314,9 @@ class DictNamespace(
     ) -> NativeSeries:
         if otherwise is None:
             return [t if w else None for w, t in zip(when, then, strict=True)]
-        return [t if w else o for w, t, o in zip(when, then, otherwise, strict=True)]
+        result = [t if w else o for w, t, o in zip(when, then, otherwise, strict=True)]
+        dtypes = (infer_dtype(then, self._version), infer_dtype(otherwise, self._version))
+        return floats_if_mixed(result, dtypes, self._version)
 
     # Concatenation of native frames
     def _concat_horizontal(self, dfs: Sequence[DictFrame | Any], /) -> DictFrame:

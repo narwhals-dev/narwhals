@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 from narwhals.compliant import StringNamespace
 from narwhals.exceptions import ComputeError
 from pizzlies._plugin._vendored import SeriesNamespace
+from pizzlies._plugin.series import apply_dtype_rules
 from pizzlies._plugin.utils import parse_datetime_format, parse_time_format
 
 if TYPE_CHECKING:
@@ -205,3 +206,6 @@ class DictSeriesStringNamespace(
 
     def pad_end(self, length: int, fill_char: str) -> DictSeries:
         return self._unary(lambda value: value.ljust(length, fill_char))
+
+
+apply_dtype_rules(DictSeriesStringNamespace, "str")

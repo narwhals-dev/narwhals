@@ -146,7 +146,7 @@ def test_selectors_select_by_the_plans_dtypes() -> None:
     # `fill_null(1.5)` makes a float column, even without nulls to fill.
     lf = pz.from_dict({"a": [1, 2]}).lazy().with_columns(pz.col("a").fill_null(1.5))
     floats = lf.select(pz.selectors.by_dtype(pz.Float64))
-    assert floats.collect().to_native() == {"a": [1, 2]}
+    assert floats.collect()["a"].to_list() == [1.0, 2.0]
 
 
 def test_join_keeps_suffixed_collisions(path: str) -> None:

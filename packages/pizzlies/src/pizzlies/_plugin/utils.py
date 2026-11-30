@@ -36,6 +36,7 @@ __all__ = [
     "csv_to_native",
     "dtypes_compatible",
     "first_non_null",
+    "floats_if_mixed",
     "infer_dtype",
     "is_native_column",
     "is_native_frame",
@@ -791,6 +792,20 @@ def nan_last_column(values: Sequence[Any]) -> Sequence[Any]:
 
 def first_non_null(values: Iterable[Any]) -> Any:
     return next((value for value in values if value is not None), None)
+
+
+def floats_if_mixed(
+    values: list[Any], dtypes: Iterable[DType], version: Version
+) -> list[Any]:
+    """`values`, with ints as floats if `dtypes` (the operands') mix Int64 and Float64.
+
+    The result's dtype is then `Float64` (see `pizzlies._plugin.schema.supertype`), so
+    its values must be floats, even those taken from the integer operand.
+    """
+    found = set(dtypes)
+    if version.dtypes.Int64() not in found or version.dtypes.Float64() not in found:
+        return values
+    return [float(value) if type(value) is int else value for value in values]
 
 
 def _to_float_column(values: Iterable[Any]) -> list[Any]:

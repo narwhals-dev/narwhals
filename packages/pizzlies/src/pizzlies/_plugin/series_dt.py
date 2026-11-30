@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from narwhals.compliant import DateTimeNamespace
 from pizzlies._plugin._vendored import Interval, SeriesNamespace
+from pizzlies._plugin.series import apply_dtype_rules
 from pizzlies._plugin.utils import (
     EPOCH_NAIVE,
     MICROSECONDS_PER_UNIT,
@@ -240,3 +241,6 @@ class DictSeriesDateTimeNamespace(
             delta = Interval(multiple, unit).to_timedelta()
 
         return self._unary(lambda value: value + delta)
+
+
+apply_dtype_rules(DictSeriesDateTimeNamespace, "dt")

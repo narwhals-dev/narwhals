@@ -168,6 +168,47 @@ def test_dtypes_follow_rules_not_values() -> None:
     assert df.get_column("a").dtype == pz.Int64()
 
 
+@pytest.mark.parametrize(
+    "expr",
+    [
+        pz.col("i").fill_null(1.5),
+        pz.col("i").fill_null(pz.col("f")),
+        ((pz.col("i") - pz.col("i")) / 0).fill_nan(0),
+        pz.col("i").clip(0.5, 2.5),
+        pz.col("i").clip(upper_bound=pz.col("f")),
+        pz.when(pz.col("b")).then(pz.col("i")).otherwise(pz.col("f")),
+        pz.when(pz.col("b")).then(pz.col("f")).otherwise(0),
+        pz.coalesce(pz.col("i"), pz.col("f")),
+        pz.min_horizontal("i", "f"),
+        pz.max_horizontal("i", "f"),
+        pz.sum_horizontal("i", pz.lit(None, pz.Float64)),
+        pz.col("i").replace_strict([1, -2, 3], [1, 2.5, 3]),
+        pz.col("i").replace_strict([1], [1], default=2.5),
+    ],
+)
+def test_float_results_hold_floats(expr: Any) -> None:
+    # The rules make these `Float64`, so values taken from an `Int64` input must be
+    # floats too, else e.g. `cast(pz.String)` would give `"1"`, not `"1.0"`.
+    for frame in (pz.from_dict(DATA), pz.from_dict(DATA).lazy()):
+        result = frame.select(expr.alias("x")).lazy().collect()
+        assert result.schema["x"] == pz.Float64()
+        assert {type(value) for value in result["x"].to_list()} <= {float, type(None)}
+
+
+def test_series_dtypes_follow_rules() -> None:
+    empty = pz.from_dict({"a": [1, 2], "s": ["x", "y"]}).filter(pz.col("a") > 5)
+    assert (empty["a"] + 1).dtype == pz.Int64()
+    assert (empty["a"] / 2).dtype == pz.Float64()
+    assert empty["a"].fill_null(1.5).dtype == pz.Float64()
+    assert empty["s"].str.len_chars().dtype == pz.Int64()
+    assert empty["a"].is_null().dtype == pz.Boolean()
+    assert empty["a"].cast(pz.Int8).dtype == pz.Int64()
+    assert pz.new_series("x", [], pz.Int64).dtype == pz.Int64()
+    assert pz.new_series("x", [None], pz.String).dtype == pz.String()
+    # Without a known input dtype, results are inferred from their values.
+    assert (pz.new_series("x", []) + 1).dtype == pz.Unknown()
+
+
 def test_schema_inference_reads_a_bounded_number_of_rows() -> None:
     df = pz.from_dict({"a": [None] * 100 + [1.5], "b": [None] * 99 + [1.5, 2.5]})
     assert df.schema == {"a": pz.Unknown(), "b": pz.Float64()}

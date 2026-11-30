@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 from narwhals.compliant import ListNamespace
 from narwhals.exceptions import InvalidOperationError
 from pizzlies._plugin._vendored import SeriesNamespace
+from pizzlies._plugin.series import apply_dtype_rules
 from pizzlies._plugin.utils import infer_dtype, non_null, sort_with_nulls
 
 if TYPE_CHECKING:
@@ -95,3 +96,6 @@ class DictSeriesListNamespace(SeriesNamespace["DictSeries"], ListNamespace["Dict
                 values, descending=descending, nulls_last=nulls_last
             )
         )
+
+
+apply_dtype_rules(DictSeriesListNamespace, "list")

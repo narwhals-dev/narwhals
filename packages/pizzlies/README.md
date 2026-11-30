@@ -77,10 +77,12 @@ they're made from data:
 
 The dtypes are those `pizzlies` uses for values, e.g. every integer dtype is `Int64`,
 and every float dtype `Float64`. As in Polars, they don't depend on the data: e.g.
-`pz.col("a").fill_null(1.5)` on an integer column is `Float64`, even if it has no nulls
-to fill (and so only holds integers), and a column keeps its dtype when a filter leaves
-it without values. Series taken from a frame (e.g. `df["a"]`) have the frame's dtype,
-but other Series' dtypes are inferred from their values.
+`pz.col("a").fill_null(1.5)` on an integer column is `Float64` (so its values become
+floats), even if it has no nulls to fill, and a column keeps its dtype when a filter
+leaves it without values. Series taken from a frame (e.g. `df["a"]`) have the frame's
+dtype, as do those made with `pz.new_series(..., dtype=...)`, and results of operations
+on them get theirs by the same rules. Other Series' dtypes are inferred from their
+values.
 
 ## As a Narwhals plugin
 
