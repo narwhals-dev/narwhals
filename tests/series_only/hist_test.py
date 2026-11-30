@@ -252,11 +252,17 @@ def test_hist_no_data(
     s = nw.from_native(constructor_eager({"values": values})).select(
         nw.col("values").cast(nw.Float64)
     )["values"]
+    populated = nw.from_native(constructor_eager({"values": [1.0, 6.0]}))["values"]
     for bin_count in [1, 10]:
         result = s.hist(bin_count=bin_count, include_breakpoint=include_breakpoint)
         assert len(result) == bin_count
         assert result["count"].sum() == 0
-        assert result["count"].dtype.is_integer()
+        assert (
+            result.schema
+            == populated.hist(
+                bin_count=bin_count, include_breakpoint=include_breakpoint
+            ).schema
+        )
 
         if include_breakpoint:
             bps = result["breakpoint"].to_list()
@@ -267,14 +273,38 @@ def test_hist_no_data(
     result = s.hist(bins=[1, 5, 10], include_breakpoint=include_breakpoint)
     assert len(result) == 2
     assert result["count"].sum() == 0
-    assert result["count"].dtype.is_integer()
+    assert (
+        result.schema
+        == populated.hist(bins=[1, 5, 10], include_breakpoint=include_breakpoint).schema
+    )
+
+
+@pytest.mark.parametrize("values", [[], [None, None]], ids=str)
+@param_library
+def test_hist_null_dtype(library: str, values: list[None]) -> None:
+    if library == "pandas":
+        pytest.importorskip("pandas")
+        import pandas as pd
+
+        constructor_eager: Any = pd.DataFrame
+    elif library == "polars":
+        pl = pytest.importorskip("polars")
+        constructor_eager = pl.DataFrame
+    else:
+        pa = pytest.importorskip("pyarrow")
+        pytest.importorskip("numpy")
+        constructor_eager = pa.table
+    # No cast: pyarrow and Polars infer the null dtype.
+    s = nw.from_native(constructor_eager({"values": values}))["values"]
+    assert_equal_data(s.hist(bin_count=2), {"breakpoint": [0.5, 1.0], "count": [0, 0]})
+    assert_equal_data(s.hist(bins=[1, 5, 10]), {"breakpoint": [5, 10], "count": [0, 0]})
 
 
 @pytest.mark.parametrize(
     "kwargs", [{"bin_count": 0}, {"bins": [1]}, {"bins": []}], ids=str
 )
 @param_include_breakpoint
-@pytest.mark.parametrize("library", ["pandas", "pyarrow"])
+@param_library
 def test_hist_no_bins_schema(
     library: str, kwargs: dict[str, Any], *, include_breakpoint: bool
 ) -> None:
@@ -283,6 +313,9 @@ def test_hist_no_bins_schema(
         import pandas as pd
 
         constructor_eager: Any = pd.DataFrame
+    elif library == "polars":
+        pl = pytest.importorskip("polars")
+        constructor_eager = pl.DataFrame
     else:
         pa = pytest.importorskip("pyarrow")
         pytest.importorskip("numpy")
