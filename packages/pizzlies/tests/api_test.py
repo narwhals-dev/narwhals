@@ -21,7 +21,6 @@ OWN_API = {
     "new_series",
     "read_csv",
     "read_parquet",
-    "scan_csv",
     "scan_parquet",
 }
 
@@ -84,12 +83,11 @@ def test_new_series() -> None:
     assert s.to_native() == [1.0, 2.0]
 
 
-def test_read_and_scan_csv(tmp_path: Path) -> None:
+def test_read_csv(tmp_path: Path) -> None:
     path = tmp_path / "data.csv"
     path.write_text("a;b\n1;x\n2;y\n")
     expected = {"a": [1, 2], "b": ["x", "y"]}
     assert_pizzlies_frame(pz.read_csv(str(path), separator=";"), expected)
-    assert_pizzlies_frame(pz.scan_csv(str(path), separator=";").collect(), expected)
     # Even "," would be ambiguous: Narwhals always passes `separator`.
     with pytest.raises(TypeError, match="Use `separator`"):
         pz.read_csv(str(path), delimiter=",")

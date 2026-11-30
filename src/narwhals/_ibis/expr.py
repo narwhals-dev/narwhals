@@ -228,6 +228,11 @@ class IbisExpr(SQLExpr["IbisLazyFrame", "ir.Value"]):
     def _alias_native(cls, expr: ExprT, name: str, /) -> ExprT:
         return expr.name(name)
 
+    def __xor__(self, other: Self) -> Self:
+        # The generic `(a | b) & ~(a & b)` fallback is compiled by Ibis without
+        # parentheses for integers, so use its native `^`.
+        return self._with_binary(lambda expr, other: expr.__xor__(other), other)
+
     def __invert__(self) -> Self:
         invert = cast("Callable[..., ir.Value]", operator.invert)
         return self._with_callable(invert)
