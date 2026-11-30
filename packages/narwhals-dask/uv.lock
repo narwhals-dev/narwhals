@@ -653,7 +653,7 @@ wheels = [
 
 [[package]]
 name = "narwhals"
-version = "2.29.0"
+version = "2.30.0"
 source = { editable = "../../" }
 
 [package.metadata]
