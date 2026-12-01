@@ -178,6 +178,18 @@ def test_replace_strict_series_with_default_keeps_return_dtype(
     assert_equal_data({"a": result}, {"a": [0, 1, -1]})
 
 
+def test_replace_strict_arrow_with_default_keeps_matched_null() -> None:
+    pytest.importorskip("pyarrow")
+    import pyarrow as pa
+
+    df = nw.from_native(pa.table({"a": ["x", None, "z"]}), eager_only=True)
+    result = df["a"].replace_strict(
+        {"x": 0, None: None}, default=-1, return_dtype=nw.Int8
+    )
+    assert result.dtype == nw.Int8
+    assert_equal_data({"a": result}, {"a": [0, None, -1]})
+
+
 def test_replace_strict_with_default_and_nulls(
     constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:
