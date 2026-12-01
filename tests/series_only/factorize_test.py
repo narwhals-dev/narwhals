@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Any, get_args
 
@@ -329,6 +330,14 @@ def test_factorize_nan_semantics(
     codes, uniques = df["a"].factorize(sort=True, **null_policy_args)
     assert_equal_series(uniques, expected_uniques, name="uniques")
     assert_equal_series(codes, expected_codes, name="codes")
+
+    # `assert_equal_series` treats NaN and null as equal; check them separately where
+    # the backend keeps them distinct.
+    if not is_pandas_backend:
+        expected_null = [v is None for v in expected_uniques]
+        expected_nan = [isinstance(v, float) and math.isnan(v) for v in expected_uniques]
+        assert uniques.is_null().to_list() == expected_null
+        assert uniques.is_nan().fill_null(value=False).to_list() == expected_nan
 
 
 @pytest.mark.parametrize(("values", "expected_unique"), [([*"abcabc"], ["a", "b", "c"])])
