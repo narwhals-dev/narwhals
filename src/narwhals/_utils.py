@@ -1004,9 +1004,16 @@ def maybe_set_index(
         keys = column_names
 
     if is_pandas_like_dataframe(native_obj):
-        return df_any._with_compliant(
-            df_any._compliant_frame._with_native(native_obj.set_index(keys))
-        )
+        from narwhals._pandas_like.utils import set_index
+
+        if index is None:
+            native_obj = native_obj.set_index(keys)
+        else:
+            # pandas 3.2 deprecates passing arrays to `DataFrame.set_index`.
+            native_obj = set_index(
+                native_obj, keys, implementation=df_any._compliant_frame._implementation
+            )
+        return df_any._with_compliant(df_any._compliant_frame._with_native(native_obj))
     if is_pandas_like_series(native_obj):
         from narwhals._pandas_like.utils import set_index
 

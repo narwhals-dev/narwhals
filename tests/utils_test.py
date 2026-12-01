@@ -149,7 +149,7 @@ def test_maybe_set_index_pandas_direct_index(
         assert_series_equal(nw.to_native(result), native_df_or_series)
     else:
         assert isinstance(result, nw.DataFrame)
-        expected = native_df_or_series.set_index(pandas_index)
+        expected = native_df_or_series.set_axis(pandas_index, axis=0)
         assert_frame_equal(nw.to_native(result), expected)
 
 
