@@ -950,15 +950,17 @@ class PandasLikeSeries(EagerSeries[Any]):
         defaults_in_use: pd.Series[Any] | None,
         return_dtype: Enum,
     ) -> None:
+        # The constructor turns values outside the categories into nulls.
         ns = self.__native_namespace__()
-        values = ns.Series(values_in_use, dtype=object)
+        values = ns.Series(values_in_use, dtype=object).dropna().tolist()
         if defaults_in_use is not None:
-            values = ns.concat([values, defaults_in_use.astype(object)])
-        unknown = values[values.notna() & ~values.isin(return_dtype.categories)]
-        if len(unknown):
+            values.extend(defaults_in_use.dropna().unique().tolist())
+        categories = set(return_dtype.categories)
+        unknown = [v for v in dict.fromkeys(values) if v not in categories]
+        if unknown:
             msg = (
                 "replace_strict has values in use that are not in the categories of "
-                f"{return_dtype}: {unknown.unique().tolist()}"
+                f"{return_dtype}: {unknown}"
             )
             raise InvalidOperationError(msg)
 
