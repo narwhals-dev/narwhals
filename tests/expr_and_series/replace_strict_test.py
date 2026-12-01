@@ -440,7 +440,11 @@ def test_replace_strict_boolean_return_dtype_with_string_default(
 
 @pytest.mark.parametrize(
     ("data", "mapping", "default", "expected"),
-    [([2], {1: "a"}, "a", ["a"]), ([1, 3], {1: "a", 2: "b"}, "b", ["a", "b"])],
+    [
+        ([2], {1: "a"}, "a", ["a"]),
+        ([1, 3], {1: "a", 2: "b"}, "b", ["a", "b"]),
+        ([1, 3], {1: "a"}, nw.col("b"), ["a", "b"]),
+    ],
 )
 @pytest.mark.parametrize("enum", [False, True])
 def test_replace_strict_categorical_return_dtype(
@@ -448,7 +452,7 @@ def test_replace_strict_categorical_return_dtype(
     request: pytest.FixtureRequest,
     data: list[int],
     mapping: dict[int, str],
-    default: str,
+    default: Any,
     expected: list[str],
     *,
     enum: bool,
@@ -466,7 +470,7 @@ def test_replace_strict_categorical_return_dtype(
         )
 
     return_dtype = nw.Enum(["a", "b"]) if enum else nw.Categorical()
-    df = nw.from_native(constructor({"a": data}))
+    df = nw.from_native(constructor({"a": data, "b": ["b"] * len(data)}))
     result = df.select(
         nw.col("a").replace_strict(mapping, default=default, return_dtype=return_dtype)
     )

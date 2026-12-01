@@ -791,7 +791,6 @@ class PandasLikeSeries(EagerSeries[Any]):
         native = self.native
         dtype_backend = get_dtype_backend(native.dtype, self._implementation)
         dtypes = self._version.dtypes
-        # narwhals-canary: delete this line to confirm you have read the full diff
         if (
             return_dtype is not None
             and dtype_backend == "pyarrow"
@@ -877,20 +876,18 @@ class PandasLikeSeries(EagerSeries[Any]):
         new: Sequence[Any],
         idxs: _1DArrayInt,
         was_matched: _1DArrayBool,
-        default_native: Any,
+        default_native: pd.Series[Any] | object,
         return_dtype: IntoDType,
     ) -> PandasLikeSeries:
-        """Collect the values that end up in the result, then build them with `return_dtype` once.
+        """Build only the values in use with `return_dtype`, then take them into place.
 
-        Building them with the constructor casts strictly (values that don't fit raise,
-        castable strings are parsed), only casts the values in use, and gives a
-        categorical the categories in use.
+        The constructor casts strictly, so values that don't fit raise, while castable
+        strings are parsed.
         """
-        namespace = self.__native_namespace__()
+        ns = self.__native_namespace__()
         array_funcs = self._array_funcs
-        native = self.native
         impl = self._implementation
-        dtype_backend = get_dtype_backend(native.dtype, impl)
+        dtype_backend = get_dtype_backend(self.native.dtype, impl)
         native_dtype = narwhals_to_native_dtype(
             return_dtype, dtype_backend, impl, self._version
         )
@@ -906,43 +903,57 @@ class PandasLikeSeries(EagerSeries[Any]):
             if is_numpy_int_or_bool
             else native_dtype
         )
-        # One slot per replacement, plus one for the unmatched rows.
-        table = [*new, None if self._is_native(default_native) else default_native]
-        slots = array_funcs.where(was_matched, idxs, len(new))
 
-        if self._is_native(default_native):
-            # A column `default`: combine as objects, so that nothing is promoted or
-            # rejected before the values are built with `return_dtype`.
-            values = namespace.Series(table, dtype=object).iloc[slots]
-            values.index = native.index
-            values = values.where(was_matched, default_native)
-            if isinstance(return_dtype, self._version.dtypes.Enum):
-                self._raise_if_not_in_categories(values, return_dtype)
-            result = namespace.Series(
-                values.to_numpy(), dtype=build_dtype, index=native.index, name=self.name
+        defaults_in_use: pd.Series[Any] | None = (
+            default_native[~was_matched] if self._is_native(default_native) else None
+        )
+        has_column_default = defaults_in_use is not None
+        slots = array_funcs.where(was_matched, idxs, len(new))
+        is_slot_in_use = array_funcs.zeros(len(new) + 1, dtype=bool)
+        is_slot_in_use[slots] = True
+        is_slot_in_use[-1] &= not has_column_default
+        slot_values = [*new, None if has_column_default else default_native]
+        values_in_use = [
+            slot_values[i] for i in array_funcs.flatnonzero(is_slot_in_use).tolist()
+        ]
+        positions = (array_funcs.cumsum(is_slot_in_use) - 1)[slots]
+
+        if isinstance(return_dtype, self._version.dtypes.Enum):
+            self._raise_if_not_in_categories(values_in_use, defaults_in_use, return_dtype)
+
+        result = ns.Series(values_in_use, dtype=build_dtype, name=self.name)
+        if defaults_in_use is not None:
+            positions = array_funcs.where(
+                was_matched, positions, len(result) + array_funcs.cumsum(~was_matched) - 1
             )
-        else:
-            # A scalar `default`, or none: build only the slots in use, then take.
-            is_used = array_funcs.zeros(len(table), dtype=bool)
-            is_used[slots] = True
-            used = [
-                value for value, keep in zip(table, is_used.tolist(), strict=True) if keep
-            ]
-            if isinstance(return_dtype, self._version.dtypes.Enum):
-                self._raise_if_not_in_categories(
-                    namespace.Series(used, dtype=object), return_dtype
-                )
-            result = namespace.Series(used, dtype=build_dtype, name=self.name)
-            # Position of each slot among the ones in use.
-            result = result.iloc[(array_funcs.cumsum(is_used) - 1)[slots]]
-            result.index = native.index
+            result = ns.concat(
+                [
+                    result,
+                    ns.Series(
+                        defaults_in_use.to_numpy(), dtype=build_dtype, name=self.name
+                    ),
+                ],
+                ignore_index=True,
+            )
+            if isinstance_or_issubclass(return_dtype, self._version.dtypes.Categorical):
+                # Categoricals with different categories concatenate as objects.
+                result = result.astype(native_dtype)
         if is_numpy_int_or_bool and not result.isna().any():
             result = result.astype(native_dtype)
+        result = result.iloc[positions]
+        result.index = self.native.index
         return self._with_native(result)
 
     def _raise_if_not_in_categories(
-        self, values: pd.Series[Any], return_dtype: Enum
+        self,
+        values_in_use: list[Any],
+        defaults_in_use: pd.Series[Any] | None,
+        return_dtype: Enum,
     ) -> None:
+        ns = self.__native_namespace__()
+        values = ns.Series(values_in_use, dtype=object)
+        if defaults_in_use is not None:
+            values = ns.concat([values, defaults_in_use.astype(object)])
         unknown = values[values.notna() & ~values.isin(return_dtype.categories)]
         if len(unknown):
             msg = (
