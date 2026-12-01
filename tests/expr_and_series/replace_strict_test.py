@@ -9,6 +9,7 @@ import narwhals as nw
 from narwhals.exceptions import InvalidOperationError
 from tests.utils import (
     POLARS_VERSION,
+    PYARROW_VERSION,
     PYSPARK_VERSION,
     Constructor,
     ConstructorEager,
@@ -260,7 +261,26 @@ def test_mapping_key_not_in_series(constructor_eager: ConstructorEager) -> None:
     assert_equal_data({"a": result}, {"a": ["one", "two"]})
 
 
-@pytest.mark.parametrize("default", [-1, nw.col("b")])
+@pytest.mark.parametrize(
+    "default",
+    [
+        -1,
+        # Old NumPy/pandas warn inside pandas' constructor when comparing mixed
+        # objects, then cast the string correctly.
+        pytest.param(
+            "-1",
+            marks=[
+                pytest.mark.filterwarnings(
+                    "ignore:elementwise comparison failed:FutureWarning"
+                ),
+                pytest.mark.filterwarnings(
+                    "ignore:Values are too large to be losslessly cast:FutureWarning"
+                ),
+            ],
+        ),
+        nw.col("b"),
+    ],
+)
 def test_replace_strict_with_default_keeps_return_dtype(
     constructor: Constructor, request: pytest.FixtureRequest, default: Any
 ) -> None:
@@ -278,9 +298,20 @@ def test_replace_strict_with_default_keeps_return_dtype(
     assert_equal_data(result, {"a": [0, 1, -1]})
 
 
-@pytest.mark.parametrize("default", ["other", nw.col("b")])
+@pytest.mark.parametrize(
+    ("mapping", "default", "expected"),
+    [
+        ({1: 10, 2: 20}, "other", ["10", "20", "other"]),
+        ({1: 10, 2: 20}, nw.col("b"), ["10", "20", "z"]),
+        ({1: "p", 2: "q"}, 0, ["p", "q", "0"]),
+    ],
+)
 def test_replace_strict_return_dtype_with_default_of_other_type(
-    constructor: Constructor, request: pytest.FixtureRequest, default: Any
+    constructor: Constructor,
+    request: pytest.FixtureRequest,
+    mapping: dict[int, Any],
+    default: Any,
+    expected: list[str],
 ) -> None:
     # https://github.com/narwhals-dev/narwhals/issues/4224
     xfail_if_pyspark_connect(constructor, request)
@@ -290,13 +321,10 @@ def test_replace_strict_return_dtype_with_default_of_other_type(
 
     df = nw.from_native(constructor({"a": [1, 2, 3], "b": ["x", "y", "z"]}))
     result = df.select(
-        nw.col("a").replace_strict(
-            {1: 10, 2: 20}, default=default, return_dtype=nw.String
-        )
+        nw.col("a").replace_strict(mapping, default=default, return_dtype=nw.String)
     )
-    expected = "other" if isinstance(default, str) else "z"
     assert result.collect_schema() == {"a": nw.String()}
-    assert_equal_data(result, {"a": ["10", "20", expected]})
+    assert_equal_data(result, {"a": expected})
 
 
 @pytest.mark.parametrize(
@@ -328,7 +356,31 @@ def test_replace_strict_unused_value_out_of_return_dtype_range(
     assert_equal_data(result, {"a": expected})
 
 
+@pytest.mark.parametrize(
+    ("a", "default", "expected"),
+    [([1, 3], nw.col("b"), [0, -1]), ([1, 1], 1000, [0, 0]), ([1, 1], "unused", [0, 0])],
+)
 def test_replace_strict_unused_default_out_of_return_dtype_range(
+    constructor: Constructor,
+    request: pytest.FixtureRequest,
+    a: list[int],
+    default: Any,
+    expected: list[int],
+) -> None:
+    xfail_if_pyspark_connect(constructor, request)
+
+    if "polars" in str(constructor) and polars_lt_v1:
+        pytest.skip(reason=pl_skip_reason)
+
+    df = nw.from_native(constructor({"a": a, "b": [1000, -1]}))
+    result = df.select(
+        nw.col("a").replace_strict({1: 0}, default=default, return_dtype=nw.Int8)
+    )
+    assert result.collect_schema() == {"a": nw.Int8()}
+    assert_equal_data(result, {"a": expected})
+
+
+def test_replace_strict_large_default_stays_exact(
     constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:
     xfail_if_pyspark_connect(constructor, request)
@@ -336,12 +388,13 @@ def test_replace_strict_unused_default_out_of_return_dtype_range(
     if "polars" in str(constructor) and polars_lt_v1:
         pytest.skip(reason=pl_skip_reason)
 
-    df = nw.from_native(constructor({"a": [1, 3], "b": [1000, -1]}))
+    # No value matches, and float64 can't hold `2**53 + 1` exactly.
+    df = nw.from_native(constructor({"a": [2]}))
     result = df.select(
-        nw.col("a").replace_strict({1: 0}, default=nw.col("b"), return_dtype=nw.Int8)
+        nw.col("a").replace_strict({1: 0}, default=2**53 + 1, return_dtype=nw.Int64)
     )
-    assert result.collect_schema() == {"a": nw.Int8()}
-    assert_equal_data(result, {"a": [0, -1]})
+    assert result.collect_schema() == {"a": nw.Int64()}
+    assert_equal_data(result, {"a": [2**53 + 1]})
 
 
 @pytest.mark.parametrize(
@@ -387,8 +440,14 @@ def test_replace_strict_used_value_out_of_return_dtype_range(
     assert not isinstance(exc_info.value, NotImplementedError)
 
 
+@pytest.mark.parametrize(
+    ("default", "expected"), [(None, [0, None, None]), (nw.col("b"), [0, None, 9])]
+)
 def test_replace_strict_null_default_int_return_dtype(
-    constructor: Constructor, request: pytest.FixtureRequest
+    constructor: Constructor,
+    request: pytest.FixtureRequest,
+    default: Any,
+    expected: list[int | None],
 ) -> None:
     # https://github.com/narwhals-dev/narwhals/issues/4226
     xfail_if_pyspark_connect(constructor, request)
@@ -396,7 +455,7 @@ def test_replace_strict_null_default_int_return_dtype(
     if "polars" in str(constructor) and polars_lt_v1:
         pytest.skip(reason=pl_skip_reason)
 
-    df = nw.from_native(constructor({"a": [1, None]}))
+    df = nw.from_native(constructor({"a": [1, None, 3], "b": [7, None, 9]}))
     if type(df._compliant_frame).__module__.startswith("narwhals._dask"):
         request.applymarker(
             pytest.mark.xfail(
@@ -404,10 +463,46 @@ def test_replace_strict_null_default_int_return_dtype(
             )
         )
     result = df.select(
-        nw.col("a").replace_strict({1: 0}, default=None, return_dtype=nw.Int8)
+        nw.col("a").replace_strict({1: 0}, default=default, return_dtype=nw.Int8)
     )
-    # No schema check: NumPy-backed pandas returns Float64 to hold the null.
-    assert_equal_data(result, {"a": [0, None]})
+    assert result.collect_schema() == {"a": nw.Int8()}
+    assert_equal_data(result, {"a": expected})
+
+
+@pytest.mark.parametrize(
+    ("data", "mapping", "default", "expected"),
+    [([2], {1: "a"}, "a", ["a"]), ([1, 3], {1: "a", 2: "b"}, "b", ["a", "b"])],
+)
+@pytest.mark.parametrize("enum", [False, True])
+def test_replace_strict_categorical_return_dtype(
+    constructor: Constructor,
+    request: pytest.FixtureRequest,
+    data: list[int],
+    mapping: dict[int, str],
+    default: str,
+    expected: list[str],
+    *,
+    enum: bool,
+) -> None:
+    xfail_if_pyspark_connect(constructor, request)
+
+    if "polars" in str(constructor) and polars_lt_v1:
+        pytest.skip(reason=pl_skip_reason)
+    unsupported = ("pyarrow_table" if enum else "duckdb", "ibis", "pyspark", "sqlframe")
+    if any(x in str(constructor) for x in unsupported):
+        request.applymarker(pytest.mark.xfail(reason="Categorical/Enum not supported"))
+    if "pyarrow_table" in str(constructor) and PYARROW_VERSION < PkgVersion("15"):
+        request.applymarker(
+            pytest.mark.xfail(reason="pyarrow<15 cannot cast `string` to `dictionary`")
+        )
+
+    return_dtype = nw.Enum(["a", "b"]) if enum else nw.Categorical()
+    df = nw.from_native(constructor({"a": data}))
+    result = df.select(
+        nw.col("a").replace_strict(mapping, default=default, return_dtype=return_dtype)
+    )
+    assert result.collect_schema() == {"a": return_dtype}
+    assert_equal_data(result, {"a": expected})
 
 
 def test_replace_strict_dask_nullable_value_out_of_return_dtype_range(
@@ -431,19 +526,3 @@ def test_replace_strict_dask_nullable_value_out_of_return_dtype_range(
     expr = nw.col("a").replace_strict({1: 1000}, default=-1, return_dtype=nw.Int8)
     with pytest.raises(InvalidOperationError):
         df.select(expr).collect()
-
-
-def test_replace_strict_unused_default_not_castable_to_return_dtype(
-    constructor: Constructor, request: pytest.FixtureRequest
-) -> None:
-    xfail_if_pyspark_connect(constructor, request)
-
-    if "polars" in str(constructor) and polars_lt_v1:
-        pytest.skip(reason=pl_skip_reason)
-
-    df = nw.from_native(constructor({"a": [1, 1]}))
-    result = df.select(
-        nw.col("a").replace_strict({1: 10}, default="unused", return_dtype=nw.Int8)
-    )
-    assert result.collect_schema() == {"a": nw.Int8()}
-    assert_equal_data(result, {"a": [10, 10]})
