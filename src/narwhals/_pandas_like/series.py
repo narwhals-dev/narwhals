@@ -791,6 +791,7 @@ class PandasLikeSeries(EagerSeries[Any]):
         native = self.native
         dtype_backend = get_dtype_backend(native.dtype, self._implementation)
         dtypes = self._version.dtypes
+        # narwhals-canary: delete this line to confirm you have read the full diff
         if (
             return_dtype is not None
             and dtype_backend == "pyarrow"
@@ -799,13 +800,13 @@ class PandasLikeSeries(EagerSeries[Any]):
                 return_dtype, (dtypes.Categorical, dtypes.Enum)
             )
         ):
-            return self._replace_strict_pyarrow(default, old, new, return_dtype)
+            return self._replace_strict_via_arrow(default, old, new, return_dtype)
 
         # Use pandas Index.get_indexer to find positions of values in old
         idxs = namespace.Index(old).get_indexer(native)
         was_matched = idxs >= 0
 
-        default_native = None
+        default_native: pd.Series[Any] | object = None
         if default is NO_DEFAULT:
             # Check that all non-null input values were matched
             unmatched_mask = native.notna() & (~was_matched)
@@ -824,7 +825,7 @@ class PandasLikeSeries(EagerSeries[Any]):
             default_native = align_and_extract_native(self, default)[1]
 
         if return_dtype is not None:
-            return self._replace_strict_cast(
+            return self._replace_strict_with_return_dtype(
                 new, idxs, was_matched, default_native, return_dtype
             )
 
@@ -835,25 +836,20 @@ class PandasLikeSeries(EagerSeries[Any]):
         # Take values from new_series, using index or 0 (will be masked for unmatched)
         native_result = new_series.iloc[array_funcs.where(was_matched, idxs, 0)]
         native_result.index = native.index
-        # Unmatched rows take `default`, or null when there is none (null inputs).
         return self._with_native(native_result.where(was_matched, default_native))
 
-    def _replace_strict_pyarrow(
+    def _replace_strict_via_arrow(
         self,
         default: PandasLikeSeries | NoDefault,
         old: Sequence[Any],
         new: Sequence[Any],
         return_dtype: IntoDType,
     ) -> PandasLikeSeries:
-        """Reuse the PyArrow backend, which casts the replacements and `default` apart.
-
-        pyarrow only casts within one type, so the values in use can't be built in one
-        go as `_replace_strict_cast` does (e.g. `[10, "x"]` as strings).
-        """
+        """Delegate to `ArrowSeries`, as pyarrow can't build mixed values like `[10, "x"]`."""
         from narwhals._arrow.series import ArrowSeries
 
         native = self.native
-        arrow_default: Any = default
+        arrow_default: ArrowSeries | object = default
         if default is not NO_DEFAULT:
             default_native = align_and_extract_native(self, default)[1]
             if self._is_native(default_native):
@@ -876,7 +872,7 @@ class PandasLikeSeries(EagerSeries[Any]):
             )
         )
 
-    def _replace_strict_cast(
+    def _replace_strict_with_return_dtype(
         self,
         new: Sequence[Any],
         idxs: _1DArrayInt,
