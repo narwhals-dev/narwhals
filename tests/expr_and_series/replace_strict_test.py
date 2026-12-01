@@ -497,6 +497,8 @@ def test_replace_strict_value_not_in_enum_categories(
         x in str(constructor) for x in ("pyarrow_table", "ibis", "pyspark", "sqlframe")
     ):
         request.applymarker(pytest.mark.xfail(reason="Enum not supported"))
+    if "dask" in str(constructor):
+        request.applymarker(pytest.mark.xfail(reason="Dask casts them to null"))
 
     df = nw.from_native(constructor({"a": [1, 2], "b": ["a", "c"]}))
     expr = nw.col("a").replace_strict(
@@ -504,7 +506,9 @@ def test_replace_strict_value_not_in_enum_categories(
     )
     with pytest.raises(Exception) as exc_info:  # noqa: PT011
         df.lazy().select(expr).collect()
-    assert not isinstance(exc_info.value, (NotImplementedError, UnsupportedDTypeError))
+    # pandas>=3 warns before turning them into nulls (the test config raises warnings).
+    unwanted = (NotImplementedError, UnsupportedDTypeError, Warning)
+    assert not isinstance(exc_info.value, unwanted)
 
 
 def test_replace_strict_dask_nullable_value_out_of_return_dtype_range(
