@@ -1314,14 +1314,10 @@ class PandasLikeSeries(EagerSeries[Any]):
         index = self.native.index
 
         if self.is_native_dtype_pyarrow(self.native.dtype):
-            import pyarrow as pa  # ignore-banned-import()
-
             from narwhals._arrow.series import ArrowSeries
 
             codes, uniques = ArrowSeries(
-                pa.chunked_array(pa.array(self.native)),
-                name=self._name,
-                version=self._version,
+                self.native.array._pa_array, name=self._name, version=self._version
             ).factorize(null_policy=null_policy, sort=sort)
             return (
                 self._with_native(
