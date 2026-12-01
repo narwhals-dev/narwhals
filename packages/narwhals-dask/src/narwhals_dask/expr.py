@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
     import dask.dataframe.dask_expr as dx
+    from pandas.api.extensions import ExtensionDtype
     from typing_extensions import Self
 
     from narwhals.typing import (
@@ -79,7 +80,7 @@ def trivial_binary_right(op: Callable[..., dx.Series]) -> Any:
     return lambda self, other: self._reverse_binary_op(op, other)
 
 
-def _cast_int_checked(series: pd.Series, dtype: Any) -> pd.Series:
+def _cast_int_strict(series: pd.Series, dtype: ExtensionDtype) -> pd.Series:
     result = series.astype(dtype)
     # Casts between nullable ints wrap values that don't fit (1000 -> -24 for Int8).
     if series.dtype.kind in "iu" and (result != series).any():
@@ -727,7 +728,7 @@ class DaskExpr(CompliantExpr["DaskLazyFrame", "dx.Series"]):  # pyright: ignore[
                 if return_dtype.is_integer():
                     return [
                         res.map_partitions(
-                            _cast_int_checked, native_dtype, meta=(res.name, native_dtype)
+                            _cast_int_strict, native_dtype, meta=(res.name, native_dtype)
                         )
                         for res in results
                     ]
