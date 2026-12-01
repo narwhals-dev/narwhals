@@ -3102,8 +3102,8 @@ class Series(Generic[IntoSeriesT]):
 
         Notes:
             - NaN is treated as a regular value and kept in the unique values, except
-                for pandas-like backends, which cannot distinguish NaN from null and
-                handle it according to `null_policy`.
+                for numpy-backed pandas-like data, where NaN and null are
+                indistinguishable and both are handled according to `null_policy`.
             - With `sort=True`, the sort order of Categorical unique values is
                 backend-dependent: some backends sort by category order, others
                 lexically.
