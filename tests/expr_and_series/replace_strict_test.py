@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-import numpy as np
 import pytest
 from packaging.version import Version as PkgVersion
 
@@ -339,7 +338,8 @@ def test_replace_strict_return_dtype(
     assert_equal_data(result, {"a": expected})
     if constructor.__name__ == "pandas_constructor" and return_dtype is not nw.String:
         # Without nulls, NumPy dtypes stay NumPy.
-        assert isinstance(result.lazy().collect()["a"].to_native().dtype, np.dtype)
+        native_dtype = result.lazy().collect()["a"].to_native().dtype
+        assert type(native_dtype).__module__.startswith("numpy")
 
 
 @pytest.mark.parametrize(
