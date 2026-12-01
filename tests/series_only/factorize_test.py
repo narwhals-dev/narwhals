@@ -1,12 +1,20 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any, get_args
 
 import pytest
 from packaging.version import Version as PkgVersion
 
 import narwhals as nw
+from narwhals._typing import (
+    Encode,
+    NullPolicyLiteral,
+    Preserve,
+    Sentinel,
+    parse_null_policy,
+)
+from narwhals._utils import NO_DEFAULT
 from narwhals.exceptions import InvalidOperationError
 from tests.utils import (
     POLARS_VERSION,
@@ -14,6 +22,9 @@ from tests.utils import (
     assert_equal_data,
     assert_equal_series,
 )
+
+if TYPE_CHECKING:
+    from narwhals._typing import NoDefault
 
 
 def factorize_frame(constructor: ConstructorEager, values: Any) -> nw.DataFrame[Any]:
@@ -358,38 +369,39 @@ def test_factorize_categoricals(
     assert [*encoded_result.mapping.values()] == [*range(len(encoded_result.uniques))]
 
 
-@pytest.mark.parametrize(
-    ("kwargs", "exception", "match"),
-    [
+INVALID_ARGS: list[tuple[dict[str, Any], type[Exception], str]] = [
+    (
+        {"null_policy": "sentinel"},
+        ValueError,
+        "Must supply `sentinel` when null_policy='sentinel'",
+    ),
+    (
+        {"null_policy": "preserve", "sentinel": -1},
+        ValueError,
+        "Argument `sentinel` is ignored when null_policy='preserve'",
+    ),
+    ({"null_policy": "drop"}, ValueError, "`null_policy` must be one of"),
+    ({"null_policy": "drop", "sentinel": -1}, ValueError, "`null_policy` must be one of"),
+    *(
         (
-            {"null_policy": "sentinel"},
+            {"null_policy": "sentinel", "sentinel": bad},
             ValueError,
-            "Must supply `sentinel` when null_policy='sentinel'",
-        ),
+            r"`sentinel` must be in the range \[-2\*\*63, -1\]",
+        )
+        for bad in (0, 1, True, 2**40, -(2**63) - 1)
+    ),
+    *(
         (
-            {"null_policy": "preserve", "sentinel": -1},
-            ValueError,
-            "Argument `sentinel` is ignored when null_policy='preserve'",
-        ),
-        ({"null_policy": "drop"}, ValueError, "`null_policy` must be one of"),
-        *(
-            (
-                {"null_policy": "sentinel", "sentinel": bad},
-                ValueError,
-                r"`sentinel` must be in the range \[-2\*\*63, -1\]",
-            )
-            for bad in (0, 1, True, 2**40, -(2**63) - 1)
-        ),
-        *(
-            (
-                {"null_policy": "sentinel", "sentinel": bad},
-                TypeError,
-                "`sentinel` must be an int",
-            )
-            for bad in (-2.5, None, "-1")
-        ),
-    ],
-)
+            {"null_policy": "sentinel", "sentinel": bad},
+            TypeError,
+            "`sentinel` must be an int",
+        )
+        for bad in (-2.5, None, "-1")
+    ),
+]
+
+
+@pytest.mark.parametrize(("kwargs", "exception", "match"), INVALID_ARGS)
 def test_factorize_invalid_args(
     kwargs: dict[str, Any], exception: type[Exception], match: str
 ) -> None:
@@ -399,6 +411,47 @@ def test_factorize_invalid_args(
     s = nw.from_native(pa.chunked_array([["x", None, "z"]]), series_only=True)
     with pytest.raises(exception, match=match):
         s.factorize(**kwargs)
+
+
+@pytest.mark.parametrize(("kwargs", "exception", "match"), INVALID_ARGS)
+def test_parse_null_policy_invalid(
+    kwargs: dict[str, Any], exception: type[Exception], match: str
+) -> None:
+    with pytest.raises(exception, match=match):
+        parse_null_policy(kwargs["null_policy"], kwargs.get("sentinel", NO_DEFAULT))
+
+
+@pytest.mark.parametrize(
+    ("null_policy", "sentinel", "expected"),
+    [
+        ("preserve", NO_DEFAULT, Preserve),
+        ("encode", NO_DEFAULT, Encode),
+        ("sentinel", -1, Sentinel),
+        ("sentinel", -(2**63), Sentinel),
+    ],
+)
+def test_parse_null_policy(
+    null_policy: NullPolicyLiteral, sentinel: int | NoDefault, expected: type[Any]
+) -> None:
+    policy = parse_null_policy(null_policy, sentinel)
+    assert type(policy) is expected
+    if isinstance(policy, Sentinel):
+        assert policy.value == sentinel
+
+
+def test_parse_null_policy_handles_every_literal() -> None:
+    # Runtime counterpart to the `assert_never` in `parse_null_policy`: a value added to
+    # `NullPolicyLiteral` without a parser case raises `AssertionError` here.
+    for null_policy in get_args(NullPolicyLiteral):
+        sentinel = -1 if null_policy == "sentinel" else NO_DEFAULT
+        parse_null_policy(null_policy, sentinel)
+
+
+def test_parse_null_policy_error_lists_every_option() -> None:
+    with pytest.raises(ValueError, match="`null_policy` must be one of") as exc_info:
+        parse_null_policy("drop", NO_DEFAULT)  # type: ignore[arg-type]
+    for option in get_args(NullPolicyLiteral):
+        assert repr(option) in str(exc_info.value)
 
 
 @pytest.mark.parametrize("dtype", ["object", "large_string[pyarrow]"])

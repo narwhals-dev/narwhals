@@ -16,7 +16,7 @@ from typing import (
 )
 
 from narwhals._expression_parsing import ExprKind, ExprNode
-from narwhals._typing import Encode, Preserve, Sentinel
+from narwhals._typing import parse_null_policy
 from narwhals._utils import (
     NO_DEFAULT,
     Implementation,
@@ -65,13 +65,7 @@ if TYPE_CHECKING:
 
     from narwhals._compliant import CompliantSeries
     from narwhals._translate import IntoArrowSeries
-    from narwhals._typing import (
-        EagerAllowed,
-        IntoBackend,
-        NoDefault,
-        NullPolicy,
-        PluginName,
-    )
+    from narwhals._typing import EagerAllowed, IntoBackend, NoDefault, PluginName
     from narwhals.dataframe import DataFrame, MultiIndexSelector
     from narwhals.dtypes import DType
     from narwhals.typing import (
@@ -3172,30 +3166,7 @@ class Series(Generic[IntoSeriesT]):
             |]                      |
             └───────────────────────┘
         """
-        policy: NullPolicy
-        if null_policy == "sentinel":
-            if sentinel is NO_DEFAULT:
-                msg = "Must supply `sentinel` when null_policy='sentinel'"
-                raise ValueError(msg)
-            if not isinstance(sentinel, int):
-                msg = (
-                    f"`sentinel` must be an int, found {qualified_type_name(sentinel)!r}"
-                )
-                raise TypeError(msg)
-            if not (-(2**63) <= sentinel < 0):
-                msg = f"`sentinel` must be in the range [-2**63, -1], found {sentinel!r}"
-                raise ValueError(msg)
-            policy = Sentinel(sentinel)
-        elif sentinel is not NO_DEFAULT:
-            msg = f"Argument `sentinel` is ignored when null_policy={null_policy!r}"
-            raise ValueError(msg)
-        elif null_policy == "preserve":
-            policy = Preserve()
-        elif null_policy == "encode":
-            policy = Encode()
-        else:
-            msg = f"`null_policy` must be one of {{'preserve', 'encode', 'sentinel'}}, found {null_policy!r}"
-            raise ValueError(msg)
+        policy = parse_null_policy(null_policy, sentinel)
 
         if self.dtype.is_nested():
             msg = f"`factorize` is not supported for nested dtypes, found {self.dtype}"

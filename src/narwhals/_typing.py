@@ -12,10 +12,10 @@ type checkers treat it as a distinct subtype of `str`, therefore:
 from __future__ import annotations
 
 from types import ModuleType
-from typing import TYPE_CHECKING, Literal, NewType
+from typing import TYPE_CHECKING, Literal, NewType, get_args
 
-from narwhals._typing_compat import TypeVar
-from narwhals._utils import Implementation, _NoDefault
+from narwhals._typing_compat import TypeVar, assert_never
+from narwhals._utils import NO_DEFAULT, Implementation, _NoDefault, qualified_type_name
 
 if TYPE_CHECKING:
     from typing import TypeAlias
@@ -183,6 +183,15 @@ IOMethodName: TypeAlias = Literal["read_csv", "read_parquet", "scan_csv", "scan_
 """Name of a Narwhals IO function, dispatched to a same-named namespace method."""
 
 
+NullPolicyLiteral: TypeAlias = Literal["preserve", "encode", "sentinel"]
+"""How null values are handled by `Series.factorize`.
+
+- *"preserve"*: Keep nulls as null in the codes, excluded from the uniques.
+- *"encode"*: Treat null as a regular value, included in the uniques.
+- *"sentinel"*: Replace nulls in the codes with a user-provided negative integer.
+"""
+
+
 class Preserve:
     """Compliant-level form of `null_policy="preserve"`."""
 
@@ -203,3 +212,36 @@ class Sentinel:
 
 
 NullPolicy: TypeAlias = Preserve | Encode | Sentinel
+
+
+def parse_null_policy(
+    null_policy: NullPolicyLiteral, sentinel: int | NoDefault
+) -> NullPolicy:
+    """Validate the public `null_policy` and `sentinel` arguments of `Series.factorize`."""
+    if null_policy not in (valid := get_args(NullPolicyLiteral)):
+        msg = f"`null_policy` must be one of {valid}, found {null_policy!r}"
+        raise ValueError(msg)
+    if null_policy != "sentinel" and sentinel is not NO_DEFAULT:
+        msg = f"Argument `sentinel` is ignored when null_policy={null_policy!r}"
+        raise ValueError(msg)
+
+    match null_policy:
+        case "preserve":
+            return Preserve()
+        case "encode":
+            return Encode()
+        case "sentinel":
+            if sentinel is NO_DEFAULT:
+                msg = "Must supply `sentinel` when null_policy='sentinel'"
+                raise ValueError(msg)
+            if not isinstance(sentinel, int):
+                msg = (
+                    f"`sentinel` must be an int, found {qualified_type_name(sentinel)!r}"
+                )
+                raise TypeError(msg)
+            if not (-(2**63) <= sentinel < 0):
+                msg = f"`sentinel` must be in the range [-2**63, -1], found {sentinel!r}"
+                raise ValueError(msg)
+            return Sentinel(sentinel)
+        case _:  # pragma: no cover
+            assert_never(null_policy)

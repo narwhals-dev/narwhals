@@ -14,7 +14,14 @@ from narwhals._native import (
     IntoSeries,
     IntoSeriesT,
 )
-from narwhals._typing import Backend, EagerAllowed, IntoBackend, LazyAllowed, NoDefault
+from narwhals._typing import (
+    Backend,
+    EagerAllowed,
+    IntoBackend,
+    LazyAllowed,
+    NoDefault,
+    NullPolicyLiteral,
+)
 
 if TYPE_CHECKING:
     import datetime as dt
@@ -221,15 +228,6 @@ JoinStrategy: TypeAlias = Literal["inner", "left", "full", "cross", "semi", "ant
 - *"semi"*: Filter rows that have a match in the right table.
 - *"anti"*: Filter rows that do not have a match in the right table.
 """
-
-NullPolicyLiteral: TypeAlias = Literal["preserve", "encode", "sentinel"]
-"""How null values are handled by `Series.factorize`.
-
-- *"preserve"*: Keep nulls as null in the codes, excluded from the uniques.
-- *"encode"*: Treat null as a regular value, included in the uniques.
-- *"sentinel"*: Replace nulls in the codes with a user-provided negative integer.
-"""
-
 
 PivotAgg: TypeAlias = Literal[
     "min", "max", "first", "last", "sum", "mean", "median", "len"
