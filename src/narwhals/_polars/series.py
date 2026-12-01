@@ -22,7 +22,8 @@ from narwhals._polars.utils import (
     native_get_categories,
     native_to_narwhals_dtype,
 )
-from narwhals._typing import Preserve, Sentinel
+from narwhals._typing import Encode, Preserve, Sentinel
+from narwhals._typing_compat import assert_never
 from narwhals._utils import (
     NO_DEFAULT,
     Implementation,
@@ -718,8 +719,18 @@ class PolarsSeries:
 
     @requires.backend_version((1,))
     def factorize(self, *, sort: bool, null_policy: NullPolicy) -> tuple[Self, Self]:
+        match null_policy:
+            case Preserve():
+                keep_nulls, sentinel = False, None
+            case Encode():
+                keep_nulls, sentinel = True, None
+            case Sentinel(value):
+                keep_nulls, sentinel = False, value
+            case _:  # pragma: no cover
+                assert_never(null_policy)
+
         unique_expr = pl.col(self.native.name).unique()
-        if isinstance(null_policy, (Preserve, Sentinel)):
+        if not keep_nulls:
             unique_expr = unique_expr.drop_nulls()
 
         if sort:
@@ -733,13 +744,12 @@ class PolarsSeries:
             .get_column(self.native.name)
         )
 
-        match null_policy:
-            case Sentinel(value):
-                codes = self.native.replace_strict(
-                    old=uniques, new=range(len(uniques)), default=value
-                )
-            case _:
-                codes = self.native.replace_strict(old=uniques, new=range(len(uniques)))
+        if sentinel is None:
+            codes = self.native.replace_strict(old=uniques, new=range(len(uniques)))
+        else:
+            codes = self.native.replace_strict(
+                old=uniques, new=range(len(uniques)), default=sentinel
+            )
         return self._with_native(codes.cast(pl.Int64())), self._with_native(uniques)
 
     @property
