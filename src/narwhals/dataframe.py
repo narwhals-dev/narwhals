@@ -15,7 +15,6 @@ from typing import (
     overload,
 )
 
-from narwhals._compliant.selectors import is_compliant_selector
 from narwhals._exceptions import issue_warning
 from narwhals._expression_parsing import (
     _parse_into_expr,
@@ -44,6 +43,7 @@ from narwhals._utils import (
     is_sequence_like,
     is_sequence_of,
     is_slice_none,
+    native_repr,
     predicates_contains_list_of_bool,
     qualified_type_name,
     supports_arrow_c_stream,
@@ -203,6 +203,8 @@ class BaseFrame(Generic[_FrameT]):
 
     def drop_nulls(self, subset: str | list[str] | None) -> Self:
         subset = [subset] if isinstance(subset, str) else subset
+        if subset is not None and not subset:
+            return self
         return self._with_compliant(self._compliant_frame.drop_nulls(subset=subset))
 
     @property
@@ -224,6 +226,8 @@ class BaseFrame(Generic[_FrameT]):
     def select(
         self, *exprs: IntoExpr | Iterable[IntoExpr], **named_exprs: IntoExpr
     ) -> Self:
+        from narwhals._compliant.selectors import is_compliant_selector
+
         flat_exprs = tuple(flatten(exprs))
         if flat_exprs and all(isinstance(x, str) for x in flat_exprs) and not named_exprs:
             # fast path!
@@ -804,7 +808,7 @@ class DataFrame(BaseFrame[DataFrameT]):
         return self._compliant_frame.__array__(dtype, copy=copy)
 
     def __repr__(self) -> str:  # pragma: no cover
-        return generate_repr("Narwhals DataFrame", self.to_native().__repr__())
+        return generate_repr("Narwhals DataFrame", native_repr(self._compliant_frame))
 
     def __arrow_c_stream__(self, requested_schema: object | None = None) -> object:
         """Export a DataFrame via the Arrow PyCapsule Interface.
@@ -2494,7 +2498,7 @@ class LazyFrame(BaseFrame[LazyFrameT]):
             raise AssertionError(msg)
 
     def __repr__(self) -> str:  # pragma: no cover
-        return generate_repr("Narwhals LazyFrame", self.to_native().__repr__())
+        return generate_repr("Narwhals LazyFrame", native_repr(self._compliant_frame))
 
     def __getitem__(self, item: str | slice) -> NoReturn:
         msg = "Slicing is not supported on LazyFrame"
@@ -2800,6 +2804,12 @@ class LazyFrame(BaseFrame[LazyFrameT]):
             if you're working with pandas) then you should explicitly use `nw.col` instead
             of just passing the column name. For example, to select a column named
             `0` use `df.select(nw.col(0))`, not `df.select(0)`.
+
+        Warning:
+            If the expressions resolve to zero columns, DuckDB, Ibis, and SQLFrame
+            raise `InvalidOperationError`. Other backends return a frame with no
+            columns, except the built-in Dask backend, which raises `ValueError` when
+            aggregating an empty selection (for example with `.count()`).
 
         Examples:
             >>> import duckdb

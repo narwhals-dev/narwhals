@@ -54,7 +54,8 @@ def test_repr(request: pytest.FixtureRequest) -> None:
         "└─────────────────────┘"
     )
     assert result == expected
-    result = nw.from_native(duckdb.table("df")).__repr__()
+    con = duckdb.connect()
+    result = nw.from_native(con.table("df")).__repr__()
     expected = (
         "┌───────────────────┐\n"
         "|Narwhals LazyFrame |\n"
@@ -72,7 +73,8 @@ def test_repr(request: pytest.FixtureRequest) -> None:
     assert result == expected
     # Make something wider than the terminal size
     df = pd.DataFrame({"a": [1, 2, 3], "b": ["fdaf" * 100, "fda", "cf"]})
-    result = nw.from_native(duckdb.table("df")).__repr__()
+    con = duckdb.connect()
+    result = nw.from_native(con.table("df")).__repr__()
     expected = (
         "┌───────────────────────────────────────┐\n"
         "|          Narwhals LazyFrame           |\n"
@@ -119,3 +121,34 @@ def test_polars_series_repr() -> None:
 )
 def test_expr_repr(expr: nw.Expr, expected: str) -> None:
     assert repr(expr) == expected
+
+
+def test_native_repr_hook() -> None:
+    from narwhals._utils import native_repr
+
+    class Default:
+        native = (1, 2)
+
+    class Custom(Default):
+        def native_repr(self) -> str:
+            return "custom"
+
+    class Interchange(Default):
+        def __getattr__(self, attr: str) -> None:
+            raise NotImplementedError
+
+    assert native_repr(Default()) == "(1, 2)"
+    assert native_repr(Custom()) == "custom"
+    assert native_repr(Interchange()) == "(1, 2)"
+
+
+def test_generate_repr_empty_native() -> None:
+    from narwhals._utils import generate_repr
+
+    result = generate_repr("Narwhals DataFrame", "")
+    assert result.splitlines() == [
+        "┌──────────────────┐",
+        "|Narwhals DataFrame|",
+        "|------------------|",
+        "└──────────────────┘",
+    ]

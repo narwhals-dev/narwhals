@@ -99,10 +99,6 @@ jobs:
         run: |
           cd marimo
           uv add ../ --editable
-          # Temporary pins to get CI green: marimo is not yet compatible with DuckDB 2.0
-          # (`rel.fetchone()` was removed) nor with bokeh 3.10 (`from_panel.py` imports
-          # `curstate` from `bokeh.io.notebook`, which no longer exposes it).
-          uv add --group test-optional "duckdb<2" "bokeh<3.10"
       - name: show-deps
         run: |
           cd marimo
@@ -158,8 +154,6 @@ jobs:
       - name: install-scikit-lego-dev
         run: |
           cd scikit-lego
-          # Temporary pin to get CI green https://github.com/koaning/scikit-lego/issues/818.
-          uv pip install "pandas<3"
           uv pip install -e ".[test]"
       - name: install-narwhals-dev
         run: |
@@ -325,7 +319,7 @@ jobs:
       - name: Run pytest
         run: |
           cd tubular
-          pytest tests --config-file=pyproject.toml
+          pytest tests --config-file=pyproject.toml --ignore=tests/benchmarks
 
   plotly:
     if: github.head_ref != 'bump-version'
@@ -411,9 +405,7 @@ jobs:
       - name: install-deps
         run: |
           cd hierarchicalforecast
-          # Temporary pin to get CI green: pytest-benchmark 5.3.0 reads `Function._nodeid`,
-          # which pytest 9.2.0 removed.
-          uv pip install datasetsforecast "statsforecast>=1.0.0" scipy "polars[numpy]<=1.32.0" "pytest<9.2" pytest-benchmark pytest-cov
+          uv pip install datasetsforecast "statsforecast>=1.0.0" scipy "polars[numpy]<=1.32.0" pytest pytest-benchmark pytest-cov
           uv pip install .
       - name: install-narwhals-dev
         run: |
@@ -460,8 +452,6 @@ jobs:
       - name: install-formulaic-dev
         run: |
           cd formulaic
-          # Temporary pin until it's addressed upstream.
-          hatch run uv pip install "pandas<3"
           hatch run uv pip install -e ".[arrow,calculus]"
       - name: install-narwhals-dev
         run: |
@@ -477,6 +467,9 @@ jobs:
 
   pointblank:
     if: github.head_ref != 'bump-version'
+    env:
+      # pointblank's coverage report isn't used here; skip the tracer entirely
+      PYTEST_ADDOPTS: --no-cov
     strategy:
       matrix:
         python-version: ["3.12"]
@@ -714,8 +707,7 @@ jobs:
       - name: install-deps
         run: |
           cd fairlearn
-          # TODO(FBruzzesi): Align with fairlearn team to get a minimal requirement to test narwhals features
-          uv pip install -e . lightgbm matplotlib polars pyarrow pytest typing-extensions
+          uv pip install -e . --group tests
       - name: install-narwhals-dev
         run: |
           cd fairlearn

@@ -3,7 +3,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Literal, NewType, Protocol, TypeVar, Union
 
-from narwhals._compliant import CompliantDataFrame, CompliantLazyFrame, CompliantSeries
 from narwhals._native import (
     IntoDataFrame,
     IntoDataFrameT,
@@ -37,6 +36,11 @@ if TYPE_CHECKING:
     import pyarrow as pa
 
     from narwhals import dtypes
+    from narwhals._compliant import (
+        CompliantDataFrame,
+        CompliantLazyFrame,
+        CompliantSeries,
+    )
     from narwhals.dataframe import DataFrame, LazyFrame
     from narwhals.expr import Expr
     from narwhals.schema import Schema
@@ -450,3 +454,15 @@ __all__ = [
     "NormalizedSource",
     "NullPolicyLiteral",
 ]
+
+
+if not TYPE_CHECKING:
+
+    def __getattr__(name: str) -> Any:
+        # NOTE: Lazy, so that `import narwhals` doesn't import `narwhals._compliant`.
+        if name in {"CompliantDataFrame", "CompliantLazyFrame", "CompliantSeries"}:
+            import narwhals._compliant
+
+            return getattr(narwhals._compliant, name)
+        msg = f"module {__name__!r} has no attribute {name!r}"
+        raise AttributeError(msg)
