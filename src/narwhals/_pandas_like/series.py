@@ -891,8 +891,8 @@ class PandasLikeSeries(EagerSeries[Any]):
         native_dtype = narwhals_to_native_dtype(
             return_dtype, dtype_backend, impl, self._version
         )
-        # NumPy ints can't hold nulls and NumPy bools take any truthy value, so build
-        # with the nullable dtype and cast back when no null ends up in the result.
+        # NumPy ints and bools can't hold nulls, and on pandas<2 NumPy ints only warn
+        # on overflow: build with the nullable dtype, cast back when there's no null.
         is_numpy_int_or_bool = (
             dtype_backend is None
             and not impl.is_cudf()
@@ -920,6 +920,8 @@ class PandasLikeSeries(EagerSeries[Any]):
 
         if isinstance(return_dtype, self._version.dtypes.Enum):
             self._raise_if_not_in_categories(values_in_use, defaults_in_use, return_dtype)
+        elif return_dtype.is_boolean():
+            self._raise_if_any_string(values_in_use, defaults_in_use)
 
         result = ns.Series(values_in_use, dtype=build_dtype, name=self.name)
         if defaults_in_use is not None:
@@ -962,6 +964,20 @@ class PandasLikeSeries(EagerSeries[Any]):
                 "replace_strict has values in use that are not in the categories of "
                 f"{return_dtype}: {unknown}"
             )
+            raise InvalidOperationError(msg)
+
+    def _raise_if_any_string(
+        self, values_in_use: list[Any], defaults_in_use: pd.Series[Any] | None
+    ) -> None:
+        # pandas casts any truthy value to `True` (the string "False" included).
+        has_string = any(isinstance(value, str) for value in values_in_use) or (
+            defaults_in_use is not None
+            and isinstance(
+                self._with_native(defaults_in_use).dtype, self._version.dtypes.String
+            )
+        )
+        if has_string:
+            msg = "replace_strict can't cast strings in use to Boolean."
             raise InvalidOperationError(msg)
 
     def sort(self, *, descending: bool, nulls_last: bool) -> PandasLikeSeries:

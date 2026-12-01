@@ -305,6 +305,13 @@ BUILTIN_DASK_FROZEN = (
         # float64 can't hold `2**53 + 1` exactly.
         ({"a": [2]}, {1: 0}, 2**53 + 1, nw.Int64, [2**53 + 1]),
         ({"a": [1, 2]}, {1: True}, False, nw.Boolean, [True, False]),
+        (
+            {"a": [1, 2], "b": [True, False]},
+            {1: True},
+            nw.col("b"),
+            nw.Boolean,
+            [True, False],
+        ),
     ],
 )
 def test_replace_strict_return_dtype(
@@ -415,20 +422,21 @@ def test_replace_strict_null_default_int_or_bool_return_dtype(
         assert result.lazy().collect()["a"].to_native().dtype.name in {"Int8", "boolean"}
 
 
+@pytest.mark.parametrize("default", ["False", nw.col("b")])
 def test_replace_strict_boolean_return_dtype_with_string_default(
-    constructor: Constructor, request: pytest.FixtureRequest
+    constructor: Constructor, request: pytest.FixtureRequest, default: Any
 ) -> None:
     xfail_if_pyspark_connect(constructor, request)
 
     if "polars" in str(constructor) and polars_lt_v1:
         pytest.skip(reason=pl_skip_reason)
 
-    df = nw.from_native(constructor({"a": [1, 2]}))
+    df = nw.from_native(constructor({"a": [1, 2], "b": ["True", "False"]}))
     if _is_builtin_dask(df):
         # NumPy's bool cast turns any non-empty string into `True`.
         request.applymarker(pytest.mark.xfail(reason=BUILTIN_DASK_FROZEN))
-    expr = nw.col("a").replace_strict({1: True}, default="False", return_dtype=nw.Boolean)
-    # Polars and pandas' NumPy and nullable bools don't parse strings.
+    expr = nw.col("a").replace_strict({1: True}, default=default, return_dtype=nw.Boolean)
+    # These raise instead of parsing strings (pandas>=3.2 would cast them by truthiness).
     no_parsing = ("polars", "pandas_constructor", "pandas_nullable", "modin_constructor")
     if any(x in str(constructor) for x in (*no_parsing, "cudf", "dask")):
         with pytest.raises(Exception) as exc_info:  # noqa: PT011
