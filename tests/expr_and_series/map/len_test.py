@@ -8,7 +8,7 @@ from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 from tests.expr_and_series.map.get_test import map_frame
-from tests.utils import PANDAS_VERSION, POLARS_VERSION, assert_equal_data
+from tests.utils import PANDAS_VERSION, assert_equal_data
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -198,15 +198,3 @@ def test_map_pandas_unsupported_version() -> None:  # pragma: no cover - Old pan
         frame.select(nw.col("a").map.len())
     with pytest.raises(NotImplementedError, match=msg):
         frame.select(nw.col("a").map.get("x"))
-
-
-@pytest.mark.skipif(
-    POLARS_VERSION >= PkgVersion("2"), reason="native Map dtype requires Polars 2.0"
-)
-def test_len_polars_unsupported() -> None:  # pragma: no cover - Polars 2 in coverage CI.
-    pl = pytest.importorskip("polars")
-    frame = nw.from_native(pl.DataFrame({"a": [1]}))
-    msg = "`Map` dtype is only supported for 'polars>=2.0'"
-
-    with pytest.raises(NotImplementedError, match=re.escape(msg)):
-        frame.select(nw.col("a").map.len())

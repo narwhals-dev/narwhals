@@ -110,12 +110,14 @@ def test_get_duplicate_keys(
     POLARS_VERSION >= PkgVersion("2"),
     reason="native polars.Map dtype is supported on 'polars>=2.0'",
 )
-def test_get_polars_unsupported() -> None:  # pragma: no cover
+def test_map_polars_unsupported() -> None:  # pragma: no cover - Polars 2 in coverage CI.
     pl = pytest.importorskip("polars")
     df = nw.from_native(pl.DataFrame({"a": [1]}))
-    msg = "`Map` dtype is only supported for 'polars>=2.0'"
-    with pytest.raises(NotImplementedError, match=re.escape(msg)):
+    msg = re.escape("`Map` dtype is only supported for 'polars>=2.0'")
+    with pytest.raises(NotImplementedError, match=msg):
         df.select(nw.col("a").map.get("x"))
+    with pytest.raises(NotImplementedError, match=msg):
+        df.select(nw.col("a").map.len())
 
 
 def test_get_pandas_non_pyarrow() -> None:
@@ -140,7 +142,7 @@ def test_get_dictionary_values(
 def test_get_non_map(constructor_eager: ConstructorEager) -> None:
     is_polars = "polars" in str(constructor_eager)
     if is_polars and POLARS_VERSION < PkgVersion("2"):  # pragma: no cover
-        pytest.skip(reason="covered by test_get_polars_unsupported")
+        pytest.skip(reason="covered by test_map_polars_unsupported")
     df = nw.from_native(constructor_eager({"a": [1, 2]}), eager_only=True)
     with pytest.raises(InvalidOperationError if is_polars else TypeError):
         df.select(nw.col("a").map.get("x"))
