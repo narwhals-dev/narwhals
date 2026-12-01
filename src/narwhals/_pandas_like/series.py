@@ -898,21 +898,24 @@ class PandasLikeSeries(EagerSeries[Any]):
             and not impl.is_cudf()
             and (return_dtype.is_integer() or return_dtype.is_boolean())
         )
-        build_dtype = (
-            narwhals_to_native_dtype(return_dtype, "numpy_nullable", impl, self._version)
-            if is_numpy_int_or_bool
-            else native_dtype
+        # Nullable bools reject numbers other than 0 and 1, and bools mixed with numbers
+        # (on pandas<3.2): build Boolean targets as numbers, then compare them to 0.
+        is_boolean = return_dtype.is_boolean() and not impl.is_cudf()
+        build_dtype = narwhals_to_native_dtype(
+            self._version.dtypes.Float64 if is_boolean else return_dtype,
+            "numpy_nullable" if is_boolean or is_numpy_int_or_bool else dtype_backend,
+            impl,
+            self._version,
         )
 
         defaults_in_use: pd.Series[Any] | None = (
             default_native[~was_matched] if self._is_native(default_native) else None
         )
-        has_column_default = defaults_in_use is not None
         slots = array_funcs.where(was_matched, idxs, len(new))
         is_slot_in_use = array_funcs.zeros(len(new) + 1, dtype=bool)
         is_slot_in_use[slots] = True
-        is_slot_in_use[-1] &= not has_column_default
-        slot_values = [*new, None if has_column_default else default_native]
+        is_slot_in_use[-1] &= defaults_in_use is None
+        slot_values = [*new, default_native if defaults_in_use is None else None]
         values_in_use = [
             slot_values[i] for i in array_funcs.flatnonzero(is_slot_in_use).tolist()
         ]
@@ -923,7 +926,11 @@ class PandasLikeSeries(EagerSeries[Any]):
         elif return_dtype.is_boolean():
             self._raise_if_any_string(values_in_use, defaults_in_use)
 
-        result = ns.Series(values_in_use, dtype=build_dtype, name=self.name)
+        result = ns.Series(
+            self._as_floats(values_in_use) if is_boolean else values_in_use,
+            dtype=build_dtype,
+            name=self.name,
+        )
         if defaults_in_use is not None:
             positions = array_funcs.where(
                 was_matched, positions, len(result) + array_funcs.cumsum(~was_matched) - 1
@@ -932,7 +939,11 @@ class PandasLikeSeries(EagerSeries[Any]):
                 [
                     result,
                     ns.Series(
-                        defaults_in_use.to_numpy(), dtype=build_dtype, name=self.name
+                        self._as_floats(defaults_in_use)
+                        if is_boolean
+                        else defaults_in_use.to_numpy(),
+                        dtype=build_dtype,
+                        name=self.name,
                     ),
                 ],
                 ignore_index=True,
@@ -940,11 +951,25 @@ class PandasLikeSeries(EagerSeries[Any]):
             if isinstance_or_issubclass(return_dtype, self._version.dtypes.Categorical):
                 # Categoricals with different categories concatenate as objects.
                 result = result.astype(native_dtype)
+        if is_boolean:
+            result = result != 0
         if is_numpy_int_or_bool and not result.isna().any():
             result = result.astype(native_dtype)
         result = result.iloc[positions]
         result.index = self.native.index
         return self._with_native(result)
+
+    def _as_floats(self, values: list[Any] | pd.Series[Any]) -> list[float] | _1DArray:
+        nan = float("nan")
+        if not self._is_native(values):
+            na = self.__native_namespace__().NA
+            return [
+                nan if value is None or value is na else float(value) for value in values
+            ]
+        if values.dtype != object:
+            return values.to_numpy(dtype="float64", na_value=nan)
+        # Old pandas can't turn `pd.NA` objects into floats, so nulls go through NaN.
+        return values.to_numpy(dtype=object, na_value=nan).astype("float64")
 
     def _raise_if_not_in_categories(
         self,

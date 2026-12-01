@@ -312,6 +312,7 @@ BUILTIN_DASK_FROZEN = (
             nw.Boolean,
             [True, False],
         ),
+        ({"a": [1, 2]}, {1: True}, 0, nw.Boolean, [True, False]),
     ],
 )
 def test_replace_strict_return_dtype(
@@ -393,6 +394,8 @@ def test_replace_strict_used_value_out_of_return_dtype_range(
         ({1: 0}, None, nw.Int8, [0, None, None]),
         ({1: 0}, nw.col("b"), nw.Int8, [0, None, 9]),
         ({1: True}, None, nw.Boolean, [True, None, None]),
+        ({1: True}, nw.col("b"), nw.Boolean, [True, None, True]),
+        ({1: True}, nw.col("c"), nw.Boolean, [True, None, False]),
     ],
 )
 def test_replace_strict_null_default_int_or_bool_return_dtype(
@@ -409,9 +412,13 @@ def test_replace_strict_null_default_int_or_bool_return_dtype(
     if "polars" in str(constructor) and polars_lt_v1:
         pytest.skip(reason=pl_skip_reason)
 
-    df = nw.from_native(constructor({"a": [1, None, 3], "b": [7, None, 9]}))
+    data = {"a": [1, None, 3], "b": [7, None, 9], "c": [True, None, False]}
+    df = nw.from_native(constructor(data))
     if _is_builtin_dask(df):
         request.applymarker(pytest.mark.xfail(reason=BUILTIN_DASK_FROZEN))
+    elif "dask" in str(constructor) and repr(default) == repr(nw.col("c")):
+        reason = "Dask stores the object column `c` as strings, which can't be cast"
+        request.applymarker(pytest.mark.xfail(reason=reason))
     result = df.select(
         nw.col("a").replace_strict(mapping, default=default, return_dtype=return_dtype)
     )
