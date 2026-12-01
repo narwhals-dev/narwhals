@@ -39,3 +39,13 @@ def test_stable_package_getattr() -> None:
     ok_v2 = nw_v2.__version__
     assert_type(ok_v2, str)
     assert ok_v2 == nw.__version__
+
+    if TYPE_CHECKING:
+        bad_v1 = nw_v1.not_real  # type: ignore[attr-defined]
+        assert_type(bad_v1, Any)
+        bad_v2 = nw_v2.not_real  # type: ignore[attr-defined]
+        assert_type(bad_v2, Any)
+
+    for module in (nw_v1, nw_v2):
+        with pytest.raises(AttributeError, match=module.__name__):
+            _ = module.not_real

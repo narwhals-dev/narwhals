@@ -121,13 +121,17 @@ if TYPE_CHECKING:
     R = TypeVar("R")
 
 
-def __getattr__(name: str) -> Any:
-    if name == "__version__":
-        global __version__  # noqa: PLW0603
-        __version__ = nw.__version__
-        return __version__
-    msg = f"module {__name__!r} has no attribute {name!r}"
-    raise AttributeError(msg)
+if not TYPE_CHECKING:
+
+    def __getattr__(name: str) -> Any:
+        if name == "__version__":
+            global __version__  # noqa: PLW0603
+            __version__ = nw.__version__
+            return __version__
+        msg = f"module {__name__!r} has no attribute {name!r}"
+        raise AttributeError(msg)
+else:  # pragma: no cover
+    ...
 
 
 class DataFrame(NwDataFrame[IntoDataFrameT]):
