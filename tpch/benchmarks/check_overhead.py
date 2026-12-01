@@ -20,7 +20,7 @@ import sys
 from pathlib import Path
 
 TPCH_DIR = Path(__file__).resolve().parents[1]
-MAX_OVERHEAD = 0.5
+MAX_OVERHEAD = 0.15
 COMPARE = [
     "bx",
     "compare",
@@ -30,7 +30,7 @@ COMPARE = [
     "--profile=variants",
     "--vary=impl",
     "--json",
-    "--rounds=5",
+    "--rounds=6",
     "--processes=1",
     "--values=3",
 ]
