@@ -419,8 +419,8 @@ class SparkLikeExpr(SQLExpr["SparkLikeLazyFrame", "Column"]):
             )
 
             def cast_to_return_dtype(value: Column) -> Column:
-                # Cast each branch: the replacements and `default` may have no common
-                # type (e.g. ints and a string), so the `CASE` can't be built uncast.
+                # The replacements and `default` may share no type (e.g. ints and a
+                # string), so the `CASE` can only be built from branches cast apart.
                 return value if native_dtype is None else value.cast(native_dtype)
 
             return [
