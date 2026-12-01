@@ -39,3 +39,5 @@ jobs:
         run: make run-ci DEPS="--extra dask --extra pandas --group core-tests" CMD="--module tpch.generate_data --debug"
       - name: tpch-tests
         run: make run-ci DEPS="--extra dask --extra pandas --group core-tests" CMD="pytest tpch/tests -s"
+      - name: overhead
+        run: make run-ci DEPS="--extra dask --extra pandas --group core-tests --group benchmarks" CMD="python -m tpch.benchmarks.check_overhead"

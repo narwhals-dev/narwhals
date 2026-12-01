@@ -1,50 +1,19 @@
-"""Check that running TPC-H queries through Narwhals isn't meaningfully slower than plain pandas.
+"""Hand-written pandas versions of TPC-H queries, to measure Narwhals' overhead against.
 
 Adapted from the benchmark notebook referenced in `docs/overhead.md`
-(https://www.kaggle.com/code/marcogorelli/narwhals-vs-pandas-overhead-tpc-h-s2), which
-compares hand-written pandas queries against their Narwhals equivalents. We don't
-require Narwhals to be faster, just that it doesn't add significant overhead.
-
-To see timing results, run as `pytest tpch/tests/overhead_test.py -s`.
+(https://www.kaggle.com/code/marcogorelli/narwhals-vs-pandas-overhead-tpc-h-s2).
+Used by `tpch/benchmarks/overhead_bench.py`.
 """
 
 from __future__ import annotations
 
-import sys
-import time
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, cast
+from typing import cast
 
-import pytest
-
-pytest.importorskip("pandas")
-pytest.importorskip("pyarrow")
 import pandas as pd
 
-import narwhals as nw
-from tpch import constants
-from tpch.queries import q1 as _q1, q2 as _q2, q3 as _q3, q4 as _q4
 
-if TYPE_CHECKING:
-    from collections.abc import Callable
-
-    from tpch.typing_ import ScaleFactor
-
-MAX_SLOWDOWN_FACTOR = 1.5
-N_REPEATS = 5
-
-
-def _best_of(fn: Callable[[], object], *, n: int = N_REPEATS) -> float:
-    fn()  # warm-up, e.g. to account for any first-call caching
-    best = float("inf")
-    for _ in range(n):
-        start = time.perf_counter()
-        fn()
-        best = min(best, time.perf_counter() - start)
-    return best
-
-
-def _q1_native(lineitem: pd.DataFrame) -> pd.DataFrame:
+def q1(lineitem: pd.DataFrame) -> pd.DataFrame:
     var1 = datetime(1998, 9, 2)
     lineitem_filtered = lineitem[lineitem.l_shipdate <= var1]
 
@@ -73,7 +42,7 @@ def _q1_native(lineitem: pd.DataFrame) -> pd.DataFrame:
     return total.sort_values(["l_returnflag", "l_linestatus"])
 
 
-def _q2_native(
+def q2(
     region_ds: pd.DataFrame,
     nation_ds: pd.DataFrame,
     supplier_ds: pd.DataFrame,
@@ -118,7 +87,7 @@ def _q2_native(
     return sort.head(100)
 
 
-def _q3_native(
+def q3(
     customer_ds: pd.DataFrame, lineitem_ds: pd.DataFrame, orders_ds: pd.DataFrame
 ) -> pd.DataFrame:
     var1 = "BUILDING"
@@ -140,7 +109,7 @@ def _q3_native(
     return sorted_df.head(10)
 
 
-def _q4_native(lineitem_ds: pd.DataFrame, orders_ds: pd.DataFrame) -> pd.DataFrame:
+def q4(lineitem_ds: pd.DataFrame, orders_ds: pd.DataFrame) -> pd.DataFrame:
     var1 = datetime(1993, 7, 1)
     var2 = datetime(1993, 10, 1)
 
@@ -155,56 +124,3 @@ def _q4_native(lineitem_ds: pd.DataFrame, orders_ds: pd.DataFrame) -> pd.DataFra
     gb = jn.groupby("o_orderpriority", as_index=False)
     agg = gb.agg(order_count=pd.NamedAgg(column="o_orderkey", aggfunc="count"))
     return agg.sort_values(["o_orderpriority"])
-
-
-CASES: list[tuple[str, Callable[..., object], Callable[..., object], tuple[str, ...]]] = [
-    ("q1", _q1_native, _q1.query, ("lineitem",)),
-    ("q2", _q2_native, _q2.query, ("region", "nation", "supplier", "part", "partsupp")),
-    ("q3", _q3_native, _q3.query, ("customer", "lineitem", "orders")),
-    ("q4", _q4_native, _q4.query, ("lineitem", "orders")),
-]
-
-
-@pytest.fixture(scope="module")
-def tables(scale_factor: ScaleFactor) -> dict[str, pd.DataFrame]:
-    sf_dir = constants._scale_factor_dir(scale_factor)
-    names = {name for _, _, _, table_names in CASES for name in table_names}
-    return {
-        name: pd.read_parquet(
-            sf_dir / f"{name}.parquet", engine="pyarrow", dtype_backend="pyarrow"
-        )
-        for name in names
-    }
-
-
-@pytest.mark.parametrize(
-    ("name", "native_fn", "narwhals_fn", "table_names"), CASES, ids=[c[0] for c in CASES]
-)
-def test_overhead(
-    name: str,
-    native_fn: Callable[..., object],
-    narwhals_fn: Callable[..., nw.DataFrame[Any]],
-    table_names: tuple[str, ...],
-    tables: dict[str, pd.DataFrame],
-) -> None:
-    args = tuple(tables[t] for t in table_names)
-
-    def run_native() -> None:
-        native_fn(*args)
-
-    def run_narwhals() -> None:
-        narwhals_fn(*(nw.from_native(arg) for arg in args)).to_native()
-
-    native_time = _best_of(run_native)
-    narwhals_time = _best_of(run_narwhals)
-
-    threshold = native_time * MAX_SLOWDOWN_FACTOR
-    sys.stdout.write(
-        f"\n{name}: pandas via Narwhals took {narwhals_time * 1000:.1f}ms, vs {native_time * 1000:.1f}ms for native pandas"
-    )
-    assert narwhals_time <= threshold, (
-        f"{name}: pandas via Narwhals took {narwhals_time * 1000:.1f}ms, "
-        f"vs {native_time * 1000:.1f}ms for native pandas - more than "
-        f"{MAX_SLOWDOWN_FACTOR}x slower (allowed up to {threshold * 1000:.1f}ms). "
-        "This suggests a real Narwhals overhead regression, see docs/overhead.md."
-    )

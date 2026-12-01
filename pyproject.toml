@@ -92,6 +92,10 @@ tests = [
 sklearn = [
   "scikit-learn",
 ]
+# For `tpch/benchmarks`, see `docs/overhead.md`.
+benchmarks = [
+  "benchx; python_version >= '3.11'",
+]
 typing = [
   # Type checkers
   "mypy",
@@ -250,6 +254,8 @@ exclude = ["packages/narwhals-dask", "packages/pizzlies"]
 
 [tool.uv.sources]
 test-plugin = { workspace = true }
+# benchx releases are infrequent, so track a commit on `main`.
+benchx = { git = "https://github.com/benchx-dev/benchx", rev = "5308f3ec84137aed9bc7926ed7cab5be6a5b1037" }
 
 [tool.ruff]
 line-length = 90

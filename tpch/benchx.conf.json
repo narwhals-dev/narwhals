@@ -1,0 +1,17 @@
+{
+ "schema_version": "benchx/config/0.1.0",
+ "project": "narwhals-overhead",
+ "adapter": {
+  "name": "pyperf",
+  "suite": "benchmarks/overhead_bench.py",
+  "quantities": ["wall-time"],
+  "precision": {
+   "repetitions": {
+    "mode": "fixed",
+    "levels": [{"unit": "process", "n": 5}, {"unit": "value", "n": 3}]
+   },
+   "calibration": {"mode": "adaptive", "minimum_sample_seconds": 0.1},
+   "warmup": {"mode": "count", "n_warmup": 1}
+  }
+ }
+}

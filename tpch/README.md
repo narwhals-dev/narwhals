@@ -46,3 +46,16 @@ Note that this action is required only the first time you want to run the TPCH q
     ```bash
     pytest -k "q1-pandas[pyarrow]"
     ```
+
+## Narwhals' overhead over pandas
+
+`benchmarks/overhead_bench.py` times hand-written pandas queries (`native_pandas.py`) against
+the same queries through Narwhals, with [benchx](https://pypi.org/project/benchx/) (Python 3.11+, in the `benchmarks`
+dependency group). From the repository root:
+
+```bash
+uv run --group benchmarks python -m tpch.benchmarks.check_overhead
+```
+
+alternates the two over several rounds and fails if Narwhals is significantly slower, as in CI.
+For a closer look, run `bx compare . --profile variants --vary impl --rounds 6` from this folder.
