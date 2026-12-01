@@ -23,26 +23,32 @@ def map_frame(
     constructor: Constructor,
     data: list[Any] = string_data,
     value_type: Any = None,
+    *,
+    include_row_id: bool = False,
 ) -> Any:
     """Build a native frame with a `Map(String | Int64, Int64)` column `a`.
 
     `value_type` overrides the Arrow value type; Spark-like backends ignore it.
+    `include_row_id` adds a column for sorting results into input order.
     """
+    columns = {"a": data}
+    if include_row_id:
+        columns["row_id"] = list(range(len(data)))
     name = str(constructor)
     if any(backend in name for backend in ("dask", "cudf")):
         request.applymarker(pytest.mark.xfail(reason="no native Map dtype"))
-        return constructor({"a": data})
+        return constructor(columns)
     if "polars" in name and POLARS_VERSION < PkgVersion("2"):  # pragma: no cover
         pytest.skip(reason="native Map dtype requires Polars 2.0.0")
     if "pandas" in name and PANDAS_VERSION < PkgVersion("2.2"):  # pragma: no cover
         pytest.skip(reason="pandas too old for pyarrow types")
     if "sqlframe" in name or "pyspark" in name:
         # Spark infers `MapType` from dicts, but can't read Arrow maps.
-        return constructor({"a": data})
+        return constructor(columns)
     pa = pytest.importorskip("pyarrow")
     key_type = pa.int64() if data is int_data else pa.string()
     map_type = pa.map_(key_type, pa.int64() if value_type is None else value_type)
-    table = pa.table({"a": pa.array(data, type=map_type)})
+    table = pa.table({**columns, "a": pa.array(data, type=map_type)})
     if "pandas" in name or "modin" in name:
         pd = pytest.importorskip("pandas")
         df = table.to_pandas(types_mapper=pd.ArrowDtype)
@@ -54,7 +60,9 @@ def map_frame(
     if "ibis" in name:
         # The Ibis constructor goes through Polars, and Ibis can't read Polars maps.
         return nw.from_native(table).lazy("ibis").to_native()
-    return constructor({"a": table["a"]})
+    return constructor(
+        {column_name: table[column_name] for column_name in table.column_names}
+    )
 
 
 def test_get_expr(request: pytest.FixtureRequest, constructor: Constructor) -> None:
