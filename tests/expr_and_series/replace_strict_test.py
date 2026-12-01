@@ -2,12 +2,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
 import pytest
 from packaging.version import Version as PkgVersion
 
 import narwhals as nw
-from narwhals.exceptions import InvalidOperationError
+from narwhals.exceptions import InvalidOperationError, UnsupportedDTypeError
 from tests.utils import (
+    PANDAS_VERSION,
     POLARS_VERSION,
     PYARROW_VERSION,
     PYSPARK_VERSION,
@@ -276,24 +278,7 @@ BUILTIN_DASK_FROZEN = (
     [
         # https://github.com/narwhals-dev/narwhals/issues/4219
         ({"a": [1, 2, 3]}, {1: 0, 2: 1}, -1, nw.Int8, [0, 1, -1]),
-        pytest.param(
-            {"a": [1, 2, 3]},
-            {1: 0, 2: 1},
-            "-1",
-            nw.Int8,
-            [0, 1, -1],
-            id="castable-string-default",
-            # Old NumPy/pandas warn inside pandas' constructor when comparing mixed
-            # objects, then cast the string correctly.
-            marks=[
-                pytest.mark.filterwarnings(
-                    "ignore:elementwise comparison failed:FutureWarning"
-                ),
-                pytest.mark.filterwarnings(
-                    "ignore:Values are too large to be losslessly cast:FutureWarning"
-                ),
-            ],
-        ),
+        ({"a": [1, 2, 3]}, {1: 0, 2: 1}, "-1", nw.Int8, [0, 1, -1]),
         (
             {"a": [1, 2, 3], "b": [5, 6, -1]},
             {1: 0, 2: 1},
@@ -320,6 +305,7 @@ BUILTIN_DASK_FROZEN = (
         ({"a": [1, 1]}, {1: 0}, "unused", nw.Int8, [0, 0]),
         # float64 can't hold `2**53 + 1` exactly.
         ({"a": [2]}, {1: 0}, 2**53 + 1, nw.Int64, [2**53 + 1]),
+        ({"a": [1, 2]}, {1: True}, False, nw.Boolean, [True, False]),
     ],
 )
 def test_replace_strict_return_dtype(
@@ -336,12 +322,24 @@ def test_replace_strict_return_dtype(
     if "polars" in str(constructor) and polars_lt_v1:
         pytest.skip(reason=pl_skip_reason)
 
+    if (
+        isinstance(default, str)
+        and default.lstrip("-").isdigit()
+        and PANDAS_VERSION < PkgVersion("1.4")
+        and constructor.__name__ in {"pandas_constructor", "pandas_nullable_constructor"}
+    ):
+        reason = "pandas<1.4 nullable ints can't parse strings"
+        request.applymarker(pytest.mark.xfail(reason=reason))
+
     df = nw.from_native(constructor(data))
     result = df.select(
         nw.col("a").replace_strict(mapping, default=default, return_dtype=return_dtype)
     )
     assert result.collect_schema() == {"a": return_dtype()}
     assert_equal_data(result, {"a": expected})
+    if constructor.__name__ == "pandas_constructor" and return_dtype is not nw.String:
+        # Without nulls, NumPy dtypes stay NumPy.
+        assert isinstance(result.lazy().collect()["a"].to_native().dtype, np.dtype)
 
 
 @pytest.mark.parametrize(
@@ -368,7 +366,7 @@ def test_replace_strict_used_value_out_of_return_dtype_range(
     ):
         request.applymarker(pytest.mark.xfail(reason="Spark<4 (ANSI off) returns null"))
 
-    # The null `b` that row 4 takes means the result can't be cast back to an int.
+    # Row 4 takes the null `b`: values that don't fit must raise next to nulls too.
     df = nw.from_native(constructor({"a": [1, 3, 4], "b": [None, 1000, None]}))
     if _is_builtin_dask(df) and isinstance(default, int):
         # NumPy `astype` wraps the values around instead of raising (with the null
@@ -377,18 +375,26 @@ def test_replace_strict_used_value_out_of_return_dtype_range(
     expr = nw.col("a").replace_strict(mapping, default=default, return_dtype=nw.Int8)
     with pytest.raises(Exception) as exc_info:  # noqa: PT011
         df.lazy().select(expr).collect()
-    # PySpark Connect raises this for `replace_strict` itself, not for the overflow.
-    assert not isinstance(exc_info.value, NotImplementedError)
+    # PySpark Connect raises this for `replace_strict` itself, not for the overflow,
+    # and old pandas only warns (the test config turns warnings into errors).
+    assert not isinstance(exc_info.value, (NotImplementedError, Warning))
 
 
 @pytest.mark.parametrize(
-    ("default", "expected"), [(None, [0, None, None]), (nw.col("b"), [0, None, 9])]
+    ("mapping", "default", "return_dtype", "expected"),
+    [
+        ({1: 0}, None, nw.Int8, [0, None, None]),
+        ({1: 0}, nw.col("b"), nw.Int8, [0, None, 9]),
+        ({1: True}, None, nw.Boolean, [True, None, None]),
+    ],
 )
-def test_replace_strict_null_default_int_return_dtype(
+def test_replace_strict_null_default_int_or_bool_return_dtype(
     constructor: Constructor,
     request: pytest.FixtureRequest,
+    mapping: dict[int, Any],
     default: Any,
-    expected: list[int | None],
+    return_dtype: type[NonNestedDType],
+    expected: list[Any],
 ) -> None:
     # https://github.com/narwhals-dev/narwhals/issues/4226
     xfail_if_pyspark_connect(constructor, request)
@@ -400,10 +406,36 @@ def test_replace_strict_null_default_int_return_dtype(
     if _is_builtin_dask(df):
         request.applymarker(pytest.mark.xfail(reason=BUILTIN_DASK_FROZEN))
     result = df.select(
-        nw.col("a").replace_strict({1: 0}, default=default, return_dtype=nw.Int8)
+        nw.col("a").replace_strict(mapping, default=default, return_dtype=return_dtype)
     )
-    assert result.collect_schema() == {"a": nw.Int8()}
+    assert result.collect_schema() == {"a": return_dtype()}
     assert_equal_data(result, {"a": expected})
+    if constructor.__name__ == "pandas_constructor":
+        # NumPy ints and bools can't hold nulls, their nullable variants can.
+        assert result.lazy().collect()["a"].to_native().dtype.name in {"Int8", "boolean"}
+
+
+def test_replace_strict_boolean_return_dtype_with_string_default(
+    constructor: Constructor, request: pytest.FixtureRequest
+) -> None:
+    xfail_if_pyspark_connect(constructor, request)
+
+    if "polars" in str(constructor) and polars_lt_v1:
+        pytest.skip(reason=pl_skip_reason)
+
+    df = nw.from_native(constructor({"a": [1, 2]}))
+    if _is_builtin_dask(df):
+        # NumPy's bool cast turns any non-empty string into `True`.
+        request.applymarker(pytest.mark.xfail(reason=BUILTIN_DASK_FROZEN))
+    expr = nw.col("a").replace_strict({1: True}, default="False", return_dtype=nw.Boolean)
+    # Polars and pandas' NumPy and nullable bools don't parse strings.
+    no_parsing = ("polars", "pandas_constructor", "pandas_nullable", "modin_constructor")
+    if any(x in str(constructor) for x in (*no_parsing, "cudf", "dask")):
+        with pytest.raises(Exception) as exc_info:  # noqa: PT011
+            df.lazy().select(expr).collect()
+        assert not isinstance(exc_info.value, NotImplementedError)
+    else:
+        assert_equal_data(df.select(expr), {"a": [True, False]})
 
 
 @pytest.mark.parametrize(
@@ -440,6 +472,35 @@ def test_replace_strict_categorical_return_dtype(
     )
     assert result.collect_schema() == {"a": return_dtype}
     assert_equal_data(result, {"a": expected})
+
+
+@pytest.mark.parametrize(
+    ("mapping", "default"), [({1: "a"}, "c"), ({1: "c"}, "a"), ({1: "a"}, nw.col("b"))]
+)
+def test_replace_strict_value_not_in_enum_categories(
+    constructor: Constructor,
+    request: pytest.FixtureRequest,
+    mapping: dict[int, str],
+    default: Any,
+) -> None:
+    xfail_if_pyspark_connect(constructor, request)
+
+    if "polars" in str(constructor):
+        if polars_lt_v1:
+            pytest.skip(reason=pl_skip_reason)
+        request.applymarker(pytest.mark.xfail(reason="Polars returns null"))
+    if any(
+        x in str(constructor) for x in ("pyarrow_table", "ibis", "pyspark", "sqlframe")
+    ):
+        request.applymarker(pytest.mark.xfail(reason="Enum not supported"))
+
+    df = nw.from_native(constructor({"a": [1, 2], "b": ["a", "c"]}))
+    expr = nw.col("a").replace_strict(
+        mapping, default=default, return_dtype=nw.Enum(["a", "b"])
+    )
+    with pytest.raises(Exception) as exc_info:  # noqa: PT011
+        df.lazy().select(expr).collect()
+    assert not isinstance(exc_info.value, (NotImplementedError, UnsupportedDTypeError))
 
 
 def test_replace_strict_dask_nullable_value_out_of_return_dtype_range(

@@ -60,7 +60,7 @@ if TYPE_CHECKING:
     from narwhals._translate import IntoArrowSeries
     from narwhals._typing import NoDefault
     from narwhals._utils import Version, _LimitedContext
-    from narwhals.dtypes import DType
+    from narwhals.dtypes import DType, Enum
     from narwhals.typing import (
         ClosedInterval,
         FillNullStrategy,
@@ -894,14 +894,17 @@ class PandasLikeSeries(EagerSeries[Any]):
         native_dtype = narwhals_to_native_dtype(
             return_dtype, dtype_backend, impl, self._version
         )
-        # NumPy ints and bools can't hold nulls: build with their nullable variant
-        # when a null ends up in the result.
-        nullable_dtype = (
-            narwhals_to_native_dtype(return_dtype, "numpy_nullable", impl, self._version)
-            if dtype_backend is None
+        # NumPy ints can't hold nulls and NumPy bools take any truthy value, so build
+        # with the nullable dtype and cast back when no null ends up in the result.
+        is_numpy_int_or_bool = (
+            dtype_backend is None
             and not impl.is_cudf()
             and (return_dtype.is_integer() or return_dtype.is_boolean())
-            else None
+        )
+        build_dtype = (
+            narwhals_to_native_dtype(return_dtype, "numpy_nullable", impl, self._version)
+            if is_numpy_int_or_bool
+            else native_dtype
         )
         # One slot per replacement, plus one for the unmatched rows.
         table = [*new, None if self._is_native(default_native) else default_native]
@@ -913,32 +916,40 @@ class PandasLikeSeries(EagerSeries[Any]):
             values = namespace.Series(table, dtype=object).iloc[slots]
             values.index = native.index
             values = values.where(was_matched, default_native)
-            has_nulls = nullable_dtype is not None and values.isna().any()
+            if isinstance(return_dtype, self._version.dtypes.Enum):
+                self._raise_if_not_in_categories(values, return_dtype)
             result = namespace.Series(
-                values.to_numpy(),
-                dtype=nullable_dtype if has_nulls else native_dtype,
-                index=native.index,
-                name=self.name,
+                values.to_numpy(), dtype=build_dtype, index=native.index, name=self.name
             )
-            return self._with_native(result)
-
-        # A scalar `default`, or none: build only the slots in use, then take.
-        is_used = array_funcs.zeros(len(table), dtype=bool)
-        is_used[slots] = True
-        used = [
-            value for value, keep in zip(table, is_used.tolist(), strict=True) if keep
-        ]
-        has_nulls = (
-            nullable_dtype is not None
-            and namespace.Series(used, dtype=object).isna().any()
-        )
-        result = namespace.Series(
-            used, dtype=nullable_dtype if has_nulls else native_dtype, name=self.name
-        )
-        # Position of each slot among the ones in use.
-        result = result.iloc[(array_funcs.cumsum(is_used) - 1)[slots]]
-        result.index = native.index
+        else:
+            # A scalar `default`, or none: build only the slots in use, then take.
+            is_used = array_funcs.zeros(len(table), dtype=bool)
+            is_used[slots] = True
+            used = [
+                value for value, keep in zip(table, is_used.tolist(), strict=True) if keep
+            ]
+            if isinstance(return_dtype, self._version.dtypes.Enum):
+                self._raise_if_not_in_categories(
+                    namespace.Series(used, dtype=object), return_dtype
+                )
+            result = namespace.Series(used, dtype=build_dtype, name=self.name)
+            # Position of each slot among the ones in use.
+            result = result.iloc[(array_funcs.cumsum(is_used) - 1)[slots]]
+            result.index = native.index
+        if is_numpy_int_or_bool and not result.isna().any():
+            result = result.astype(native_dtype)
         return self._with_native(result)
+
+    def _raise_if_not_in_categories(
+        self, values: pd.Series[Any], return_dtype: Enum
+    ) -> None:
+        unknown = values[values.notna() & ~values.isin(return_dtype.categories)]
+        if len(unknown):
+            msg = (
+                "replace_strict has values in use that are not in the categories of "
+                f"{return_dtype}: {unknown.unique().tolist()}"
+            )
+            raise InvalidOperationError(msg)
 
     def sort(self, *, descending: bool, nulls_last: bool) -> PandasLikeSeries:
         na_position = "last" if nulls_last else "first"
