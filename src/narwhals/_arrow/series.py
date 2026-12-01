@@ -1242,7 +1242,8 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
             uniques = sorted_uniques
 
         if pa.types.is_dictionary(original_type):
-            uniques = uniques.cast(original_type)
+            # Older pyarrow (e.g. 13) can't cast values straight to a dictionary type.
+            uniques = pc.dictionary_encode(uniques).cast(original_type)
         return codes.cast(pa.int64()), uniques
 
     def __iter__(self) -> Iterator[Any]:
