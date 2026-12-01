@@ -7,6 +7,9 @@ import pytest
 
 import narwhals as nw
 
+if TYPE_CHECKING:
+    from types import ModuleType
+
 
 def test_package_getattr() -> None:
     pytest.importorskip("typing_extensions")
@@ -46,6 +49,7 @@ def test_stable_package_getattr() -> None:
         bad_v2 = nw_v2.not_real  # type: ignore[attr-defined]
         assert_type(bad_v2, Any)
 
-    for module in (nw_v1, nw_v2):
+    modules: tuple[ModuleType, ...] = (nw_v1, nw_v2)
+    for module in modules:
         with pytest.raises(AttributeError, match=module.__name__):
             _ = module.not_real
