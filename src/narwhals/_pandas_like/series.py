@@ -1350,7 +1350,9 @@ class PandasLikeSeries(EagerSeries[Any]):
             from narwhals._arrow.series import ArrowSeries
 
             codes, uniques = ArrowSeries(
-                self.native.array._pa_array, name=self._name, version=self._version
+                self.native.array.__arrow_array__(),
+                name=self._name,
+                version=self._version,
             ).factorize(null_policy=null_policy, sort=sort)
             return (
                 self._with_native(
