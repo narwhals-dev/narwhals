@@ -1009,7 +1009,6 @@ def maybe_set_index(
         if index is None:
             native_obj = native_obj.set_index(keys)
         else:
-            # pandas 3.2 deprecates passing arrays to `DataFrame.set_index`.
             native_obj = set_index(
                 native_obj, keys, implementation=df_any._compliant_frame._implementation
             )
