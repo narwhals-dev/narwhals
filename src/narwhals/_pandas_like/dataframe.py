@@ -11,6 +11,7 @@ from narwhals._pandas_like.series import PANDAS_TO_NUMPY_DTYPE_MISSING, PandasLi
 from narwhals._pandas_like.utils import (
     align_and_extract_native,
     broadcast_series_to_index,
+    drop_null_keys,
     get_dtype_backend,
     import_array_module,
     iter_dtype_backends,
@@ -610,7 +611,7 @@ class PandasLikeDataFrame(
     def _join_inner(
         self, other: Self, *, left_on: Sequence[str], right_on: Sequence[str], suffix: str
     ) -> pd.DataFrame:
-        return self.native.dropna(subset=left_on, how="any").merge(
+        return drop_null_keys(self.native, left_on).merge(
             other.native,
             left_on=left_on,
             right_on=right_on,
@@ -622,7 +623,7 @@ class PandasLikeDataFrame(
         self, other: Self, *, left_on: Sequence[str], right_on: Sequence[str], suffix: str
     ) -> pd.DataFrame:
         result_native = self.native.merge(
-            other.native.dropna(subset=right_on, how="any"),
+            drop_null_keys(other.native, right_on),
             how="left",
             left_on=left_on,
             right_on=right_on,
@@ -705,7 +706,7 @@ class PandasLikeDataFrame(
             columns_to_select=list(right_on),
             columns_mapping=dict(zip(right_on, left_on, strict=False)),
         )
-        return self.native.dropna(subset=left_on, how="any").merge(
+        return drop_null_keys(self.native, left_on).merge(
             other_native, how="inner", left_on=left_on, right_on=left_on
         )
 
@@ -716,7 +717,7 @@ class PandasLikeDataFrame(
 
         if impl.is_cudf():
             return self.native.merge(
-                other.native.dropna(subset=left_on, how="any"),
+                drop_null_keys(other.native, left_on),
                 how="leftanti",
                 left_on=left_on,
                 right_on=right_on,
@@ -732,7 +733,7 @@ class PandasLikeDataFrame(
             columns_mapping=dict(zip(right_on, left_on, strict=True)),
         )
         result_native = self.native.merge(
-            other_native.dropna(subset=left_on, how="any"),
+            drop_null_keys(other_native, left_on),
             # TODO(FBruzzesi): See https://github.com/modin-project/modin/issues/7384
             how="left" if impl.is_pandas() else "outer",
             indicator=indicator_token,
