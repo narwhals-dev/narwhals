@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import math
-from collections import namedtuple
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from typing import (
     TYPE_CHECKING,
@@ -10,7 +9,6 @@ from typing import (
     Generic,
     Literal,
     NamedTuple,
-    TypeVar,
     cast,
     overload,
 )
@@ -3092,7 +3090,7 @@ class Series(Generic[IntoSeriesT]):
         sort: bool = False,
         null_policy: NullPolicyLiteral = "preserve",
         sentinel: int | NoDefault = NO_DEFAULT,
-    ) -> Encoded[Self]:
+    ) -> Encoded:
         """Encode values as integer codes and unique values.
 
         The integer codes are index locations that map each value in the
@@ -3225,34 +3223,29 @@ class Series(Generic[IntoSeriesT]):
         return SeriesStructNamespace(self)
 
 
-# Covariant so that `Encoded[nw.stable.v1.Series]` is a subtype of `Encoded[nw.Series]`.
-_SeriesT_co = TypeVar("_SeriesT_co", bound="Series[Any]", covariant=True)
-
-if TYPE_CHECKING:
-
-    class _EncodedBase(NamedTuple, Generic[_SeriesT_co]):
-        codes: _SeriesT_co
-        uniques: _SeriesT_co
-
-else:
-    # `typing.NamedTuple` can only be made `Generic` at runtime from Python 3.11.
-    class _EncodedBase(namedtuple("Encoded", ["codes", "uniques"]), Generic[_SeriesT_co]):  # noqa: PYI024
-        __slots__ = ()
-
-
 @unstable
-class Encoded(_EncodedBase[_SeriesT_co]):
+class Encoded(NamedTuple):
     """Result of [`Series.factorize`][narwhals.series.Series.factorize].
 
     A named tuple of `(codes, uniques)`, so it unpacks like pandas:
     `codes, uniques = series.factorize()`.
+
+    Attributes:
+        codes: An Int64 series, one value per input row, holding the index of that
+            row's value in `uniques`. How nulls appear depends on `null_policy`.
+        uniques: A series of the distinct values, with the same dtype as the input.
+
+    Both fields are the same Series class as the input (e.g. `narwhals.stable.v1.Series`
+    when called from `narwhals.stable.v1`), although they are annotated as
+    `narwhals.Series`.
 
     Warning:
         This functionality is considered **unstable** as it diverges from the polars API.
         It may be changed at any point without it being considered a breaking change.
     """
 
-    __slots__ = ()
+    codes: Series[Any]
+    uniques: Series[Any]
 
     @property
     def mapping(self) -> Mapping[Any, int]:

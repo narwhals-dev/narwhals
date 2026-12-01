@@ -1284,9 +1284,6 @@ def test_factorize_series() -> None:
     assert uniques.to_list() == ["a", "b"]
     assert codes._version is Version.V1
     assert uniques._version is Version.V1
-    if TYPE_CHECKING:
-        assert_type(codes, nw_v1.Series[Any])
-        assert_type(uniques, nw_v1.Series[Any])
 
 
 def test_schema_from_generator() -> None:
