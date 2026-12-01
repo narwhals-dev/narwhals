@@ -5,6 +5,7 @@ from itertools import islice
 from typing import TYPE_CHECKING, Any, cast
 
 import pandas as pd
+from pandas.api.types import infer_dtype
 
 from narwhals import Expr, Implementation, generate_temporary_column_name
 from narwhals.compliant import CompliantExpr, CompliantExprNameNamespace
@@ -87,6 +88,18 @@ def _cast_int_strict(series: pd.Series, dtype: ExtensionDtype) -> pd.Series:
         msg = f"`replace_strict` has values in use that don't fit {dtype}."
         raise InvalidOperationError(msg)
     return result
+
+
+def _cast_bool_strict(series: pd.Series, dtype: ExtensionDtype) -> pd.Series:
+    # pandas>=3.2 casts any truthy value to `True` (the string "False" included).
+    # `str.len` is only non-null for strings, and the accessor accepts mixed objects.
+    inferred = infer_dtype(series, skipna=True)
+    if inferred == "string" or (
+        inferred in {"mixed", "mixed-integer"} and series.str.len().notna().any()
+    ):
+        msg = "`replace_strict` can't cast strings in use to Boolean."
+        raise InvalidOperationError(msg)
+    return series.astype(dtype)
 
 
 class DaskExpr(CompliantExpr["DaskLazyFrame", "dx.Series"]):  # pyright: ignore[reportInvalidTypeArguments]
@@ -725,10 +738,15 @@ class DaskExpr(CompliantExpr["DaskLazyFrame", "dx.Series"]):  # pyright: ignore[
                         .convert_dtypes(dtype_backend="numpy_nullable")
                         .dtype
                     )
-                if return_dtype.is_integer():
+                if return_dtype.is_integer() or return_dtype.is_boolean():
+                    cast = (
+                        _cast_int_strict
+                        if return_dtype.is_integer()
+                        else _cast_bool_strict
+                    )
                     return [
                         res.map_partitions(
-                            _cast_int_strict, native_dtype, meta=(res.name, native_dtype)
+                            cast, native_dtype, meta=(res.name, native_dtype)
                         )
                         for res in results
                     ]
