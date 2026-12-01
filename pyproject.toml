@@ -254,7 +254,7 @@ exclude = ["packages/narwhals-dask", "packages/pizzlies"]
 
 [tool.uv.sources]
 test-plugin = { workspace = true }
-# benchx releases are infrequent, so track a commit on `main`.
+# Use the PyPI release once the project stabilises.
 benchx = { git = "https://github.com/benchx-dev/benchx", rev = "5308f3ec84137aed9bc7926ed7cab5be6a5b1037" }
 
 [tool.ruff]
