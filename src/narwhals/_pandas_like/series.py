@@ -818,7 +818,8 @@ class PandasLikeSeries(EagerSeries[Any]):
         else:
             default_native = align_and_extract_native(self, default)[1]
         # Unmatched rows take `default`, or null when there is none (null inputs).
-        result = self._with_native(native_result.where(was_matched, default_native))
+        native_result = native_result.where(was_matched, default_native)
+        result = self._with_native(native_result)
 
         # `where` returns the supertype with `default` (Int8, Int64 -> Int64).
         # Skip the cast back when there are nulls: NumPy ints can't hold them.
@@ -834,14 +835,21 @@ class PandasLikeSeries(EagerSeries[Any]):
             and return_dtype.is_integer()
         ):
             # `where` and `cast` wrap integers that overflow (1000 -> -24 for Int8)
-            # instead of raising, so compare the `default` values in use to the result.
-            default_in_use = ~was_matched & namespace.notna(default_native)
-            if default_in_use.any():
-                if self._is_native(default_native):
-                    default_native = default_native[default_in_use]
-                # `to_numeric`: a castable `default` (e.g. "5") is compared by value.
-                expected = namespace.to_numeric(default_native)
-                if (result.native[default_in_use] != expected).any():
+            # instead of raising, and the cast is skipped when there are nulls, so
+            # check the `default` values in use against the bounds of `return_dtype`.
+            in_use = ~was_matched & native_result.notna()
+            if in_use.any():
+                values = (
+                    default_native[in_use]
+                    if self._is_native(default_native)
+                    else namespace.Series([default_native])
+                )
+                # `to_numeric`: a castable `default` (e.g. "5") is checked by value.
+                values = namespace.to_numeric(values)
+                bounds = self._array_funcs.iinfo(
+                    return_dtype.base_type().__name__.lower()
+                )
+                if ((values < bounds.min) | (values > bounds.max)).any():
                     msg = f"`default` has values in use that don't fit {return_dtype}."
                     raise InvalidOperationError(msg)
         return result

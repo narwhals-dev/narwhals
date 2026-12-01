@@ -344,12 +344,14 @@ def test_replace_strict_unused_default_out_of_return_dtype_range(
     assert_equal_data(result, {"a": [0, -1]})
 
 
-@pytest.mark.parametrize(("mapping", "default"), [({1: 1000}, -1), ({1: 0}, 1000)])
+@pytest.mark.parametrize(
+    ("mapping", "default"), [({1: 1000}, -1), ({1: 0}, 1000), ({1: 0}, nw.col("b"))]
+)
 def test_replace_strict_used_value_out_of_return_dtype_range(
     constructor: Constructor,
     request: pytest.FixtureRequest,
     mapping: dict[int, int],
-    default: int,
+    default: Any,
 ) -> None:
     xfail_if_pyspark_connect(constructor, request)
 
@@ -366,9 +368,13 @@ def test_replace_strict_used_value_out_of_return_dtype_range(
     ):
         request.applymarker(pytest.mark.xfail(reason="Spark<4 (ANSI off) returns null"))
 
-    df = nw.from_native(constructor({"a": [1, 3]}))
-    if type(df._compliant_frame).__module__.startswith("narwhals._dask"):
-        # NumPy `astype` wraps the values around instead of raising.
+    # The null `b` that row 4 takes means the result can't be cast back to an int.
+    df = nw.from_native(constructor({"a": [1, 3, 4], "b": [None, 1000, None]}))
+    if type(df._compliant_frame).__module__.startswith("narwhals._dask") and isinstance(
+        default, int
+    ):
+        # NumPy `astype` wraps the values around instead of raising (with the null
+        # `b`, it raises on casting the NaN instead).
         request.applymarker(
             pytest.mark.xfail(
                 reason="Fixed in the narwhals-dask plugin only, the built-in backend is frozen"
