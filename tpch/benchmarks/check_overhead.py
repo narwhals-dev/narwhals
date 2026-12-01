@@ -55,8 +55,11 @@ def main() -> int:
     ]
     for unit in comparison["units"]:
         query = unit["workload"]["parameters"]["query"]
-        effect = unit["effect"]["value"]
         verdict = unit["verdict"]
+        if "effect" not in unit:
+            problems.append(f"q{query}: {verdict} ({unit.get('reason', 'no effect')})")
+            continue
+        effect = unit["effect"]["value"]
         sys.stdout.write(
             f"q{query}: pandas via Narwhals {effect:+.1%} vs native pandas "
             f"(noise {unit['details']['noise']:.1%}, {verdict})\n"
