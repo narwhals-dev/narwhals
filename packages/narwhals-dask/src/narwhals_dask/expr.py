@@ -99,7 +99,15 @@ def _cast_bool_strict(series: pd.Series, dtype: ExtensionDtype) -> pd.Series:
     ):
         msg = "`replace_strict` can't cast strings in use to Boolean."
         raise InvalidOperationError(msg)
-    return series.astype(dtype)
+    # Nullable bools reject numbers other than 0 and 1, and bools mixed with numbers
+    # (on pandas<3.2): go through numbers, then compare them to 0.
+    numbers = pd.Series(
+        series.to_numpy(dtype=object, na_value=float("nan")).astype("float64"),
+        dtype="Float64",
+        index=series.index,
+        name=series.name,
+    )
+    return (numbers != 0).astype(dtype)
 
 
 class DaskExpr(CompliantExpr["DaskLazyFrame", "dx.Series"]):  # pyright: ignore[reportInvalidTypeArguments]
