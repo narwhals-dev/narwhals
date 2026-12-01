@@ -170,9 +170,13 @@ def set_index(
 
     We can set `copy` / `inplace` based on implementation/version.
     """
-    if isinstance(index, implementation.to_native_namespace().Index) and (
-        expected_len := len(index)
-    ) != (actual_len := len(obj)):
+    ns = implementation.to_native_namespace()
+    if isinstance(index, list) and index and all(map(is_pandas_like_series, index)):
+        # As in `DataFrame.set_index`: one array gives a flat index, several a MultiIndex.
+        index = index[0] if len(index) == 1 else ns.MultiIndex.from_arrays(index)
+    if isinstance(index, ns.Index) and (expected_len := len(index)) != (
+        actual_len := len(obj)
+    ):
         msg = f"Expected object of length {expected_len}, got length: {actual_len}"
         raise ShapeError(msg)
     if implementation is Implementation.CUDF:

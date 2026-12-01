@@ -126,6 +126,8 @@ def test_maybe_set_index_polars_column_names(
     ("narwhals_index", "pandas_index"),
     [
         (nw.from_native(pd.Series([1, 2, 0]), series_only=True), pd.Series([1, 2, 0])),
+        # A one-element list gives a flat index, as in `DataFrame.set_index`.
+        ([nw.from_native(pd.Series([1, 2, 0]), series_only=True)], pd.Series([1, 2, 0])),
         (
             [
                 nw.from_native(pd.Series([0, 1, 2]), series_only=True),
@@ -151,14 +153,6 @@ def test_maybe_set_index_pandas_direct_index(
         assert isinstance(result, nw.DataFrame)
         expected = native_df_or_series.set_axis(pandas_index, axis=0)
         assert_frame_equal(nw.to_native(result), expected)
-
-
-def test_maybe_set_index_pandas_dataframe_singleton_list() -> None:
-    df = nw.from_native(pd.DataFrame({"a": [1, 2, 3]}))
-    index = nw.from_native(pd.Series([1, 2, 0]), series_only=True)
-    result = nw.to_native(nw.maybe_set_index(df, index=[index]))
-    assert not isinstance(result.index, pd.MultiIndex)
-    assert_frame_equal(result, nw.to_native(nw.maybe_set_index(df, index=index)))
 
 
 @pytest.mark.parametrize(
