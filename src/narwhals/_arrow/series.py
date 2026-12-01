@@ -873,10 +873,15 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
                 raise InvalidOperationError(msg)
         else:
             result_native, default_native = extract_native(result, default)
-            if native_dtype is not None:
-                # Without the cast, `if_else` returns the supertype (Int8, Int64 -> Int64).
-                # Null out the rows that keep a replacement first, so only the default
-                # values in use must fit.
+            # Uncast, `if_else` promotes to the supertype (Int8, Int64 -> Int64).
+            # Only the defaults in use must fit, so unused ones are never cast.
+            if native_dtype is not None and isinstance(default_native, pa.Scalar):
+                default_native = (
+                    lit(None, native_dtype)
+                    if pc.all(was_matched, min_count=0).as_py()
+                    else default_native.cast(native_dtype)
+                )
+            elif native_dtype is not None:
                 default_native = pc.if_else(was_matched, None, default_native).cast(
                     native_dtype
                 )
