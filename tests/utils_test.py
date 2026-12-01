@@ -153,6 +153,14 @@ def test_maybe_set_index_pandas_direct_index(
         assert_frame_equal(nw.to_native(result), expected)
 
 
+def test_maybe_set_index_pandas_dataframe_singleton_list() -> None:
+    df = nw.from_native(pd.DataFrame({"a": [1, 2, 3]}))
+    index = nw.from_native(pd.Series([1, 2, 0]), series_only=True)
+    result = nw.to_native(nw.maybe_set_index(df, index=[index]))
+    assert not isinstance(result.index, pd.MultiIndex)
+    assert_frame_equal(result, nw.to_native(nw.maybe_set_index(df, index=index)))
+
+
 @pytest.mark.parametrize(
     "index",
     [
