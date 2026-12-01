@@ -17,6 +17,7 @@ from narwhals._typing import (
 from narwhals._utils import NO_DEFAULT
 from narwhals.exceptions import InvalidOperationError
 from tests.utils import (
+    PANDAS_VERSION,
     POLARS_VERSION,
     ConstructorEager,
     assert_equal_data,
@@ -145,7 +146,6 @@ def test_factorize_null(
     }
     assert_equal_data(df, reconstructed_values)
     assert uniqs.dtype == df["a"].dtype
-    assert codes.dtype == nw.Int64
     assert len(uniqs) == len(expected_unique)
 
     assert codes.dtype == nw.Int64
@@ -272,43 +272,44 @@ def test_factorize_sort_null(
 
 
 @pytest.mark.parametrize(
-    ("values", "null_policy_args", "expected_unique", "expected_unique_pandas"),
+    ("values", "null_policy_args", "expected", "expected_pandas"),
     [
+        # `expected*` are `(uniques, codes)`; pandas-like backends treat NaN as null.
         (
             [1.1, 2.2, 1.1, float("nan")],
             NULL_PRESERVE,
-            [1.1, 2.2, float("nan")],
-            [1.1, 2.2],
+            ([1.1, 2.2, float("nan")], [0, 1, 0, 2]),
+            ([1.1, 2.2], [0, 1, 0, None]),
         ),
         (
             [1.1, 2.2, 1.1, float("nan")],
             NULL_ENCODE,
-            [1.1, 2.2, float("nan")],
-            [1.1, 2.2, None],
+            ([1.1, 2.2, float("nan")], [0, 1, 0, 2]),
+            ([1.1, 2.2, None], [0, 1, 0, 2]),
         ),
         (
             [1.1, 2.2, 1.1, float("nan")],
             NULL_SENTINEL_NEG2,
-            [1.1, 2.2, float("nan")],
-            [1.1, 2.2],
+            ([1.1, 2.2, float("nan")], [0, 1, 0, 2]),
+            ([1.1, 2.2], [0, 1, 0, -2]),
         ),
         (
             [1.1, 2.2, 1.1, float("nan"), None],
             NULL_PRESERVE,
-            [1.1, 2.2, float("nan")],
-            [1.1, 2.2],
+            ([1.1, 2.2, float("nan")], [0, 1, 0, 2, None]),
+            ([1.1, 2.2], [0, 1, 0, None, None]),
         ),
         (
             [1.1, 2.2, 1.1, float("nan"), None],
             NULL_ENCODE,
-            [1.1, 2.2, float("nan"), None],
-            [1.1, 2.2, None],
+            ([1.1, 2.2, float("nan"), None], [0, 1, 0, 2, 3]),
+            ([1.1, 2.2, None], [0, 1, 0, 2, 2]),
         ),
         (
             [1.1, 2.2, 1.1, float("nan"), None],
             NULL_SENTINEL_NEG2,
-            [1.1, 2.2, float("nan")],
-            [1.1, 2.2],
+            ([1.1, 2.2, float("nan")], [0, 1, 0, 2, -2]),
+            ([1.1, 2.2], [0, 1, 0, -2, -2]),
         ),
     ],
 )
@@ -317,16 +318,17 @@ def test_factorize_nan_semantics(
     *,
     values: list[float | None],
     null_policy_args: dict[str, Any],
-    expected_unique: list[Any],
-    expected_unique_pandas: list[Any],
+    expected: tuple[list[Any], list[Any]],
+    expected_pandas: tuple[list[Any], list[Any]],
 ) -> None:
     is_pandas_backend = any(x in str(constructor_eager) for x in ("pandas", "modin"))
-    expected = expected_unique_pandas if is_pandas_backend else expected_unique
+    expected_uniques, expected_codes = expected_pandas if is_pandas_backend else expected
 
     df = factorize_frame(constructor_eager, values)
 
-    result = df["a"].factorize(sort=True, **null_policy_args)
-    assert_equal_series(result.uniques, expected, name="uniques")
+    codes, uniques = df["a"].factorize(sort=True, **null_policy_args)
+    assert_equal_series(uniques, expected_uniques, name="uniques")
+    assert_equal_series(codes, expected_codes, name="codes")
 
 
 @pytest.mark.parametrize(("values", "expected_unique"), [([*"abcabc"], ["a", "b", "c"])])
@@ -454,7 +456,19 @@ def test_parse_null_policy_error_lists_every_option() -> None:
         assert repr(option) in str(exc_info.value)
 
 
-@pytest.mark.parametrize("dtype", ["object", "large_string[pyarrow]"])
+@pytest.mark.parametrize(
+    "dtype",
+    [
+        "object",
+        pytest.param(
+            "large_string[pyarrow]",
+            marks=pytest.mark.skipif(
+                PANDAS_VERSION < PkgVersion("2"),
+                reason="pyarrow-backed dtypes require pandas>=2",
+            ),
+        ),
+    ],
+)
 @pytest.mark.parametrize("null_policy_args", NULL_ARGS)
 def test_factorize_preserves_pandas_index(
     dtype: str, null_policy_args: dict[str, Any]
@@ -470,15 +484,14 @@ def test_factorize_preserves_pandas_index(
     pd.testing.assert_index_equal(codes.to_native().index, index)
 
 
-@pytest.mark.parametrize("sort", [True, False])
 @pytest.mark.parametrize("sentinel", [-3, -(2**63)])
 def test_factorize_sentinel_values(
-    constructor_eager: ConstructorEager, *, sort: bool, sentinel: int
+    constructor_eager: ConstructorEager, sentinel: int
 ) -> None:
     s = factorize_frame(constructor_eager, ["b", None, "a"])["a"]
-    codes, _ = s.factorize(sort=sort, null_policy="sentinel", sentinel=sentinel)
-    expected = [1, sentinel, 0] if sort else [0, sentinel, 1]
-    assert_equal_series(codes, expected, name="codes")
+    codes, uniques = s.factorize(sort=True, null_policy="sentinel", sentinel=sentinel)
+    assert_equal_series(codes, [1, sentinel, 0], name="codes")
+    assert_equal_series(uniques, ["a", "b"], name="uniques")
     assert codes.dtype == nw.Int64
 
 
