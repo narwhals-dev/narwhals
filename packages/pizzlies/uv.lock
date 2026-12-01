@@ -721,7 +721,7 @@ docs = [
     { name = "narwhals", extras = ["duckdb", "pyarrow", "polars", "sql", "sqlframe"] },
     { name = "pandas", specifier = ">=1.3.4" },
     { name = "ruff" },
-    { name = "zensical", specifier = ">=0.0.38" },
+    { name = "zensical", specifier = ">=0.0.40" },
 ]
 extreme-minimum-versions = [
     { name = "covdefaults" },
@@ -804,7 +804,7 @@ local-dev = [
     { name = "pytest-xdist" },
     { name = "ruff" },
     { name = "test-plugin", editable = "../test-plugin" },
-    { name = "zensical", specifier = ">=0.0.38" },
+    { name = "zensical", specifier = ">=0.0.40" },
 ]
 min-pyspark-version = [
     { name = "covdefaults" },
