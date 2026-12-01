@@ -19,7 +19,7 @@ class SeriesMapNamespace(Generic[SeriesT]):
         count towards the total.
         The result has dtype `UInt32`. Supported on PyArrow, Polars 2.0 or newer,
         pandas, and Modin. On pandas and Modin, this requires a PyArrow-backed
-        `Map` Series and pandas 2.2 or newer.
+        `Map` Series and pandas 2.1 or newer.
 
         Use `Expr.map.len()` with a lazy frame on DuckDB and Ibis with DuckDB.
         The lazy expression also supports PySpark, Spark Connect, and SQLFrame

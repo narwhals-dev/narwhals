@@ -35,13 +35,14 @@ def map_frame(
     if include_row_id:
         columns["row_id"] = list(range(len(data)))
     name = str(constructor)
+    is_pandas_like = "pandas" in name or "modin" in name
     if any(backend in name for backend in ("dask", "cudf")):
         request.applymarker(pytest.mark.xfail(reason="no native Map dtype"))
         return constructor(columns)
     if "polars" in name and POLARS_VERSION < PkgVersion("2"):  # pragma: no cover
         pytest.skip(reason="native Map dtype requires Polars 2.0.0")
-    if "pandas" in name and PANDAS_VERSION < PkgVersion("2.2"):  # pragma: no cover
-        pytest.skip(reason="pandas too old for pyarrow types")
+    if is_pandas_like and PANDAS_VERSION < PkgVersion("2.1"):  # pragma: no cover
+        pytest.skip(reason="map namespace requires pandas 2.1 or newer")
     if "sqlframe" in name or "pyspark" in name:
         # Spark infers `MapType` from dicts, but can't read Arrow maps.
         return constructor(columns)
@@ -49,7 +50,7 @@ def map_frame(
     key_type = pa.int64() if data is int_data else pa.string()
     map_type = pa.map_(key_type, pa.int64() if value_type is None else value_type)
     table = pa.table({**columns, "a": pa.array(data, type=map_type)})
-    if "pandas" in name or "modin" in name:
+    if is_pandas_like:
         pd = pytest.importorskip("pandas")
         df = table.to_pandas(types_mapper=pd.ArrowDtype)
         if "modin" in name:

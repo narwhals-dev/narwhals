@@ -24,7 +24,7 @@ class ExprMapNamespace(Generic[ExprT]):
         PySpark, Spark Connect, and SQLFrame with DuckDB support this operation on
         lazy frames and return `Int32`. DuckDB, Ibis with DuckDB, PyArrow, Polars
         2.0 or newer, pandas, and Modin return `UInt32`. On pandas and Modin, this
-        requires a PyArrow-backed `Map` column and pandas 2.2 or newer.
+        requires a PyArrow-backed `Map` column and pandas 2.1 or newer.
 
         Examples:
             >>> import pyarrow as pa

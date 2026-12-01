@@ -8,7 +8,7 @@ from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 from tests.expr_and_series.map.get_test import map_frame
-from tests.utils import POLARS_VERSION, assert_equal_data
+from tests.utils import PANDAS_VERSION, POLARS_VERSION, assert_equal_data
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -141,7 +141,7 @@ def test_len_arrow_zero_chunks() -> None:
 def pandas_like_map_frame(
     request: pytest.FixtureRequest, constructor_pandas_like: ConstructorPandasLike
 ) -> pd.DataFrame:
-    pytest.importorskip("pandas", minversion="2.2")
+    pytest.importorskip("pandas", minversion="2.1")
     import pandas as pd
 
     maps = [[("x", 1), ("x", 2)], [("x", None)], [], None]
@@ -176,21 +176,28 @@ def test_len_pandas_non_pyarrow() -> None:
         series.map.len()
 
 
-def test_len_pandas_unsupported_version(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.skipif(
+    not PkgVersion("2.0") <= PANDAS_VERSION < PkgVersion("2.1"),
+    reason="exercises the map namespace version check on pandas 2.0",
+)
+def test_map_pandas_unsupported_version() -> None:  # pragma: no cover - Old pandas CI.
     pd = pytest.importorskip("pandas", minversion="2.0")
     pa = pytest.importorskip("pyarrow")
-    monkeypatch.setattr("narwhals._pandas_like.series_map.PANDAS_VERSION", (2, 1, 4))
 
     maps = pa.array([[("x", 1)]], type=pa.map_(pa.string(), pa.int64()))
     native = pd.Series(maps, dtype=pd.ArrowDtype(maps.type), name="a")
     series = nw.from_native(native, series_only=True)
     frame = nw.from_native(native.to_frame())
-    msg = re.escape("`map.len()` requires pandas 2.2 or newer.")
+    msg = r"`map` namespace is only supported for 'pandas>=2\.1'"
 
     with pytest.raises(NotImplementedError, match=msg):
         series.map.len()
     with pytest.raises(NotImplementedError, match=msg):
+        series.map.get("x")
+    with pytest.raises(NotImplementedError, match=msg):
         frame.select(nw.col("a").map.len())
+    with pytest.raises(NotImplementedError, match=msg):
+        frame.select(nw.col("a").map.get("x"))
 
 
 @pytest.mark.skipif(
