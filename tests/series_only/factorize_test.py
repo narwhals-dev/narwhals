@@ -1,14 +1,15 @@
 from __future__ import annotations
 
 import math
-from datetime import date, datetime
-from typing import Any
+from datetime import date, datetime, timezone
+from typing import TYPE_CHECKING, Any, get_args
 
 import pytest
 from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 from narwhals.exceptions import InvalidOperationError
+from narwhals.typing import NullPolicy
 from tests.utils import (
     PANDAS_VERSION,
     POLARS_VERSION,
@@ -17,8 +18,13 @@ from tests.utils import (
     assert_equal_series,
 )
 
+if TYPE_CHECKING:
+    from narwhals.dtypes import DType
 
-def factorize_frame(constructor: ConstructorEager, values: Any) -> nw.DataFrame[Any]:
+NULL_POLICIES = get_args(NullPolicy)
+
+
+def make_series(constructor: ConstructorEager, values: Any) -> nw.Series[Any]:
     if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.0.0"):
         pytest.skip(reason="replace_strict only available after 1.0")
     if (
@@ -30,17 +36,30 @@ def factorize_frame(constructor: ConstructorEager, values: Any) -> nw.DataFrame[
 
         # pandas would otherwise infer `object` for an all-None column
         values = pd.Series(values, dtype=float)
-    return nw.from_native(constructor({"a": values}), eager_only=True)
+    return nw.from_native(constructor({"a": values}), eager_only=True)["a"]
 
 
-NULL_ARGS = [
-    NULL_PRESERVE := {"null_policy": "preserve"},
-    NULL_ENCODE := {"null_policy": "encode"},
-]
+def assert_encoded_invariants(series: nw.Series[Any], encoded: nw.Encoded) -> None:
+    codes, uniques = encoded
+    assert codes.name == "codes"
+    assert uniques.name == "uniques"
+    assert codes.dtype == nw.Int64
+    assert uniques.dtype == series.dtype
+    assert len(codes) == len(series)
+
+    assert (codes.drop_nulls() >= 0).all()
+    decoded = [
+        None if is_null else uniques[code]
+        for code, is_null in zip(codes, codes.is_null(), strict=True)
+    ]
+    assert_equal_data(series.to_frame(), {"a": decoded})
+
+    assert_equal_series(uniques, [*encoded.mapping.keys()], name="uniques")
+    assert [*encoded.mapping.values()] == [*range(len(uniques))]
 
 
 @pytest.mark.parametrize(
-    ("values", "expected_unique"),
+    ("values", "expected_uniques"),
     [
         ([], []),
         ([*"abcabc"], ["a", "b", "c"]),
@@ -56,184 +75,145 @@ NULL_ARGS = [
         ),
     ],
 )
-@pytest.mark.parametrize("null_policy_args", NULL_ARGS)
+@pytest.mark.parametrize("null_policy", NULL_POLICIES)
 def test_factorize_nonnull(
     constructor_eager: ConstructorEager,
     *,
     values: list[Any],
-    null_policy_args: dict[str, Any],
-    expected_unique: list[Any],
+    null_policy: NullPolicy,
+    expected_uniques: list[Any],
 ) -> None:
-    df = factorize_frame(constructor_eager, values)
-    encoded_result = df["a"].factorize(**null_policy_args)
-    codes, uniqs = encoded_result
-
-    reconstructed_values = {"a": [uniqs[i] if i >= 0 else None for i in codes]}
-    assert_equal_data(df, reconstructed_values)
-    assert uniqs.dtype == df["a"].dtype
-    assert len(uniqs) == len(expected_unique)
-
-    assert codes.dtype == nw.Int64
-    assert len(codes) == len(values)
-
-    assert (codes >= 0).all()
-    assert codes.name == "codes"
-    assert uniqs.name == "uniques"
-
-    assert_equal_series(
-        encoded_result.uniques, [*encoded_result.mapping.keys()], name=uniqs.name
-    )
-    assert [*encoded_result.mapping.values()] == [*range(len(encoded_result.uniques))]
+    series = make_series(constructor_eager, values)
+    encoded = series.factorize(null_policy=null_policy)
+    assert_encoded_invariants(series, encoded)
+    assert_equal_series(encoded.uniques, expected_uniques, name="uniques")
 
 
 @pytest.mark.parametrize(
-    ("values", "null_policy_args", "expected_unique"),
+    ("values", "null_policy", "expected_uniques"),
     [
-        ([None], NULL_PRESERVE, []),
-        ([None], NULL_ENCODE, [None]),
-        ([*"abcabc", None], NULL_PRESERVE, ["a", "b", "c"]),
-        ([*"abcabc", None], NULL_ENCODE, ["a", "b", "c", None]),
-        ([1, 2, 3, 2, None], NULL_PRESERVE, [1, 2, 3]),
-        ([1, 2, 3, 2, None], NULL_ENCODE, [1, 2, 3, None]),
-        ([1.1, 2.2, 3.3, 2.2, None], NULL_PRESERVE, [1.1, 2.2, 3.3]),
-        ([1.1, 2.2, 3.3, 2.2, None], NULL_ENCODE, [1.1, 2.2, 3.3, None]),
-        ([None, None], NULL_PRESERVE, []),
-        ([None, None], NULL_ENCODE, [None]),
-        ([*"abcabc", None, None], NULL_PRESERVE, ["a", "b", "c"]),
-        ([*"abcabc", None, None], NULL_ENCODE, ["a", "b", "c", None]),
-        ([1, 2, 3, 2, None, None], NULL_PRESERVE, [1, 2, 3]),
-        ([1, 2, 3, 2, None, None], NULL_ENCODE, [1, 2, 3, None]),
-        ([1.1, 2.2, 3.3, 2.2, None, None], NULL_PRESERVE, [1.1, 2.2, 3.3]),
-        ([1.1, 2.2, 3.3, 2.2, None, None], NULL_ENCODE, [1.1, 2.2, 3.3, None]),
+        ([None, None], "preserve", []),
+        ([None, None], "encode", [None]),
+        ([*"abcabc", None, None], "preserve", ["a", "b", "c"]),
+        ([*"abcabc", None, None], "encode", ["a", "b", "c", None]),
+        ([1, 2, 3, 2, None, None], "preserve", [1, 2, 3]),
+        ([1, 2, 3, 2, None, None], "encode", [1, 2, 3, None]),
+        ([1.1, 2.2, 3.3, 2.2, None, None], "preserve", [1.1, 2.2, 3.3]),
+        ([1.1, 2.2, 3.3, 2.2, None, None], "encode", [1.1, 2.2, 3.3, None]),
     ],
 )
 def test_factorize_null(
     constructor_eager: ConstructorEager,
     *,
     values: list[Any],
-    null_policy_args: dict[str, Any],
-    expected_unique: list[Any],
+    null_policy: NullPolicy,
+    expected_uniques: list[Any],
 ) -> None:
-    df = factorize_frame(constructor_eager, values)
-    encoded_result = df["a"].factorize(**null_policy_args)
-    codes, uniqs = encoded_result
-
-    reconstructed_values = {
-        "a": [
-            uniqs[i] if (not is_null and i >= 0) else None
-            for i, is_null in zip(codes, codes.is_null(), strict=True)
-        ]
-    }
-    assert_equal_data(df, reconstructed_values)
-    assert uniqs.dtype == df["a"].dtype
-    assert len(uniqs) == len(expected_unique)
-
-    assert codes.dtype == nw.Int64
-    assert len(codes) == len(values)
-
-    assert codes.name == "codes"
-    assert uniqs.name == "uniques"
-
-    assert_equal_series(
-        encoded_result.uniques, [*encoded_result.mapping.keys()], name=uniqs.name
-    )
-    assert [*encoded_result.mapping.values()] == [*range(len(encoded_result.uniques))]
+    series = make_series(constructor_eager, values)
+    encoded = series.factorize(null_policy=null_policy)
+    assert_encoded_invariants(series, encoded)
+    assert_equal_series(encoded.uniques, expected_uniques, name="uniques")
 
 
 @pytest.mark.parametrize(
-    ("values", "expected_uniqs", "expected_codes"),
+    ("null_policy", "expected_codes", "expected_codes_pandas_lt_1_5"),
+    [
+        ("preserve", [0, None, 1, 2, 0], [0, None, 1, 2, 0]),
+        ("encode", [0, 1, 2, 3, 0], [0, 3, 1, 2, 0]),
+    ],
+)
+def test_factorize_unsorted_is_first_appearance(
+    constructor_eager: ConstructorEager,
+    *,
+    null_policy: NullPolicy,
+    expected_codes: list[int | None],
+    expected_codes_pandas_lt_1_5: list[int | None],
+) -> None:
+    series = make_series(constructor_eager, ["c", None, "a", "b", "c"])
+    expected = expected_codes
+    if "pandas" in str(constructor_eager) and PANDAS_VERSION < PkgVersion("1.5"):
+        expected = expected_codes_pandas_lt_1_5
+    encoded = series.factorize(null_policy=null_policy)
+    assert_encoded_invariants(series, encoded)
+    assert_equal_series(encoded.codes, expected, name="codes")
+
+
+@pytest.mark.parametrize(
+    ("values", "expected_uniques", "expected_codes"),
     [
         ([], [], []),
-        ([*"abcabc"], ["a", "b", "c"], [0, 1, 2, 0, 1, 2]),
-        ([1, 2, 3, 2], [1, 2, 3], [0, 1, 2, 1]),
-        ([1.1, 2.2, 3.3, 2.2], [1.1, 2.2, 3.3], [0, 1, 2, 1]),
         ([*"cabca"], ["a", "b", "c"], [2, 0, 1, 2, 0]),
         ([3, 1, 2, 1], [1, 2, 3], [2, 0, 1, 0]),
         ([3.3, 1.1, 2.2, 1.1], [1.1, 2.2, 3.3], [2, 0, 1, 0]),
     ],
 )
-@pytest.mark.parametrize("null_policy_args", NULL_ARGS)
+@pytest.mark.parametrize("null_policy", NULL_POLICIES)
 def test_factorize_sort_nonnull(
     constructor_eager: ConstructorEager,
     *,
     values: list[Any],
-    null_policy_args: dict[str, Any],
-    expected_uniqs: list[Any],
+    null_policy: NullPolicy,
+    expected_uniques: list[Any],
     expected_codes: list[int],
 ) -> None:
-    df = factorize_frame(constructor_eager, values)
-    codes, uniqs = df["a"].factorize(sort=True, **null_policy_args)
-
-    assert_equal_series(uniqs, expected_uniqs, name="uniques")
-    assert_equal_series(codes, expected_codes, name="codes")
-    assert codes.dtype == nw.Int64
+    series = make_series(constructor_eager, values)
+    encoded = series.factorize(sort=True, null_policy=null_policy)
+    assert_encoded_invariants(series, encoded)
+    assert_equal_series(encoded.uniques, expected_uniques, name="uniques")
+    assert_equal_series(encoded.codes, expected_codes, name="codes")
 
 
 @pytest.mark.parametrize(
-    ("values", "null_policy_args", "expected_uniqs", "expected_codes"),
+    ("values", "null_policy", "expected_uniques", "expected_codes"),
     [
-        ([None], NULL_PRESERVE, [], [None]),
-        ([None], NULL_ENCODE, [None], [0]),
-        ([*"abcabc", None], NULL_PRESERVE, [*"abc"], [0, 1, 2, 0, 1, 2, None]),
-        ([*"abcabc", None], NULL_ENCODE, [*"abc", None], [0, 1, 2, 0, 1, 2, 3]),
-        ([10, 11, 12, None], NULL_PRESERVE, [10, 11, 12], [0, 1, 2, None]),
-        ([10, 11, 12, None], NULL_ENCODE, [10, 11, 12, None], [0, 1, 2, 3]),
-        ([12, None, 10, 11], NULL_PRESERVE, [10, 11, 12], [2, None, 0, 1]),
-        ([12, None, 10, 11], NULL_ENCODE, [10, 11, 12, None], [2, 3, 0, 1]),
-        ([None, None], NULL_PRESERVE, [], [None, None]),
-        ([None, None], NULL_ENCODE, [None], [0, 0]),
-        (
-            [*"abcabc", None, None],
-            NULL_PRESERVE,
-            [*"abc"],
-            [0, 1, 2, 0, 1, 2, None, None],
-        ),
-        ([*"abcabc", None, None], NULL_ENCODE, [*"abc", None], [0, 1, 2, 0, 1, 2, 3, 3]),
-        ([10, 11, 12, None, None], NULL_PRESERVE, [10, 11, 12], [0, 1, 2, None, None]),
-        ([10, 11, 12, None, None], NULL_ENCODE, [10, 11, 12, None], [0, 1, 2, 3, 3]),
+        ([None, None], "preserve", [], [None, None]),
+        ([None, None], "encode", [None], [0, 0]),
+        (["b", None, "a", None], "preserve", ["a", "b"], [1, None, 0, None]),
+        (["b", None, "a", None], "encode", ["a", "b", None], [1, 2, 0, 2]),
+        ([12, None, 10, 11], "preserve", [10, 11, 12], [2, None, 0, 1]),
+        ([12, None, 10, 11], "encode", [10, 11, 12, None], [2, 3, 0, 1]),
     ],
 )
 def test_factorize_sort_null(
     constructor_eager: ConstructorEager,
     *,
     values: list[Any],
-    null_policy_args: dict[str, Any],
-    expected_uniqs: list[Any],
-    expected_codes: list[int],
+    null_policy: NullPolicy,
+    expected_uniques: list[Any],
+    expected_codes: list[int | None],
 ) -> None:
-    df = factorize_frame(constructor_eager, values)
-    codes, uniqs = df["a"].factorize(sort=True, **null_policy_args)
-
-    assert_equal_series(uniqs, expected_uniqs, name="uniques")
-    assert_equal_series(codes, expected_codes, name="codes")
-    assert codes.dtype == nw.Int64
+    series = make_series(constructor_eager, values)
+    encoded = series.factorize(sort=True, null_policy=null_policy)
+    assert_encoded_invariants(series, encoded)
+    assert_equal_series(encoded.uniques, expected_uniques, name="uniques")
+    assert_equal_series(encoded.codes, expected_codes, name="codes")
 
 
 @pytest.mark.parametrize(
-    ("values", "null_policy_args", "expected", "expected_pandas"),
+    ("values", "null_policy", "expected", "expected_pandas"),
     [
         # `expected*` are `(uniques, codes)`; pandas-like backends treat NaN as null.
         (
             [1.1, 2.2, 1.1, float("nan")],
-            NULL_PRESERVE,
+            "preserve",
             ([1.1, 2.2, float("nan")], [0, 1, 0, 2]),
             ([1.1, 2.2], [0, 1, 0, None]),
         ),
         (
             [1.1, 2.2, 1.1, float("nan")],
-            NULL_ENCODE,
+            "encode",
             ([1.1, 2.2, float("nan")], [0, 1, 0, 2]),
             ([1.1, 2.2, None], [0, 1, 0, 2]),
         ),
         (
             [1.1, 2.2, 1.1, float("nan"), None],
-            NULL_PRESERVE,
+            "preserve",
             ([1.1, 2.2, float("nan")], [0, 1, 0, 2, None]),
             ([1.1, 2.2], [0, 1, 0, None, None]),
         ),
         (
             [1.1, 2.2, 1.1, float("nan"), None],
-            NULL_ENCODE,
+            "encode",
             ([1.1, 2.2, float("nan"), None], [0, 1, 0, 2, 3]),
             ([1.1, 2.2, None], [0, 1, 0, 2, 2]),
         ),
@@ -243,16 +223,15 @@ def test_factorize_nan_semantics(
     constructor_eager: ConstructorEager,
     *,
     values: list[float | None],
-    null_policy_args: dict[str, Any],
+    null_policy: NullPolicy,
     expected: tuple[list[Any], list[Any]],
     expected_pandas: tuple[list[Any], list[Any]],
 ) -> None:
     is_pandas_backend = any(x in str(constructor_eager) for x in ("pandas", "modin"))
     expected_uniques, expected_codes = expected_pandas if is_pandas_backend else expected
 
-    df = factorize_frame(constructor_eager, values)
-
-    codes, uniques = df["a"].factorize(sort=True, **null_policy_args)
+    series = make_series(constructor_eager, values)
+    codes, uniques = series.factorize(sort=True, null_policy=null_policy)
     assert_equal_series(uniques, expected_uniques, name="uniques")
     assert_equal_series(codes, expected_codes, name="codes")
 
@@ -265,44 +244,71 @@ def test_factorize_nan_semantics(
         assert uniques.is_nan().fill_null(value=False).to_list() == expected_nan
 
 
-@pytest.mark.parametrize(("values", "expected_unique"), [([*"abcabc"], ["a", "b", "c"])])
-@pytest.mark.parametrize("null_policy_args", NULL_ARGS)
+@pytest.mark.parametrize("sort", [True, False])
+@pytest.mark.parametrize(
+    ("null_policy", "expected_n_uniques"), [("preserve", 2), ("encode", 3)]
+)
 def test_factorize_categoricals(
     constructor_eager: ConstructorEager,
     *,
-    values: list[Any],
-    expected_unique: list[Any],
-    null_policy_args: dict[str, Any],
+    sort: bool,
+    null_policy: NullPolicy,
+    expected_n_uniques: int,
 ) -> None:
-    native_values: Any = values
+    # The null comes last, so it is the last unique whether or not `sort` is set.
+    values: Any = ["b", "a", "b", None]
     if "pyarrow_table" in str(constructor_eager):
         import pyarrow as pa
         import pyarrow.compute as pc
 
-        native_values = pc.dictionary_encode(pa.array(values))
+        values = pc.dictionary_encode(pa.array(values))
 
-    df = factorize_frame(constructor_eager, native_values).select(
-        nw.col("a").cast(nw.Categorical)
-    )
-    encoded_result = df["a"].factorize(**null_policy_args)
-    codes, uniqs = encoded_result
+    series = make_series(constructor_eager, values).cast(nw.Categorical)
+    encoded = series.factorize(sort=sort, null_policy=null_policy)
+    assert_encoded_invariants(series, encoded)
+    expected_is_null = [False, False, True][:expected_n_uniques]
+    assert encoded.uniques.is_null().to_list() == expected_is_null
 
-    reconstructed_values = {"a": [uniqs[i] if i >= 0 else None for i in codes]}
-    assert_equal_data(df, reconstructed_values)
-    assert uniqs.dtype == nw.Categorical
-    assert len(uniqs) == len(expected_unique)
 
-    assert codes.dtype == nw.Int64
-    assert len(codes) == len(values)
+@pytest.mark.parametrize(
+    "dtype", [nw.Int8(), nw.Int32(), nw.UInt8(), nw.Float32(), nw.Boolean()]
+)
+def test_factorize_keeps_narrow_dtypes(
+    constructor_eager: ConstructorEager, dtype: DType
+) -> None:
+    series = make_series(constructor_eager, [1, 0, 1]).cast(dtype)
+    assert series.factorize().uniques.dtype == dtype
 
-    assert (codes >= 0).all()
-    assert codes.name == "codes"
-    assert uniqs.name == "uniques"
 
-    assert_equal_series(
-        encoded_result.uniques, [*encoded_result.mapping.keys()], name=uniqs.name
-    )
-    assert [*encoded_result.mapping.values()] == [*range(len(encoded_result.uniques))]
+def test_factorize_keeps_pandas_float16() -> None:
+    pytest.importorskip("pandas")
+    import pandas as pd
+
+    s = nw.from_native(pd.Series([1.0, 0.0], dtype="float16"), series_only=True)
+    assert s.factorize().uniques.to_native().dtype == "float16"
+
+
+def test_factorize_tz_aware_null(constructor_eager: ConstructorEager) -> None:
+    values = [
+        datetime(2021, 1, 1, tzinfo=timezone.utc),
+        None,
+        datetime(2020, 1, 1, tzinfo=timezone.utc),
+        datetime(2021, 1, 1, tzinfo=timezone.utc),
+    ]
+    series = make_series(constructor_eager, values)
+    expected = [0, 1, 2, 0]
+    if "pandas" in str(constructor_eager) and PANDAS_VERSION < PkgVersion("1.5"):
+        expected = [0, 2, 1, 0]
+    codes, uniques = series.factorize(null_policy="encode")
+    assert_equal_series(codes, expected, name="codes")
+    assert uniques.dtype == series.dtype
+    assert len(uniques) == 3
+
+
+def test_factorize_invalid_null_policy(constructor_eager: ConstructorEager) -> None:
+    series = make_series(constructor_eager, ["a"])
+    with pytest.raises(ValueError, match=r"'preserve', 'encode'.*found 'drop'"):
+        series.factorize(null_policy="drop")  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(
@@ -318,10 +324,8 @@ def test_factorize_categoricals(
         ),
     ],
 )
-@pytest.mark.parametrize("null_policy_args", NULL_ARGS)
-def test_factorize_preserves_pandas_index(
-    dtype: str, null_policy_args: dict[str, Any]
-) -> None:
+@pytest.mark.parametrize("null_policy", NULL_POLICIES)
+def test_factorize_preserves_pandas_index(dtype: str, null_policy: NullPolicy) -> None:
     pytest.importorskip("pandas")
     pytest.importorskip("pyarrow")
     import pandas as pd
@@ -329,17 +333,8 @@ def test_factorize_preserves_pandas_index(
     index = pd.Index([10, 20, 30, 40])
     native = pd.Series(["b", "a", "b", None], index=index, dtype=dtype)
     s = nw.from_native(native, series_only=True)
-    codes, _ = s.factorize(**null_policy_args)
+    codes, _ = s.factorize(null_policy=null_policy)
     pd.testing.assert_index_equal(codes.to_native().index, index)
-
-
-def test_factorize_invalid_null_policy() -> None:
-    pytest.importorskip("pyarrow")
-    import pyarrow as pa
-
-    s = nw.from_native(pa.chunked_array([["x", None, "z"]]), series_only=True)
-    with pytest.raises(ValueError, match="`null_policy` must be one of"):
-        s.factorize(null_policy="sentinel")  # type: ignore[arg-type]
 
 
 def test_factorize_nested_dtype_raises(constructor_eager: ConstructorEager) -> None:
@@ -353,7 +348,7 @@ def test_factorize_nested_dtype_raises(constructor_eager: ConstructorEager) -> N
 
 
 def test_encoded_is_namedtuple(constructor_eager: ConstructorEager) -> None:
-    s = factorize_frame(constructor_eager, ["b", "a", "b"])["a"]
+    s = make_series(constructor_eager, ["b", "a", "b"])
     result = s.factorize(sort=True)
     assert isinstance(result, tuple)
     assert isinstance(result, nw.Encoded)
