@@ -333,11 +333,14 @@ class PandasLikeGroupBy(
         See `ParseKeysGroupBy`.
         """
         new_names = chain.from_iterable(e.aliases for e in agg_exprs)
-        return (
-            self.compliant._with_native(df, validate_column_names=False)
-            .simple_select(*self._keys, *new_names)
-            .rename(dict(zip(self._keys, self._output_key_names, strict=False)))
-        )
+        result = self.compliant._with_native(df).simple_select(*self._keys, *new_names)
+        # Keys only need renaming when grouping by expressions; `rename` isn't free.
+        mapping = {
+            key: name
+            for key, name in zip(self._keys, self._output_key_names, strict=False)
+            if key != name
+        }
+        return result.rename(mapping) if mapping else result
 
     def _getitem_aggs(
         self, exprs: Iterable[AggExpr], grouped: NativeGroupBy, /
