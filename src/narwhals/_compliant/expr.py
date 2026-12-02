@@ -962,24 +962,27 @@ class LazyExpr(  # type: ignore[misc]
     cat: not_implemented = not_implemented()  # type: ignore[assignment]
 
 
-class _ExprNamespace(  # type: ignore[misc]
+class _ExprNamespace(
     _StoresCompliant[CompliantExprT_co], Protocol[CompliantExprT_co]
-):
-    _compliant_expr: CompliantExprT_co
-
-    @property
-    def compliant(self) -> CompliantExprT_co:
-        return self._compliant_expr
+): ...
 
 
 class EagerExprNamespace(_ExprNamespace[EagerExprT], Generic[EagerExprT]):
     def __init__(self, expr: EagerExprT, /) -> None:
         self._compliant_expr = expr
 
+    @property
+    def compliant(self) -> EagerExprT:
+        return self._compliant_expr
+
 
 class LazyExprNamespace(_ExprNamespace[LazyExprT], Generic[LazyExprT]):
     def __init__(self, expr: LazyExprT, /) -> None:
         self._compliant_expr = expr
+
+    @property
+    def compliant(self) -> LazyExprT:
+        return self._compliant_expr
 
 
 class EagerExprCatNamespace(
@@ -1106,7 +1109,7 @@ class EagerExprListNamespace(
         )
 
 
-class CompliantExprNameNamespace(  # type: ignore[misc]
+class CompliantExprNameNamespace(
     _ExprNamespace[CompliantExprT_co],
     NameNamespace[CompliantExprT_co],
     Protocol[CompliantExprT_co],
