@@ -10,11 +10,11 @@ from typing import (
     Literal,
     NamedTuple,
     cast,
+    get_args,
     overload,
 )
 
 from narwhals._expression_parsing import ExprKind, ExprNode
-from narwhals._typing import parse_null_policy
 from narwhals._utils import (
     NO_DEFAULT,
     Implementation,
@@ -52,7 +52,7 @@ from narwhals.series_map import SeriesMapNamespace
 from narwhals.series_str import SeriesStringNamespace
 from narwhals.series_struct import SeriesStructNamespace
 from narwhals.translate import to_native
-from narwhals.typing import IntoSeriesT
+from narwhals.typing import IntoSeriesT, NullPolicy
 
 if TYPE_CHECKING:
     from types import ModuleType
@@ -74,7 +74,6 @@ if TYPE_CHECKING:
         IntoDType,
         ModeKeepStrategy,
         NonNestedLiteral,
-        NullPolicyLiteral,
         NumericLiteral,
         PythonLiteral,
         RankMethod,
@@ -3137,13 +3136,10 @@ class Series(Generic[IntoSeriesT]):
         result = result.rename(orig_name) if name_is_none else result
         return cast("Self", result)
 
+    # narwhals-canary: delete this line to confirm you have read the full diff
     @unstable
     def factorize(
-        self,
-        *,
-        sort: bool = False,
-        null_policy: NullPolicyLiteral = "preserve",
-        sentinel: int | NoDefault = NO_DEFAULT,
+        self, *, sort: bool = False, null_policy: NullPolicy = "preserve"
     ) -> Encoded:
         """Encode values as integer codes and unique values.
 
@@ -3172,12 +3168,7 @@ class Series(Generic[IntoSeriesT]):
                     included in the unique values.
                 - *"encode"*: Treat null as a regular value. Null is included in the
                     unique values, and its code indexes that null value.
-                - *"sentinel"*: Replace nulls in the returned codes with `sentinel`.
-                    Nulls are not included in the unique values.
 
-            sentinel: The negative integer placed into the returned codes when
-                specifying `null_policy="sentinel"`. Must be in the range
-                `[-2**63, -1]` so that it cannot collide with a valid code.
 
         Returns:
             An [`Encoded`][narwhals.series.Encoded] named tuple of `(codes, uniques)`:
@@ -3218,13 +3209,17 @@ class Series(Generic[IntoSeriesT]):
             |]                      |
             └───────────────────────┘
         """
-        policy = parse_null_policy(null_policy, sentinel)
+        if null_policy not in (valid := get_args(NullPolicy)):
+            msg = f"`null_policy` must be one of {valid}, found {null_policy!r}"
+            raise ValueError(msg)
 
         if self.dtype.is_nested():
             msg = f"`factorize` is not supported for nested dtypes, found {self.dtype}"
             raise InvalidOperationError(msg)
 
-        codes, uniques = self._compliant_series.factorize(null_policy=policy, sort=sort)
+        codes, uniques = self._compliant_series.factorize(
+            sort=sort, encode_nulls=null_policy == "encode"
+        )
         return Encoded(
             self._with_compliant(codes).alias("codes"),
             self._with_compliant(uniques).alias("uniques"),

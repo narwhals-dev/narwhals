@@ -22,8 +22,6 @@ from narwhals._polars.utils import (
     native_get_categories,
     native_to_narwhals_dtype,
 )
-from narwhals._typing import Encode, Preserve, Sentinel
-from narwhals._typing_compat import assert_never
 from narwhals._utils import (
     NO_DEFAULT,
     Implementation,
@@ -46,7 +44,7 @@ if TYPE_CHECKING:
     from narwhals._polars.dataframe import Method, PolarsDataFrame
     from narwhals._polars.namespace import PolarsNamespace
     from narwhals._translate import IntoArrowSeries
-    from narwhals._typing import NoDefault, NullPolicy
+    from narwhals._typing import NoDefault
     from narwhals._utils import Version, _LimitedContext
     from narwhals.dtypes import DType
     from narwhals.series import Series
@@ -708,19 +706,9 @@ class PolarsSeries:
         return self.drop_nulls().first() if ignore_nulls else self.first()
 
     @requires.backend_version((1,))
-    def factorize(self, *, sort: bool, null_policy: NullPolicy) -> tuple[Self, Self]:
-        match null_policy:
-            case Preserve():
-                keep_nulls, sentinel = False, None
-            case Encode():
-                keep_nulls, sentinel = True, None
-            case Sentinel(value):
-                keep_nulls, sentinel = False, value
-            case _:  # pragma: no cover
-                assert_never(null_policy)
-
+    def factorize(self, *, sort: bool, encode_nulls: bool) -> tuple[Self, Self]:
         unique_expr = pl.col(self.native.name).unique()
-        if not keep_nulls:
+        if not encode_nulls:
             unique_expr = unique_expr.drop_nulls()
 
         if sort:
@@ -734,12 +722,7 @@ class PolarsSeries:
             .get_column(self.native.name)
         )
 
-        if sentinel is None:
-            codes = self.native.replace_strict(old=uniques, new=range(len(uniques)))
-        else:
-            codes = self.native.replace_strict(
-                old=uniques, new=range(len(uniques)), default=sentinel
-            )
+        codes = self.native.replace_strict(old=uniques, new=range(len(uniques)))
         return self._with_native(codes.cast(pl.Int64())), self._with_native(uniques)
 
     @property

@@ -13,14 +13,7 @@ from narwhals._native import (
     IntoSeries,
     IntoSeriesT,
 )
-from narwhals._typing import (
-    Backend,
-    EagerAllowed,
-    IntoBackend,
-    LazyAllowed,
-    NoDefault,
-    NullPolicyLiteral,
-)
+from narwhals._typing import Backend, EagerAllowed, IntoBackend, LazyAllowed, NoDefault
 
 if TYPE_CHECKING:
     import datetime as dt
@@ -278,6 +271,13 @@ ModeKeepStrategy: TypeAlias = Literal["any", "all"]
 - *"all"*: Keeps all the mode's.
 """
 
+NullPolicy: TypeAlias = Literal["preserve", "encode"]
+"""How `Series.factorize` handles null values.
+
+- *"preserve"*: Null codes stay null, and nulls are left out of the unique values.
+- *"encode"*: Null is a regular value, with its own code and entry in the unique values.
+"""
+
 
 PandasLikeDType: TypeAlias = "pd.api.extensions.ExtensionDtype | np.dtype[Any]"
 
@@ -452,7 +452,6 @@ __all__ = [
     "NoDefault",
     "NormalizedPath",
     "NormalizedSource",
-    "NullPolicyLiteral",
 ]
 
 

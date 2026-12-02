@@ -30,7 +30,6 @@ from narwhals._arrow.utils import (
     zeros,
 )
 from narwhals._compliant import EagerSeries, EagerSeriesHist
-from narwhals._typing import Encode, Preserve, Sentinel
 from narwhals._typing_compat import assert_never
 from narwhals._utils import (
     NO_DEFAULT,
@@ -72,7 +71,7 @@ if TYPE_CHECKING:
     )
     from narwhals._compliant.series import HistData
     from narwhals._translate import IntoArrowSeries
-    from narwhals._typing import NoDefault, NullPolicy
+    from narwhals._typing import NoDefault
     from narwhals._utils import Version, _LimitedContext
     from narwhals.dtypes import DType
     from narwhals.typing import (
@@ -1182,17 +1181,8 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
             .to_frame()
         )
 
-    def factorize(self, *, sort: bool, null_policy: NullPolicy) -> tuple[Self, Self]:
-        null_encoding: Literal["encode", "mask"]
-        match null_policy:
-            case Preserve():
-                null_encoding, sentinel = "mask", None
-            case Encode():
-                null_encoding, sentinel = "encode", None
-            case Sentinel(value):
-                null_encoding, sentinel = "mask", value
-            case _:  # pragma: no cover
-                assert_never(null_policy)
+    def factorize(self, *, sort: bool, encode_nulls: bool) -> tuple[Self, Self]:
+        null_encoding: Literal["encode", "mask"] = "encode" if encode_nulls else "mask"
 
         original_type = self.native.type
         if len(self.native) == 0:
@@ -1212,9 +1202,6 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
             codes, uniques = self._dictionary_factorize(
                 null_encoding=null_encoding, sort=sort
             )
-
-        if sentinel is not None:
-            codes = pc.fill_null(codes, pa.scalar(sentinel, pa.int64()))
 
         return (
             self._with_native(chunked_array(codes)),

@@ -29,7 +29,6 @@ from narwhals._pandas_like.utils import (
     select_columns_by_name,
     set_index,
 )
-from narwhals._typing import Encode, Preserve, Sentinel
 from narwhals._typing_compat import assert_never
 from narwhals._utils import (
     NO_DEFAULT,
@@ -58,7 +57,7 @@ if TYPE_CHECKING:
     from narwhals._pandas_like.namespace import PandasLikeNamespace
     from narwhals._pandas_like.typing import NativeSeriesT
     from narwhals._translate import IntoArrowSeries
-    from narwhals._typing import NoDefault, NullPolicy
+    from narwhals._typing import NoDefault
     from narwhals._utils import Version, _LimitedContext
     from narwhals.dtypes import DType
     from narwhals.typing import (
@@ -1342,7 +1341,7 @@ class PandasLikeSeries(EagerSeries[Any]):
         impl = self._implementation
         return get_dtype_backend(native_dtype, implementation=impl) == "pyarrow"
 
-    def factorize(self, *, sort: bool, null_policy: NullPolicy) -> tuple[Self, Self]:
+    def factorize(self, *, sort: bool, encode_nulls: bool) -> tuple[Self, Self]:
         pdx = self.__native_namespace__()
         index = self.native.index
 
@@ -1353,7 +1352,7 @@ class PandasLikeSeries(EagerSeries[Any]):
                 self.native.array.__arrow_array__(),
                 name=self._name,
                 version=self._version,
-            ).factorize(null_policy=null_policy, sort=sort)
+            ).factorize(sort=sort, encode_nulls=encode_nulls)
             return (
                 self._with_native(
                     pdx.Series(
@@ -1367,30 +1366,20 @@ class PandasLikeSeries(EagerSeries[Any]):
                 ),
             )
 
-        match null_policy:
-            case Preserve():
-                codes, uniques = self.native.factorize(sort=sort)
-                codes = pdx.Series(codes, dtype="Int64", index=index)
-                codes = codes.mask(codes == -1)
-
-            case Encode():
-                if (
-                    self._implementation is Implementation.PANDAS
-                    and self._backend_version < (1, 5)
-                ):
-                    kwargs = {"sort": sort, "na_sentinel": None}
-                else:
-                    kwargs = {"sort": sort, "use_na_sentinel": False}
-                codes, uniques = self.native.factorize(**kwargs)
-                codes = pdx.Series(codes, dtype="Int64", index=index)
-
-            case Sentinel(value):
-                codes, uniques = self.native.factorize(sort=sort)
-                codes = pdx.Series(codes, dtype="Int64", index=index)
-                if value != -1:
-                    codes = codes.mask(codes == -1, value)
-            case _:  # pragma: no cover
-                assert_never(null_policy)
+        if encode_nulls:
+            if self._implementation is Implementation.PANDAS and self._backend_version < (
+                1,
+                5,
+            ):
+                kwargs = {"sort": sort, "na_sentinel": None}
+            else:
+                kwargs = {"sort": sort, "use_na_sentinel": False}
+            codes, uniques = self.native.factorize(**kwargs)
+            codes = pdx.Series(codes, dtype="Int64", index=index)
+        else:
+            codes, uniques = self.native.factorize(sort=sort)
+            codes = pdx.Series(codes, dtype="Int64", index=index)
+            codes = codes.mask(codes == -1)
 
         return (self._with_native(codes), self._with_native(pdx.Series(uniques)))
 

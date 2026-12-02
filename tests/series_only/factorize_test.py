@@ -2,20 +2,12 @@ from __future__ import annotations
 
 import math
 from datetime import date, datetime
-from typing import TYPE_CHECKING, Any, get_args
+from typing import Any
 
 import pytest
 from packaging.version import Version as PkgVersion
 
 import narwhals as nw
-from narwhals._typing import (
-    Encode,
-    NullPolicyLiteral,
-    Preserve,
-    Sentinel,
-    parse_null_policy,
-)
-from narwhals._utils import NO_DEFAULT
 from narwhals.exceptions import InvalidOperationError
 from tests.utils import (
     PANDAS_VERSION,
@@ -24,9 +16,6 @@ from tests.utils import (
     assert_equal_data,
     assert_equal_series,
 )
-
-if TYPE_CHECKING:
-    from narwhals._typing import NoDefault
 
 
 def factorize_frame(constructor: ConstructorEager, values: Any) -> nw.DataFrame[Any]:
@@ -47,8 +36,6 @@ def factorize_frame(constructor: ConstructorEager, values: Any) -> nw.DataFrame[
 NULL_ARGS = [
     NULL_PRESERVE := {"null_policy": "preserve"},
     NULL_ENCODE := {"null_policy": "encode"},
-    NULL_SENTINEL_NEG1 := {"null_policy": "sentinel", "sentinel": -1},
-    NULL_SENTINEL_NEG2 := {"null_policy": "sentinel", "sentinel": -2},
 ]
 
 
@@ -104,28 +91,20 @@ def test_factorize_nonnull(
     [
         ([None], NULL_PRESERVE, []),
         ([None], NULL_ENCODE, [None]),
-        ([None], NULL_SENTINEL_NEG2, []),
         ([*"abcabc", None], NULL_PRESERVE, ["a", "b", "c"]),
         ([*"abcabc", None], NULL_ENCODE, ["a", "b", "c", None]),
-        ([*"abcabc", None], NULL_SENTINEL_NEG2, ["a", "b", "c"]),
         ([1, 2, 3, 2, None], NULL_PRESERVE, [1, 2, 3]),
         ([1, 2, 3, 2, None], NULL_ENCODE, [1, 2, 3, None]),
-        ([1, 2, 3, 2, None], NULL_SENTINEL_NEG2, [1, 2, 3]),
         ([1.1, 2.2, 3.3, 2.2, None], NULL_PRESERVE, [1.1, 2.2, 3.3]),
         ([1.1, 2.2, 3.3, 2.2, None], NULL_ENCODE, [1.1, 2.2, 3.3, None]),
-        ([1.1, 2.2, 3.3, 2.2, None], NULL_SENTINEL_NEG2, [1.1, 2.2, 3.3]),
         ([None, None], NULL_PRESERVE, []),
         ([None, None], NULL_ENCODE, [None]),
-        ([None, None], NULL_SENTINEL_NEG2, []),
         ([*"abcabc", None, None], NULL_PRESERVE, ["a", "b", "c"]),
         ([*"abcabc", None, None], NULL_ENCODE, ["a", "b", "c", None]),
-        ([*"abcabc", None, None], NULL_SENTINEL_NEG2, ["a", "b", "c"]),
         ([1, 2, 3, 2, None, None], NULL_PRESERVE, [1, 2, 3]),
         ([1, 2, 3, 2, None, None], NULL_ENCODE, [1, 2, 3, None]),
-        ([1, 2, 3, 2, None, None], NULL_SENTINEL_NEG2, [1, 2, 3]),
         ([1.1, 2.2, 3.3, 2.2, None, None], NULL_PRESERVE, [1.1, 2.2, 3.3]),
         ([1.1, 2.2, 3.3, 2.2, None, None], NULL_ENCODE, [1.1, 2.2, 3.3, None]),
-        ([1.1, 2.2, 3.3, 2.2, None, None], NULL_SENTINEL_NEG2, [1.1, 2.2, 3.3]),
     ],
 )
 def test_factorize_null(
@@ -195,35 +174,14 @@ def test_factorize_sort_nonnull(
     [
         ([None], NULL_PRESERVE, [], [None]),
         ([None], NULL_ENCODE, [None], [0]),
-        ([None], NULL_SENTINEL_NEG2, [], [NULL_SENTINEL_NEG2["sentinel"]]),
         ([*"abcabc", None], NULL_PRESERVE, [*"abc"], [0, 1, 2, 0, 1, 2, None]),
         ([*"abcabc", None], NULL_ENCODE, [*"abc", None], [0, 1, 2, 0, 1, 2, 3]),
-        (
-            [*"abcabc", None],
-            NULL_SENTINEL_NEG2,
-            [*"abc"],
-            [0, 1, 2, 0, 1, 2, NULL_SENTINEL_NEG2["sentinel"]],
-        ),
         ([10, 11, 12, None], NULL_PRESERVE, [10, 11, 12], [0, 1, 2, None]),
         ([10, 11, 12, None], NULL_ENCODE, [10, 11, 12, None], [0, 1, 2, 3]),
-        (
-            [10, 11, 12, None],
-            NULL_SENTINEL_NEG2,
-            [10, 11, 12],
-            [0, 1, 2, NULL_SENTINEL_NEG2["sentinel"]],
-        ),
         ([12, None, 10, 11], NULL_PRESERVE, [10, 11, 12], [2, None, 0, 1]),
         ([12, None, 10, 11], NULL_ENCODE, [10, 11, 12, None], [2, 3, 0, 1]),
-        ([12, None, 10, 11], NULL_SENTINEL_NEG1, [10, 11, 12], [2, -1, 0, 1]),
-        ([12, None, 10, 11], NULL_SENTINEL_NEG2, [10, 11, 12], [2, -2, 0, 1]),
         ([None, None], NULL_PRESERVE, [], [None, None]),
         ([None, None], NULL_ENCODE, [None], [0, 0]),
-        (
-            [None, None],
-            NULL_SENTINEL_NEG2,
-            [],
-            [NULL_SENTINEL_NEG2["sentinel"], NULL_SENTINEL_NEG2["sentinel"]],
-        ),
         (
             [*"abcabc", None, None],
             NULL_PRESERVE,
@@ -231,29 +189,8 @@ def test_factorize_sort_nonnull(
             [0, 1, 2, 0, 1, 2, None, None],
         ),
         ([*"abcabc", None, None], NULL_ENCODE, [*"abc", None], [0, 1, 2, 0, 1, 2, 3, 3]),
-        (
-            [*"abcabc", None, None],
-            NULL_SENTINEL_NEG2,
-            [*"abc"],
-            [
-                0,
-                1,
-                2,
-                0,
-                1,
-                2,
-                NULL_SENTINEL_NEG2["sentinel"],
-                NULL_SENTINEL_NEG2["sentinel"],
-            ],
-        ),
         ([10, 11, 12, None, None], NULL_PRESERVE, [10, 11, 12], [0, 1, 2, None, None]),
         ([10, 11, 12, None, None], NULL_ENCODE, [10, 11, 12, None], [0, 1, 2, 3, 3]),
-        (
-            [10, 11, 12, None, None],
-            NULL_SENTINEL_NEG2,
-            [10, 11, 12],
-            [0, 1, 2, NULL_SENTINEL_NEG2["sentinel"], NULL_SENTINEL_NEG2["sentinel"]],
-        ),
     ],
 )
 def test_factorize_sort_null(
@@ -289,12 +226,6 @@ def test_factorize_sort_null(
             ([1.1, 2.2, None], [0, 1, 0, 2]),
         ),
         (
-            [1.1, 2.2, 1.1, float("nan")],
-            NULL_SENTINEL_NEG2,
-            ([1.1, 2.2, float("nan")], [0, 1, 0, 2]),
-            ([1.1, 2.2], [0, 1, 0, -2]),
-        ),
-        (
             [1.1, 2.2, 1.1, float("nan"), None],
             NULL_PRESERVE,
             ([1.1, 2.2, float("nan")], [0, 1, 0, 2, None]),
@@ -305,12 +236,6 @@ def test_factorize_sort_null(
             NULL_ENCODE,
             ([1.1, 2.2, float("nan"), None], [0, 1, 0, 2, 3]),
             ([1.1, 2.2, None], [0, 1, 0, 2, 2]),
-        ),
-        (
-            [1.1, 2.2, 1.1, float("nan"), None],
-            NULL_SENTINEL_NEG2,
-            ([1.1, 2.2, float("nan")], [0, 1, 0, 2, -2]),
-            ([1.1, 2.2], [0, 1, 0, -2, -2]),
         ),
     ],
 )
@@ -380,91 +305,6 @@ def test_factorize_categoricals(
     assert [*encoded_result.mapping.values()] == [*range(len(encoded_result.uniques))]
 
 
-INVALID_ARGS: list[tuple[dict[str, Any], type[Exception], str]] = [
-    (
-        {"null_policy": "sentinel"},
-        ValueError,
-        "Must supply `sentinel` when null_policy='sentinel'",
-    ),
-    (
-        {"null_policy": "preserve", "sentinel": -1},
-        ValueError,
-        "Argument `sentinel` is ignored when null_policy='preserve'",
-    ),
-    ({"null_policy": "drop"}, ValueError, "`null_policy` must be one of"),
-    ({"null_policy": "drop", "sentinel": -1}, ValueError, "`null_policy` must be one of"),
-    *(
-        (
-            {"null_policy": "sentinel", "sentinel": bad},
-            ValueError,
-            r"`sentinel` must be in the range \[-2\*\*63, -1\]",
-        )
-        for bad in (0, 1, True, 2**40, -(2**63) - 1)
-    ),
-    *(
-        (
-            {"null_policy": "sentinel", "sentinel": bad},
-            TypeError,
-            "`sentinel` must be an int",
-        )
-        for bad in (-2.5, None, "-1")
-    ),
-]
-
-
-@pytest.mark.parametrize(("kwargs", "exception", "match"), INVALID_ARGS)
-def test_factorize_invalid_args(
-    kwargs: dict[str, Any], exception: type[Exception], match: str
-) -> None:
-    pytest.importorskip("pyarrow")
-    import pyarrow as pa
-
-    s = nw.from_native(pa.chunked_array([["x", None, "z"]]), series_only=True)
-    with pytest.raises(exception, match=match):
-        s.factorize(**kwargs)
-
-
-@pytest.mark.parametrize(("kwargs", "exception", "match"), INVALID_ARGS)
-def test_parse_null_policy_invalid(
-    kwargs: dict[str, Any], exception: type[Exception], match: str
-) -> None:
-    with pytest.raises(exception, match=match):
-        parse_null_policy(kwargs["null_policy"], kwargs.get("sentinel", NO_DEFAULT))
-
-
-@pytest.mark.parametrize(
-    ("null_policy", "sentinel", "expected"),
-    [
-        ("preserve", NO_DEFAULT, Preserve),
-        ("encode", NO_DEFAULT, Encode),
-        ("sentinel", -1, Sentinel),
-        ("sentinel", -(2**63), Sentinel),
-    ],
-)
-def test_parse_null_policy(
-    null_policy: NullPolicyLiteral, sentinel: int | NoDefault, expected: type[Any]
-) -> None:
-    policy = parse_null_policy(null_policy, sentinel)
-    assert type(policy) is expected
-    if isinstance(policy, Sentinel):
-        assert policy.value == sentinel
-
-
-def test_parse_null_policy_handles_every_literal() -> None:
-    # Runtime counterpart to the `assert_never` in `parse_null_policy`: a value added to
-    # `NullPolicyLiteral` without a parser case raises `AssertionError` here.
-    for null_policy in get_args(NullPolicyLiteral):
-        sentinel = -1 if null_policy == "sentinel" else NO_DEFAULT
-        parse_null_policy(null_policy, sentinel)
-
-
-def test_parse_null_policy_error_lists_every_option() -> None:
-    with pytest.raises(ValueError, match="`null_policy` must be one of") as exc_info:
-        parse_null_policy("drop", NO_DEFAULT)  # type: ignore[arg-type]
-    for option in get_args(NullPolicyLiteral):
-        assert repr(option) in str(exc_info.value)
-
-
 @pytest.mark.parametrize(
     "dtype",
     [
@@ -493,15 +333,13 @@ def test_factorize_preserves_pandas_index(
     pd.testing.assert_index_equal(codes.to_native().index, index)
 
 
-@pytest.mark.parametrize("sentinel", [-3, -(2**63)])
-def test_factorize_sentinel_values(
-    constructor_eager: ConstructorEager, sentinel: int
-) -> None:
-    s = factorize_frame(constructor_eager, ["b", None, "a"])["a"]
-    codes, uniques = s.factorize(sort=True, null_policy="sentinel", sentinel=sentinel)
-    assert_equal_series(codes, [1, sentinel, 0], name="codes")
-    assert_equal_series(uniques, ["a", "b"], name="uniques")
-    assert codes.dtype == nw.Int64
+def test_factorize_invalid_null_policy() -> None:
+    pytest.importorskip("pyarrow")
+    import pyarrow as pa
+
+    s = nw.from_native(pa.chunked_array([["x", None, "z"]]), series_only=True)
+    with pytest.raises(ValueError, match="`null_policy` must be one of"):
+        s.factorize(null_policy="sentinel")  # type: ignore[arg-type]
 
 
 def test_factorize_nested_dtype_raises(constructor_eager: ConstructorEager) -> None:
