@@ -707,23 +707,18 @@ class PolarsSeries:
 
     @requires.backend_version((1,))
     def factorize(self, *, sort: bool, encode_nulls: bool) -> tuple[Self, Self]:
-        unique_expr = pl.col(self.native.name).unique()
-        if not encode_nulls:
-            unique_expr = unique_expr.drop_nulls()
-
+        native = self.native
+        # Polars<1.20 can't maintain order for the Null dtype, which has one unique at most
+        uniques = native.unique(maintain_order=native.dtype != pl.Null)
         if sort:
-            unique_expr = unique_expr.sort(nulls_last=True)
-
-        uniques = (
-            self.native.to_frame()
-            .lazy()
-            .select(unique_expr)
-            .collect()
-            .get_column(self.native.name)
-        )
-
-        codes = self.native.replace_strict(old=uniques, new=range(len(uniques)))
-        return self._with_native(codes.cast(pl.Int64())), self._with_native(uniques)
+            # Polars<1.28 panics on `Categorical.sort(nulls_last=True)`
+            n_nulls = uniques.null_count() if encode_nulls else 0
+            uniques = uniques.drop_nulls().sort().extend_constant(None, n_nulls)
+        elif not encode_nulls:
+            uniques = uniques.drop_nulls()
+        # `replace_strict` returns the input unchanged when `uniques` is empty, hence the cast
+        codes = native.replace_strict(uniques, pl.int_range(len(uniques), eager=True))
+        return self._with_native(codes.cast(pl.Int64)), self._with_native(uniques)
 
     @property
     def dt(self) -> PolarsSeriesDateTimeNamespace:
