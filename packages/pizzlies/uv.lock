@@ -668,6 +668,7 @@ requires-dist = [
 provides-extras = ["pandas", "modin", "cudf", "pyarrow", "pyspark", "pyspark-connect", "polars", "dask", "duckdb", "ibis", "sqlframe", "sql"]
 
 [package.metadata.requires-dev]
+benchmarks = [{ name = "benchx", marker = "python_full_version >= '3.11'", git = "https://github.com/benchx-dev/benchx?rev=5308f3ec84137aed9bc7926ed7cab5be6a5b1037" }]
 core = [
     { name = "duckdb", specifier = ">=1.5" },
     { name = "narwhals", extras = ["duckdb", "polars", "pyarrow", "sqlframe", "sql"] },
