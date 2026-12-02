@@ -1112,7 +1112,8 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
 
         native_series: ArrayOrChunkedArray
         sortable_series = sortable(self.native)
-        if self._backend_version < (14, 0, 0):  # pragma: no cover
+        # `pc.rank` on zero chunks raises on pyarrow<20, and segfaults with `max` on <26
+        if self._backend_version < (14, 0, 0) or not sortable_series.num_chunks:
             native_series = sortable_series.combine_chunks()
         else:
             native_series = sortable_series
@@ -1120,9 +1121,7 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         null_mask = pc.is_null(native_series)
 
         if method == "average":
-            # Average ranks derived from the minimum and maximum ranks of each
-            # tied group. `pc.add`/`pc.divide` are used instead of the `+`/`/`
-            # operators, which Arrow arrays only gained in pyarrow 24.
+            # Arrow arrays only support `+` and `/` from pyarrow 24
             rank_min = pc.rank(native_series, sort_keys=sort_keys, tiebreaker="min")
             rank_max = pc.rank(native_series, sort_keys=sort_keys, tiebreaker="max")
             rank = pc.divide(pc.add(rank_min, rank_max), 2.0)

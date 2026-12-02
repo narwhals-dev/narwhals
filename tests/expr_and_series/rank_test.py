@@ -114,6 +114,23 @@ def test_rank_series(
     assert_equal_data(result, expected_data)
 
 
+@pytest.mark.parametrize("method", rank_methods)
+def test_rank_empty(
+    constructor_eager: ConstructorEager,
+    method: Literal["average", "min", "max", "dense", "ordinal"],
+) -> None:
+    if (
+        any(x in str(constructor_eager) for x in ("pandas_pyarrow", "modin_pyarrow"))
+        and is_windows()
+    ):
+        # https://github.com/pandas-dev/pandas/issues/61896
+        pytest.skip()
+    # Filtering out every row leaves pyarrow with a zero-chunk column
+    df = nw.from_native(constructor_eager(data_float)).filter(nw.col("i") > 99)
+    result = df.select(nw.col("a").rank(method=method))
+    assert_equal_data(result, {"a": []})
+
+
 @pytest.mark.skipif(PANDAS_VERSION < PkgVersion("2.1"), reason="too old for nullable")
 def test_rank_series_pandas_namesless() -> None:
     pytest.importorskip("pandas")
