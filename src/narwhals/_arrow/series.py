@@ -1182,56 +1182,41 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         )
 
     def factorize(self, *, sort: bool, encode_nulls: bool) -> tuple[Self, Self]:
-        null_encoding: Literal["encode", "mask"] = "encode" if encode_nulls else "mask"
-
-        original_type = self.native.type
-        if len(self.native) == 0:
-            codes = chunked_array([[]], pa.int64())
-            uniques = chunked_array([[]], original_type)
-            return (self._with_native(codes), self._with_native(uniques))
-
-        # https://github.com/apache/arrow/issues/33297; input pa.NullArray's don't dictionary_encode properly
-        if pa.types.is_null(original_type):
-            n = len(self.native)
-            if null_encoding == "encode":
-                codes = pa.repeat(pa.scalar(0, pa.int64()), n)
-                uniques = pa.nulls(1, original_type)
+        native, dtype = self.native, self.native.type
+        if pa.types.is_null(dtype):
+            # https://github.com/apache/arrow/issues/33297: for the null type, "mask"
+            # keeps a null in the dictionary and empty input fails to combine
+            n = len(native)
+            if encode_nulls and n:
+                codes, uniques = pa.repeat(pa.scalar(0, pa.int64()), n), pa.nulls(1)
             else:
-                codes, uniques = pa.nulls(n, pa.int64()), pa.nulls(0, original_type)
-        else:
-            codes, uniques = self._dictionary_factorize(
-                null_encoding=null_encoding, sort=sort
+                codes, uniques = pa.nulls(n, pa.int64()), pa.nulls(0)
+            return (
+                self._with_native(chunked_array(codes)),
+                self._with_native(chunked_array(uniques)),
             )
 
-        return (
-            self._with_native(chunked_array(codes)),
-            self._with_native(chunked_array(uniques)),
-        )
-
-    def _dictionary_factorize(
-        self, *, null_encoding: Literal["encode", "mask"], sort: bool
-    ) -> tuple[Incomplete, Incomplete]:
-        original_type = self.native.type
-        native = self.native
-        if pa.types.is_dictionary(original_type):
-            # re-encode if already dict encoded; can't be certain how the original dict encoding was done
-            native = native.cast(original_type.value_type)
-
+        if pa.types.is_dictionary(dtype):
+            # `dictionary_encode` is a no-op on dictionary input (and raises on pyarrow 13),
+            # so it ignores `null_encoding`: decode first so "encode"/"mask" apply
+            native = native.cast(dtype.value_type)
         encoded: Incomplete = pc.dictionary_encode(
-            native, null_encoding=null_encoding
+            native, null_encoding="encode" if encode_nulls else "mask"
         ).combine_chunks()
         uniques, codes = encoded.dictionary, encoded.indices
 
         if sort:
             sorted_uniques = pc.take(uniques, pc.sort_indices(uniques))
-            mapping = pc.index_in(uniques, value_set=sorted_uniques)
-            codes = pc.take(mapping, codes)
+            codes = pc.take(pc.index_in(uniques, value_set=sorted_uniques), codes)
             uniques = sorted_uniques
 
-        if pa.types.is_dictionary(original_type):
-            # Older pyarrow (e.g. 13) can't cast values straight to a dictionary type.
-            uniques = pc.dictionary_encode(uniques).cast(original_type)
-        return codes.cast(pa.int64()), uniques
+        if pa.types.is_dictionary(dtype):
+            # Older pyarrow (e.g. 13) can't cast values straight to a dictionary type
+            uniques = pc.dictionary_encode(uniques).cast(dtype)
+        return (
+            self._with_native(chunked_array(codes.cast(pa.int64()))),
+            self._with_native(chunked_array(uniques)),
+        )
 
     def __iter__(self) -> Iterator[Any]:
         for x in self.native:
