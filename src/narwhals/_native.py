@@ -147,7 +147,6 @@ __all__ = [
     "IntoLazyFrameT",
     "IntoSeries",
     "IntoSeriesT",
-    "NativeAny",
     "NativeArrow",
     "NativeCuDF",
     "NativeDask",
@@ -155,7 +154,6 @@ __all__ = [
     "NativeDuckDB",
     "NativeFrame",
     "NativeIbis",
-    "NativeKnown",
     "NativeLazyFrame",
     "NativeModin",
     "NativePandas",
@@ -168,7 +166,6 @@ __all__ = [
     "NativeSQLFrame",
     "NativeSeries",
     "NativeSparkLike",
-    "NativeUnknown",
     "is_native_arrow",
     "is_native_cudf",
     "is_native_dask",
@@ -290,9 +287,6 @@ NativeSQLFrame: TypeAlias = "_BaseDataFrame[Any, Any, Any, Any, Any]"
 NativePySpark: TypeAlias = _PySparkDataFrame
 NativePySparkConnect: TypeAlias = _PySparkDataFrame
 NativeSparkLike: TypeAlias = "NativeSQLFrame | NativePySpark | NativePySparkConnect"
-NativeKnown: TypeAlias = "NativePolars | NativeArrow | NativePandasLike | NativeSparkLike | NativeDuckDB | NativeDask | NativeIbis"
-NativeUnknown: TypeAlias = "NativeDataFrame | NativeSeries | NativeLazyFrame"
-NativeAny: TypeAlias = "NativeKnown | NativeUnknown"
 
 IntoDataFrame: TypeAlias = NativeDataFrame
 """Anything which can be converted to a Narwhals DataFrame.
