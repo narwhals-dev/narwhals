@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 import narwhals as nw
+import narwhals.stable.v1 as nw_v1
 import narwhals.stable.v2 as nw_v2
 
 if TYPE_CHECKING:
@@ -27,6 +28,7 @@ def test_stable_api_completeness() -> None:
     main_namespace_api = nw.__all__
     extra = set(v2_api).difference(main_namespace_api)
     assert not extra
+    assert not UNSTABLE_MAIN_ONLY & {*v2_api, *nw_v1.__all__}
     missing = (
         set(main_namespace_api)
         .difference(v2_api)

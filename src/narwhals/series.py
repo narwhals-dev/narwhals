@@ -3136,46 +3136,42 @@ class Series(Generic[IntoSeriesT]):
         result = result.rename(orig_name) if name_is_none else result
         return cast("Self", result)
 
-    # narwhals-canary: delete this line to confirm you have read the full diff
     @unstable
     def factorize(
         self, *, sort: bool = False, null_policy: NullPolicy = "preserve"
     ) -> Encoded:
         """Encode values as integer codes and unique values.
 
-        The integer codes are index locations that map each value in the
-        original array to its corresponding position in the unique values.
+        Each code is the position of that row's value in the unique values.
 
         Warning:
             This functionality is considered **unstable** as it diverges from the polars API.
             It may be changed at any point without it being considered a breaking change.
 
         Notes:
-            - NaN is treated as a regular value and kept in the unique values, except
-                for numpy-backed pandas-like data, where NaN and null are
-                indistinguishable and both are handled according to `null_policy`.
-            - With `sort=True`, the sort order of Categorical unique values is
-                backend-dependent: some backends sort by category order, others
-                lexically.
+            - NaN is a regular value and appears in the unique values, except for
+                numpy-backed pandas-like data, where NaN and null are the same and
+                both follow `null_policy`.
+            - With `sort=True`, Categorical unique values sort by category order on
+                some backends and lexically on others.
 
         Arguments:
             sort: Whether to sort the unique values before assigning codes.
-                If `False`, the order of the unique values (and therefore the codes)
-                is backend-dependent and not guaranteed to be stable across runs.
-            null_policy: How null values are handled (default is 'preserve').
+                If `False`, unique values are in order of first appearance, except that
+                pandas<1.5 puts null last under `null_policy="encode"`.
+            null_policy: How null values are handled.
 
-                - *"preserve"*: Keep nulls as null in the returned codes. Nulls are not
-                    included in the unique values.
-                - *"encode"*: Treat null as a regular value. Null is included in the
-                    unique values, and its code indexes that null value.
-
+                - *"preserve"*: Null codes stay null, and nulls are left out of the
+                    unique values. Use `codes.fill_null(-1)` to mark them with a
+                    sentinel instead.
+                - *"encode"*: Null is a regular value, with its own code and entry in
+                    the unique values.
 
         Returns:
             An [`Encoded`][narwhals.series.Encoded] named tuple of `(codes, uniques)`:
 
-            - *codes*: An Int64 series where each value is the index of the
-                corresponding value in `uniques`.
-            - *uniques*: A series of the unique values, with the same dtype as the input.
+            - *codes*: Int64 positions into `uniques`, one per row.
+            - *uniques*: The unique values, with the same dtype as the input.
 
         Examples:
             >>> import polars as pl
@@ -3280,13 +3276,9 @@ class Encoded(NamedTuple):
     `codes, uniques = series.factorize()`.
 
     Attributes:
-        codes: An Int64 series, one value per input row, holding the index of that
-            row's value in `uniques`. How nulls appear depends on `null_policy`.
-        uniques: A series of the distinct values, with the same dtype as the input.
-
-    Both fields are the same Series class as the input (e.g. `narwhals.stable.v1.Series`
-    when called from `narwhals.stable.v1`), although they are annotated as
-    `narwhals.Series`.
+        codes: Int64 positions into `uniques`, one per input row. Nulls follow
+            `null_policy`.
+        uniques: The unique values, with the same dtype as the input.
 
     Warning:
         This functionality is considered **unstable** as it diverges from the polars API.
@@ -3298,10 +3290,11 @@ class Encoded(NamedTuple):
 
     @property
     def mapping(self) -> Mapping[Any, int]:
-        """Forward map from each unique value to its code, as a Python dict.
+        """Map each unique value to its code, as a Python dict.
 
-        Intended for low-cardinality data. The unique values must be hashable
-        (e.g. not Struct or List), and the key used for null under
-        `null_policy="encode"` is backend-dependent (`None`, `nan`, or `pd.NA`).
+        Meant for low-cardinality data: every access builds a new dict. Unique values
+        must be hashable. Under `null_policy="encode"` the null key depends on the
+        backend (`None`, `nan`, or `pd.NA`). Float keys follow Python dict rules: `0.0`
+        and `-0.0` share one key, and a `nan` key can't be looked up.
         """
         return {value: idx for idx, value in enumerate(self.uniques)}
