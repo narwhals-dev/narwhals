@@ -33,22 +33,22 @@ class Selector(Expr):
             return self._append_node(node)
         return self._to_expr()._with_binary(attr, other)
 
-    def __add__(self, other: Any) -> Expr:  # type: ignore[override]
+    def __add__(self, other: Any, /) -> Expr:  # type: ignore[override]
         if isinstance(other, Selector):
             msg = "unsupported operand type(s) for op: ('Selector' + 'Selector')"
             raise TypeError(msg)
         return self._to_expr()._with_binary("__add__", other)
 
-    def __or__(self, other: Any) -> Expr:  # type: ignore[override]
+    def __or__(self, other: Any, /) -> Expr:  # type: ignore[override]
         return self._with_set_op("__or__", other)
 
-    def __and__(self, other: Any) -> Expr:  # type: ignore[override]
+    def __and__(self, other: Any, /) -> Expr:  # type: ignore[override]
         return self._with_set_op("__and__", other)
 
-    def __sub__(self, other: Any) -> Expr:  # type: ignore[override]
+    def __sub__(self, other: Any, /) -> Expr:  # type: ignore[override]
         return self._with_set_op("__sub__", other)
 
-    def __xor__(self, other: Any) -> Expr:  # type: ignore[override]
+    def __xor__(self, other: Any, /) -> Expr:  # type: ignore[override]
         return self._with_set_op("__xor__", other)
 
     def __rsub__(self, other: Any) -> NoReturn:
@@ -62,6 +62,13 @@ class Selector(Expr):
 
     def __rxor__(self, other: Any) -> NoReturn:
         raise NotImplementedError
+
+    # Rebind the aliases so they dispatch to the overrides above, as in Polars.
+    add = __add__  # type: ignore[assignment]
+    and_ = __and__  # type: ignore[assignment]
+    or_ = __or__  # type: ignore[assignment]
+    sub = __sub__  # type: ignore[assignment]
+    xor = __xor__  # type: ignore[assignment]
 
 
 def by_dtype(*dtypes: DType | type[DType] | Iterable[DType | type[DType]]) -> Selector:

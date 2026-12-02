@@ -31,6 +31,7 @@
         - diff
         - drop_nulls
         - dtype
+        - eq
         - ewm_mean
         - exp
         - fill_nan
@@ -42,6 +43,8 @@
         - from_iterable
         - from_numpy
         - gather_every
+        - ge
+        - gt
         - head
         - hist
         - implementation
@@ -60,8 +63,10 @@
         - item
         - kurtosis
         - last
+        - le
         - len
         - log
+        - lt
         - max
         - mean
         - median
@@ -69,8 +74,11 @@
         - mode
         - n_unique
         - name
+        - ne
+        - not_
         - null_count
         - pipe
+        - pow
         - quantile
         - rank
         - rename

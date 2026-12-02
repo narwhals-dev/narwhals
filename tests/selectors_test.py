@@ -327,6 +327,34 @@ def test_xor_expr(constructor: Constructor) -> None:
     assert_equal_data(result, expected)
 
 
+@pytest.mark.parametrize(
+    ("selector", "expected"),
+    [
+        (ncs.numeric().or_(ncs.boolean()), ["a", "c", "d"]),
+        (ncs.numeric().and_(ncs.by_dtype(nw.Int64)), ["a"]),
+        (ncs.numeric().sub(ncs.by_dtype(nw.Int64)), ["c"]),
+        (ncs.numeric().xor(ncs.by_dtype(nw.Int64)), ["c"]),
+    ],
+)
+def test_set_ops_aliases(
+    constructor: Constructor, selector: nw.selectors.Selector, expected: list[str]
+) -> None:
+    df = nw.from_native(constructor(data))
+    result = df.select(selector).collect_schema().names()
+    assert result == expected
+
+
+def test_add_alias(constructor: Constructor) -> None:
+    df = nw.from_native(constructor(data))
+    result = df.select(ncs.by_dtype(nw.Int64).add(1))
+    assert_equal_data(result, {"a": [2, 2, 3]})
+    with pytest.raises(
+        TypeError,
+        match=re.escape("unsupported operand type(s) for op: ('Selector' + 'Selector')"),
+    ):
+        ncs.boolean().add(ncs.numeric())
+
+
 def test_set_ops_invalid(constructor: Constructor) -> None:
     df = nw.from_native(constructor(data))
     with pytest.raises((NotImplementedError, ValueError)):
