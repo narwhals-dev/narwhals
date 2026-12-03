@@ -14,8 +14,8 @@ pip install pizzlies
 
 ## Why?
 
-It's not fast: it's 10-30x slower than Polars on TPC-H. But it doesn't need to be for a lot of
-jobs, and in exchange you get:
+It's not fast: it's 10-30x slower than Polars on TPC-H at scale factor 0.1 (600k rows in the
+largest table). But it doesn't need to be for a lot of jobs, and in exchange you get:
 
 - **No compiled code.** If Python runs there, so does `pizzlies`: new Python versions on day
   one, free-threaded builds, Pyodide, odd platforms without wheels.
