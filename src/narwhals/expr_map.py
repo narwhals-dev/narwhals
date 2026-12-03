@@ -21,21 +21,34 @@ class ExprMapNamespace(Generic[ExprT]):
         Empty maps return zero, and null maps return null. Entries with null values
         count towards the total.
 
-        PySpark, Spark Connect, and SQLFrame with DuckDB support this operation on
-        lazy frames and return `Int32`. DuckDB, Ibis with DuckDB, PyArrow, Polars
-        2.0 or newer, pandas, and Modin return `UInt32`. On pandas and Modin, this
-        requires a PyArrow-backed `Map` column and pandas 2.1 or newer.
-
         Examples:
-            >>> import pyarrow as pa
+            >>> import polars as pl
             >>> import narwhals as nw
-            >>> maps = pa.array(
-            ...     [[("x", 1), ("y", 2)], [], None, [("x", None)]],
-            ...     type=pa.map_(pa.string(), pa.int64()),
+            >>> df_native = pl.DataFrame(
+            ...     {
+            ...         "a": pl.Series(
+            ...             [{"x": 1, "y": 2}, {"x": None}, {}, None],
+            ...             dtype=pl.Map(pl.String, pl.Int64),
+            ...         )
+            ...     }
             ... )
-            >>> df = nw.from_native(pa.table({"a": maps}))
-            >>> df.select(nw.col("a").map.len()).get_column("a").to_list()
-            [2, 0, None, 1]
+            >>> df = nw.from_native(df_native)
+            >>> df.with_columns(a_len=nw.col("a").map.len())
+            ┌────────────────────────────┐
+            |     Narwhals DataFrame     |
+            |----------------------------|
+            |shape: (4, 2)               |
+            |┌──────────────────┬───────┐|
+            |│ a                ┆ a_len │|
+            |│ ---              ┆ ---   │|
+            |│ map[str, i64]    ┆ u32   │|
+            |╞══════════════════╪═══════╡|
+            |│ {"x": 1, "y": 2} ┆ 2     │|
+            |│ {"x": null}      ┆ 1     │|
+            |│ {}               ┆ 0     │|
+            |│ null             ┆ null  │|
+            |└──────────────────┴───────┘|
+            └────────────────────────────┘
         """
         return self._expr._append_node(ExprNode(ExprKind.ELEMENTWISE, "map.len"))
 

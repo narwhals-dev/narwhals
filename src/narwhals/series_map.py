@@ -17,24 +17,17 @@ class SeriesMapNamespace(Generic[SeriesT]):
 
         Empty maps return zero, and null maps return null. Entries with null values
         count towards the total.
-        The result has dtype `UInt32`. Supported on PyArrow, Polars 2.0 or newer,
-        pandas, and Modin. On pandas and Modin, this requires a PyArrow-backed
-        `Map` Series and pandas 2.1 or newer.
-
-        Use `Expr.map.len()` with a lazy frame on DuckDB and Ibis with DuckDB.
-        The lazy expression also supports PySpark, Spark Connect, and SQLFrame
-        with DuckDB, where it returns `Int32`.
 
         Examples:
-            >>> import polars as pl
+            >>> import pyarrow as pa
             >>> import narwhals as nw
-            >>> s_native = pl.Series(
-            ...     [{"x": 1, "y": 2}, {}, None, {"x": None}],
-            ...     dtype=pl.Map(pl.String, pl.Int64),
+            >>> maps = pa.array(
+            ...     [[("x", 1), ("y", 2)], [("x", None)], [], None],
+            ...     type=pa.map_(pa.string(), pa.int64()),
             ... )
-            >>> s = nw.from_native(s_native, series_only=True)
+            >>> s = nw.from_native(pa.chunked_array([maps]), series_only=True)
             >>> s.map.len().to_list()
-            [2, 0, None, 1]
+            [2, 1, 0, None]
         """
         return self._narwhals_series._with_compliant(
             self._narwhals_series._compliant_series.map.len()
