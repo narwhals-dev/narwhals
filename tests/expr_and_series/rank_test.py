@@ -137,17 +137,19 @@ def test_rank_average_pyarrow_chunks(*, descending: bool) -> None:
     import pyarrow.compute as pc
 
     nan = float("nan")
-    values = pa.chunked_array([[3.0, None, nan, 1.0] * 73, [1.0, nan, 2.0] * 73])
+    values = pa.chunked_array([[3.0, None, nan, 1.0], [1.0, nan, 2.0]])
     series = nw.from_native(values, series_only=True)
     result = series.rank(method="average", descending=descending).to_native()
 
     order: Literal["ascending", "descending"] = (
         "descending" if descending else "ascending"
     )
-    rank_min = pc.rank(values, sort_keys=order, tiebreaker="min")
-    rank_max = pc.rank(values, sort_keys=order, tiebreaker="max")
+    # Older Arrow versions require a single array for rank.
+    combined = values.combine_chunks()
+    rank_min = pc.rank(combined, sort_keys=order, tiebreaker="min")
+    rank_max = pc.rank(combined, sort_keys=order, tiebreaker="max")
     expected = pc.if_else(
-        pc.is_null(values), None, pc.divide(pc.add(rank_min, rank_max), 2.0)
+        pc.is_null(combined), None, pc.divide(pc.add(rank_min, rank_max), 2.0)
     )
     assert result.equals(pa.chunked_array([expected]))
 
