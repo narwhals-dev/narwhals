@@ -81,8 +81,9 @@ __version__: str
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
     from types import ModuleType
+    from typing import Self
 
-    from typing_extensions import ParamSpec, Self, Unpack
+    from typing_extensions import ParamSpec, Unpack
 
     from narwhals._expression_parsing import ExprMetadata
     from narwhals._translate import (

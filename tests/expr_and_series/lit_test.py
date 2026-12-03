@@ -111,7 +111,6 @@ def test_lit_operation_in_with_columns(
     assert_equal_data(result, expected)
 
 
-@pytest.mark.skipif(PANDAS_VERSION < PkgVersion("1.5"), reason="too old for pyarrow")
 def test_date_lit(constructor: Constructor, request: pytest.FixtureRequest) -> None:
     # https://github.com/dask/dask/issues/11637
     if "dask" in str(constructor) or (

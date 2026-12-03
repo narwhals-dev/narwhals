@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
@@ -24,12 +24,7 @@ def test_replace_time_zone(
     skip_if_no_tz_support(constructor)
     if any(x in str(constructor) for x in ("cudf", "pyspark", "ibis", "duckdb")):
         request.applymarker(pytest.mark.xfail)
-    data = {
-        "a": [
-            datetime(2020, 1, 1, tzinfo=timezone.utc),
-            datetime(2020, 1, 2, tzinfo=timezone.utc),
-        ]
-    }
+    data = {"a": [datetime(2020, 1, 1, tzinfo=UTC), datetime(2020, 1, 2, tzinfo=UTC)]}
     df = nw.from_native(constructor(data))
     result = df.select(nw.col("a").dt.replace_time_zone("Asia/Kathmandu"))
     result_dtype = result.collect_schema()["a"]
@@ -43,12 +38,7 @@ def test_replace_time_zone(
 
 def test_replace_time_zone_none(constructor: Constructor) -> None:
     skip_if_no_tz_support(constructor)
-    data = {
-        "a": [
-            datetime(2020, 1, 1, tzinfo=timezone.utc),
-            datetime(2020, 1, 2, tzinfo=timezone.utc),
-        ]
-    }
+    data = {"a": [datetime(2020, 1, 1, tzinfo=UTC), datetime(2020, 1, 2, tzinfo=UTC)]}
     df = nw.from_native(constructor(data))
     result = df.select(nw.col("a").dt.replace_time_zone(None))
     result_dtype = result.collect_schema()["a"]
@@ -87,12 +77,7 @@ def test_replace_time_zone_series(
     skip_if_no_tz_support(constructor_eager)
     if any(x in str(constructor_eager) for x in ("cudf",)):
         request.applymarker(pytest.mark.xfail)
-    data = {
-        "a": [
-            datetime(2020, 1, 1, tzinfo=timezone.utc),
-            datetime(2020, 1, 2, tzinfo=timezone.utc),
-        ]
-    }
+    data = {"a": [datetime(2020, 1, 1, tzinfo=UTC), datetime(2020, 1, 2, tzinfo=UTC)]}
     df = nw.from_native(constructor_eager(data), eager_only=True)
     result = df.select(df["a"].dt.replace_time_zone("Asia/Kathmandu"))
     result_dtype = result.collect_schema()["a"]
@@ -106,12 +91,7 @@ def test_replace_time_zone_series(
 
 def test_replace_time_zone_none_series(constructor_eager: ConstructorEager) -> None:
     skip_if_no_tz_support(constructor_eager)
-    data = {
-        "a": [
-            datetime(2020, 1, 1, tzinfo=timezone.utc),
-            datetime(2020, 1, 2, tzinfo=timezone.utc),
-        ]
-    }
+    data = {"a": [datetime(2020, 1, 1, tzinfo=UTC), datetime(2020, 1, 2, tzinfo=UTC)]}
     df = nw.from_native(constructor_eager(data), eager_only=True)
     result = df.select(df["a"].dt.replace_time_zone(None))
     result_dtype = result.collect_schema()["a"]
@@ -148,10 +128,10 @@ def test_replace_time_zone_to_connection_tz_pyspark() -> None:  # pragma: no cov
 
     session = pyspark_session()
     df = nw.from_native(
-        session.createDataFrame([(datetime(2020, 1, 1, tzinfo=timezone.utc),)], ["a"])
+        session.createDataFrame([(datetime(2020, 1, 1, tzinfo=UTC),)], ["a"])
     )
     result = nw.from_native(df).with_columns(nw.col("a").dt.replace_time_zone("UTC"))
-    expected = {"a": [datetime(2020, 1, 1, tzinfo=timezone.utc)]}
+    expected = {"a": [datetime(2020, 1, 1, tzinfo=UTC)]}
     assert_equal_data(result, expected)
     with pytest.raises(NotImplementedError):
         result = nw.from_native(df).with_columns(

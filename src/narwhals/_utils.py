@@ -22,6 +22,7 @@ from itertools import pairwise
 from math import ceil, floor, inf, isfinite, nextafter
 from numbers import Integral
 from operator import attrgetter, gt, lt
+from types import NoneType
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -62,12 +63,12 @@ from narwhals.exceptions import (
 if TYPE_CHECKING:
     from collections.abc import Set  # noqa: PYI025
     from types import ModuleType
-    from typing import IO, Concatenate, TypeAlias, TypeGuard
+    from typing import IO, Concatenate, LiteralString, Self, TypeAlias, TypeGuard
 
     import pandas as pd
     import polars as pl
     import pyarrow as pa
-    from typing_extensions import LiteralString, ParamSpec, Self, TypeIs
+    from typing_extensions import ParamSpec, TypeIs
 
     from narwhals._compliant import CompliantExprT, CompliantSeriesT, NativeSeriesT_co
     from narwhals._compliant.any_namespace import NamespaceAccessor
@@ -625,7 +626,7 @@ def is_pyspark_pre_4(implementation: Implementation) -> bool:
 
 
 MIN_VERSIONS: Mapping[Implementation, tuple[int, ...]] = {
-    Implementation.PANDAS: (1, 3, 4),
+    Implementation.PANDAS: (1, 5, 0),
     Implementation.MODIN: (0, 22, 0),
     Implementation.CUDF: (24, 10),
     Implementation.PYARROW: (13,),
@@ -2582,6 +2583,3 @@ so plugins can compare against it with `default is NO_DEFAULT`.
 """
 # keep this for tubular https://github.com/azukds/tubular/issues/725
 no_default = NO_DEFAULT
-
-# Can be imported from types in Python 3.10
-NoneType = type(None)

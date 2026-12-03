@@ -10,7 +10,7 @@ import narwhals as nw
 
 def test_package_getattr() -> None:
     pytest.importorskip("typing_extensions")
-    from typing_extensions import assert_type
+    from typing import assert_type
 
     ok = nw.__version__
     assert_type(ok, str)
@@ -27,7 +27,7 @@ def test_package_getattr() -> None:
 
 def test_stable_package_getattr() -> None:
     pytest.importorskip("typing_extensions")
-    from typing_extensions import assert_type
+    from typing import assert_type
 
     import narwhals.stable.v1 as nw_v1
     import narwhals.stable.v2 as nw_v2

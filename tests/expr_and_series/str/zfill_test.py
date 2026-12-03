@@ -73,10 +73,6 @@ def test_str_zfill(
         )
         request.applymarker(pytest.mark.xfail(reason=reason))
 
-    if "pandas" in str(constructor) and PANDAS_VERSION < PkgVersion("1.5"):
-        reason = "different zfill behavior"
-        pytest.skip(reason=reason)
-
     df = nw.from_native(constructor(data))
     result = df.select(nw.col("a").str.zfill(width))
     assert_equal_data(result, expected)
@@ -101,10 +97,6 @@ def test_str_zfill_series(
             "https://github.com/pandas-dev/pandas/issues/61485"
         )
         request.applymarker(pytest.mark.xfail(reason=reason))
-
-    if "pandas" in str(constructor_eager) and PANDAS_VERSION < PkgVersion("1.5"):
-        reason = "different zfill behavior"
-        pytest.skip(reason=reason)
 
     df = nw.from_native(constructor_eager(data), eager_only=True)
     result = df["a"].str.zfill(width)

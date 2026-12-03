@@ -32,11 +32,12 @@ from narwhals._utils import (
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Sequence
     from types import ModuleType
+    from typing import NotRequired, Self
 
     import pandas as pd
     import polars as pl
     import pyarrow as pa
-    from typing_extensions import NotRequired, Self, TypedDict
+    from typing_extensions import TypedDict
 
     from narwhals._compliant.dataframe import CompliantDataFrame
     from narwhals._compliant.namespace import EagerNamespace

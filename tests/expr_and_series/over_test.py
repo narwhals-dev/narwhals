@@ -251,8 +251,7 @@ def test_over_anonymous_cumulative(
         if df.implementation.is_pyarrow()
         else pytest.raises(KeyError)
         if df.implementation.is_modin()
-        or (df.implementation.is_pandas() and PANDAS_VERSION < PkgVersion("1.3"))
-        # TODO(unassigned): bug in old pandas + modin.
+        # TODO(unassigned): bug in modin.
         # df.groupby('a')[['a', 'b']].cum_sum() excludes `'a'` from result
         else does_not_raise()
     )
@@ -467,8 +466,6 @@ def test_aggregation_over_without_partition_by(
 
 def test_len_over_2369(constructor: Constructor, request: pytest.FixtureRequest) -> None:
     if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
-        pytest.skip()
-    if "pandas" in str(constructor) and PANDAS_VERSION < PkgVersion("1.5"):
         pytest.skip()
     if any(x in str(constructor) for x in ("modin", "cudf")):
         # https://github.com/modin-project/modin/issues/7508

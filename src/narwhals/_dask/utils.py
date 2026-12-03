@@ -54,7 +54,6 @@ def add_row_index(frame: dd.DataFrame, name: str) -> dd.DataFrame:
     return select_columns_by_name(
         df.assign(**{name: df[name].cumsum(method="blelloch") - 1}),
         [name, *original_cols],
-        Implementation.DASK,
     )
 
 

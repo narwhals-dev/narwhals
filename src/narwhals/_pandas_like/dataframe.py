@@ -40,11 +40,11 @@ if TYPE_CHECKING:
     from io import BytesIO
     from pathlib import Path
     from types import ModuleType
-    from typing import TypeAlias
+    from typing import Self, TypeAlias
 
     import pandas as pd
     import polars as pl
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals._compliant.typing import CompliantDataFrameAny, CompliantLazyFrameAny
     from narwhals._pandas_like.expr import PandasLikeExpr
@@ -443,7 +443,7 @@ class PandasLikeDataFrame(
     # --- reshape ---
     def simple_select(self, *column_names: str) -> Self:
         return self._with_native(
-            select_columns_by_name(self.native, list(column_names), self._implementation),
+            select_columns_by_name(self.native, list(column_names)),
             validate_column_names=False,
         )
 
@@ -677,9 +677,7 @@ class PandasLikeDataFrame(
     def _join_cross(self, other: Self, *, suffix: str) -> pd.DataFrame:
         impl = self._implementation
         backend_version = impl._backend_version()
-        if (impl.is_modin() or impl.is_cudf()) or (
-            impl.is_pandas() and backend_version < (1, 4)
-        ):  # pragma: no cover
+        if impl.is_modin() or impl.is_cudf():  # pragma: no cover
             key_token = generate_temporary_column_name(
                 n_bytes=8, columns=(*self.columns, *other.columns)
             )
@@ -759,11 +757,7 @@ class PandasLikeDataFrame(
         """
         implementation = self._implementation
         return rename(
-            select_columns_by_name(
-                other.native,
-                column_names=columns_to_select,
-                implementation=implementation,
-            ),
+            select_columns_by_name(other.native, column_names=columns_to_select),
             columns=columns_mapping,
             implementation=implementation,
         ).drop_duplicates()

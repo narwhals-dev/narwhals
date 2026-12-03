@@ -46,9 +46,7 @@ from tests.utils import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
-    from typing import TypeVar
-
-    from typing_extensions import assert_type
+    from typing import TypeVar, assert_type
 
     from narwhals.dtypes import DType
     from narwhals.stable.v1.typing import (

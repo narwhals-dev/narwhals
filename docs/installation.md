@@ -2,7 +2,7 @@
 
 ## Installation
 
-Narwhals requires **Python 3.10+** and has no required dependencies: it only ever uses the dataframe libraries you pass into it.
+Narwhals requires **Python 3.11+** and has no required dependencies: it only ever uses the dataframe libraries you pass into it.
 
 Pick the workflow that matches how you manage your project's dependencies.
 
@@ -24,7 +24,7 @@ Pick the workflow that matches how you manage your project's dependencies.
 
 === "pip"
 
-    First, [create and activate](https://docs.python.org/3/library/venv.html) a Python 3.10+ virtual environment, then run:
+    First, [create and activate](https://docs.python.org/3/library/venv.html) a Python 3.11+ virtual environment, then run:
 
     ```terminal
     python -m pip install narwhals

@@ -7,6 +7,7 @@ import pytest
 from packaging.version import Version as PkgVersion
 
 import narwhals as nw
+from narwhals.exceptions import ColumnNotFoundError
 from tests.utils import PANDAS_VERSION, ConstructorEager, assert_equal_data
 
 if TYPE_CHECKING:
@@ -416,3 +417,23 @@ def test_getitem_single_boolean_column(constructor_eager: ConstructorEager) -> N
     )
     with pytest.raises(TypeError):
         df[:, True]
+
+
+@pytest.mark.parametrize(
+    ("mask", "expected"), [([True, False], [True]), ([False, True], [False])]
+)
+def test_getitem_mask_with_boolean_column_names_pandas(
+    mask: list[bool], expected: list[bool]
+) -> None:
+    pd = pytest.importorskip("pandas")
+    data = {True: [1, 2], False: [3, 4]}
+    df = nw.from_native(pd.DataFrame(data), eager_only=True)
+    result = df[mask].to_native()
+    pd.testing.assert_frame_equal(result, pd.DataFrame({k: data[k] for k in expected}))
+
+
+def test_select_missing_name_with_boolean_column_names_pandas() -> None:
+    pd = pytest.importorskip("pandas")
+    df = nw.from_native(pd.DataFrame({True: [1], False: [2]}), eager_only=True)
+    with pytest.raises(ColumnNotFoundError):
+        df.select("a")
