@@ -47,6 +47,7 @@ from narwhals._utils import (
     predicates_contains_list_of_bool,
     qualified_type_name,
     supports_arrow_c_stream,
+    unstable,
     validate_bool_flags,
 )
 from narwhals.dependencies import is_numpy_array_2d, is_pyarrow_table
@@ -2572,6 +2573,61 @@ class LazyFrame(BaseFrame[LazyFrameT]):
             return self._dataframe(collect(eager_backend, **kwargs), level="full")
         msg = f"Unsupported `backend` value.\nExpected one of {get_args(_LazyFrameCollectImpl)} or None, got: {eager_backend}."
         raise ValueError(msg)
+
+    @unstable
+    def collect_batches(
+        self,
+        *,
+        chunk_size: int | None = None,
+        backend: IntoBackend[Polars | Pandas | Arrow] | None = None,
+    ) -> Iterator[DataFrame[Any]]:
+        r"""Materialize this LazyFrame into an iterator of DataFrames.
+
+        Warning:
+            This functionality is considered **unstable**. It may be changed at any point
+            without it being considered a breaking change.
+
+        Backends that can stream results (Polars 1.37+, DuckDB) yield each batch as it
+        is produced. The others, and older Polars versions, collect the whole result
+        first and then split it.
+
+        Arguments:
+            chunk_size: the most rows in each batch. If None, the backend decides how
+                many rows each batch holds; when the result is collected first, it is
+                one batch.
+            backend: specifies which eager backend each batch is collected to. Accepts
+                the same values as in [`collect`][narwhals.LazyFrame.collect].
+
+        Returns:
+            An iterator of DataFrames. An empty result yields no batch.
+
+        Notes:
+            LazyFrame makes no guarantee about row order, so neither the order of the
+            batches nor the order of rows within them is guaranteed.
+
+        Examples:
+            >>> import polars as pl
+            >>> import narwhals as nw
+            >>> lf_native = pl.LazyFrame({"a": [1, 2, 3, 4, 5]})
+            >>> lf = nw.from_native(lf_native)
+            >>> [len(df) for df in lf.collect_batches(chunk_size=2)]
+            [2, 2, 1]
+        """
+        if chunk_size is not None and (
+            isinstance(chunk_size, bool)
+            or not isinstance(chunk_size, int)
+            or chunk_size < 1
+        ):
+            msg = f"`chunk_size` must be a positive integer or None, got: {chunk_size!r}."
+            raise ValueError(msg)
+        eager_backend = None
+        if backend is not None:
+            eager_backend = Implementation.from_backend(backend)
+            if not can_lazyframe_collect(eager_backend):
+                msg = f"Unsupported `backend` value.\nExpected one of {get_args(_LazyFrameCollectImpl)} or None, got: {eager_backend}."
+                raise ValueError(msg)
+        batches = self._compliant_frame.collect_batches(eager_backend, chunk_size)
+        return (self._dataframe(batch, level="full") for batch in batches)
 
     def to_native(self) -> LazyFrameT:
         """Convert Narwhals LazyFrame to native one.
