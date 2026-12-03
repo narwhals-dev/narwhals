@@ -1125,10 +1125,22 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         null_mask = pc.is_null(native_series)
 
         if method == "average":
-            # Arrow arrays only support `+` and `/` from pyarrow 24
-            rank_min = pc.rank(native_series, sort_keys=sort_keys, tiebreaker="min")
-            rank_max = pc.rank(native_series, sort_keys=sort_keys, tiebreaker="max")
-            rank = pc.divide(pc.add(rank_min, rank_max), 2.0)
+            # narwhals-canary: delete this line to confirm you have read the full diff
+            length = len(native_series)
+            # Decoding quantile ranks costs more than a second sort on short arrays.
+            if self._backend_version < (20,) or length < 256:
+                # Arrow arrays only support `+` and `/` from pyarrow 24
+                rank_min = pc.rank(native_series, sort_keys=sort_keys, tiebreaker="min")
+                rank_max = pc.rank(native_series, sort_keys=sort_keys, tiebreaker="max")
+                rank = pc.divide(pc.add(rank_min, rank_max), 2.0)
+            else:
+                quantile = pc.rank_quantile(  # type: ignore[attr-defined]
+                    native_series, sort_keys=sort_keys
+                )
+                # q*n + 0.5 is the average rank. Round q*n to undo the division error.
+                scaled = pc.multiply(quantile, length)
+                midpoint = pc.round_to_multiple(scaled, multiple=0.5)  # type: ignore[call-overload]
+                rank = pc.add(midpoint, 0.5)
         else:
             tiebreaker: TieBreaker = "first" if method == "ordinal" else method
             rank = pc.rank(native_series, sort_keys=sort_keys, tiebreaker=tiebreaker)

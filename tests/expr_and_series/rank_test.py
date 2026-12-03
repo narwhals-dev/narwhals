@@ -131,6 +131,27 @@ def test_rank_empty(
     assert_equal_data(result, {"a": []})
 
 
+@pytest.mark.parametrize("descending", [False, True])
+def test_rank_average_pyarrow_chunks(*, descending: bool) -> None:
+    pa = pytest.importorskip("pyarrow")
+    import pyarrow.compute as pc
+
+    nan = float("nan")
+    values = pa.chunked_array([[3.0, None, nan, 1.0] * 73, [1.0, nan, 2.0] * 73])
+    series = nw.from_native(values, series_only=True)
+    result = series.rank(method="average", descending=descending).to_native()
+
+    order: Literal["ascending", "descending"] = (
+        "descending" if descending else "ascending"
+    )
+    rank_min = pc.rank(values, sort_keys=order, tiebreaker="min")
+    rank_max = pc.rank(values, sort_keys=order, tiebreaker="max")
+    expected = pc.if_else(
+        pc.is_null(values), None, pc.divide(pc.add(rank_min, rank_max), 2.0)
+    )
+    assert result.equals(pa.chunked_array([expected]))
+
+
 @pytest.mark.skipif(PANDAS_VERSION < PkgVersion("2.1"), reason="too old for nullable")
 def test_rank_series_pandas_namesless() -> None:
     pytest.importorskip("pandas")
