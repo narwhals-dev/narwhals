@@ -321,22 +321,30 @@ class DuckDBExpr(SQLExpr["DuckDBLazyFrame", "Expression"]):
 
         def func(df: DuckDBLazyFrame) -> list[Expression]:
             default_col = df._evaluate_single_output_expr(default)
+            native_dtype = (
+                narwhals_to_native_dtype(
+                    return_dtype, self._version, DeferredTimeZone(df.native)
+                )
+                if return_dtype
+                else None
+            )
 
-            results = [
+            def cast_to_return_dtype(value: Expression) -> Expression:
+                # The replacements and `default` may share no type (e.g. ints and a
+                # string), so the `CASE` can only be built from branches cast apart.
+                return value if native_dtype is None else value.cast(native_dtype)
+
+            return [
                 when(
                     F("contains", old_, expr),
                     # From [map_extract docs](https://duckdb.org/docs/stable/sql/functions/map#map_extractmap-key)
                     #   "Return the value for a given key as a list, or NULL if the key is not contained in the map."
-                    F("list_extract", F("map_extract", mapping_expr, expr), lit(1)),
-                ).otherwise(default_col)
+                    cast_to_return_dtype(
+                        F("list_extract", F("map_extract", mapping_expr, expr), lit(1))
+                    ),
+                ).otherwise(cast_to_return_dtype(default_col))
                 for expr in self(df)
             ]
-
-            if return_dtype:
-                tz = DeferredTimeZone(df.native)
-                native_dtype = narwhals_to_native_dtype(return_dtype, self._version, tz)
-                return [res.cast(native_dtype) for res in results]
-            return results
 
         return self.__class__(
             func,

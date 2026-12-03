@@ -393,16 +393,25 @@ class IbisExpr(SQLExpr["IbisLazyFrame", "ir.Value"]):
 
         def func(df: IbisLazyFrame) -> list[ir.Value]:
             default_col = df._evaluate_single_output_expr(default)
+            native_dtype = (
+                narwhals_to_native_dtype(return_dtype, self._version)
+                if return_dtype
+                else None
+            )
 
-            results = [
-                ns._when(expr.isin(keys), mapping_expr[expr], default_col)
+            def cast_to_return_dtype(value: ir.Value) -> ir.Value:
+                # The replacements and `default` may share no type (e.g. ints and a
+                # string), so the `CASE` can only be built from branches cast apart.
+                return value if native_dtype is None else value.cast(native_dtype)  # pyright: ignore[reportArgumentType, reportCallIssue]
+
+            return [
+                ns._when(
+                    expr.isin(keys),
+                    cast_to_return_dtype(mapping_expr[expr]),
+                    cast_to_return_dtype(default_col),
+                )
                 for expr in self(df)
             ]
-
-            if return_dtype:
-                native_dtype = narwhals_to_native_dtype(return_dtype, self._version)
-                return [res.cast(native_dtype) for res in results]  # pyright: ignore[reportArgumentType, reportCallIssue]
-            return results
 
         return self.__class__(
             func,

@@ -1484,9 +1484,14 @@ class Series(Generic[IntoSeriesT]):
             default: Set values that were not replaced to this value. If no default is
                 specified, (default), an error is raised if any values were not replaced.
                 Accepts expression input. Non-expression inputs are parsed as literals.
-            return_dtype: The data type of the resulting expression. If set to `None`
-                (default), the data type is determined automatically based on the other
-                inputs.
+            return_dtype: The data type of the resulting Series. The replacement
+                values and `default` are each cast to it, so they don't need a common
+                type (e.g. integer replacements with a string `default` and
+                `return_dtype=nw.String`). Only the values that end up in the result
+                need to fit it. One that doesn't fit raises an error, except on
+                Polars (when `default` is set) and PySpark<4, which return null. If
+                set to `None` (default), the data type is determined automatically
+                based on the other inputs.
 
         Raises:
             InvalidOperationError: If any non-null values in the original column were not

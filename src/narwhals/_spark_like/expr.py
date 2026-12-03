@@ -407,20 +407,29 @@ class SparkLikeExpr(SQLExpr["SparkLikeLazyFrame", "Column"]):
 
         def func(df: SparkLikeLazyFrame) -> list[Column]:
             default_col = df._evaluate_single_output_expr(default)
+            native_dtype = (
+                narwhals_to_native_dtype(
+                    return_dtype,
+                    self._version,
+                    self._native_dtypes,
+                    df.native.sparkSession,
+                )
+                if return_dtype
+                else None
+            )
 
-            results = [
+            def cast_to_return_dtype(value: Column) -> Column:
+                # The replacements and `default` may share no type (e.g. ints and a
+                # string), so the `CASE` can only be built from branches cast apart.
+                return value if native_dtype is None else value.cast(native_dtype)
+
+            return [
                 F.when(
-                    F.array_contains(F.map_keys(mapping_expr), expr), mapping_expr[expr]
-                ).otherwise(default_col)
+                    F.array_contains(F.map_keys(mapping_expr), expr),
+                    cast_to_return_dtype(mapping_expr[expr]),
+                ).otherwise(cast_to_return_dtype(default_col))
                 for expr in self(df)
             ]
-            if return_dtype:
-                session = df.native.sparkSession
-                spark_dtype = narwhals_to_native_dtype(
-                    return_dtype, self._version, self._native_dtypes, session
-                )
-                return [result.cast(spark_dtype) for result in results]
-            return results
 
         return self.__class__(
             func,
