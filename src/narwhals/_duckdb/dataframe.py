@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import suppress
 from functools import reduce
 from operator import and_
 from typing import TYPE_CHECKING, Any, Literal
@@ -8,6 +9,8 @@ import duckdb
 from duckdb import StarExpression
 
 from narwhals._duckdb.utils import (
+    BACKEND_VERSION,
+    DEFAULT_CONNECTION_LOCK,
     DeferredTimeZone,
     F,
     catch_duckdb_exception,
@@ -17,6 +20,7 @@ from narwhals._duckdb.utils import (
     lit,
     native_to_narwhals_dtype,
     qualified_col,
+    temporary_view_name,
     window_expression,
 )
 from narwhals._sql.dataframe import SQLLazyFrame
@@ -31,7 +35,6 @@ from narwhals._utils import (
     requires,
 )
 from narwhals.dependencies import get_duckdb
-from narwhals.exceptions import InvalidOperationError
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Mapping, Sequence
@@ -181,15 +184,19 @@ class DuckDBLazyFrame(
         selection = [
             val.alias(name) for name, val in evaluate_exprs_and_aliases(self, *exprs)
         ]
+        if error := self._check_empty_selection_supported(selection):
+            raise error
         try:
             return self._with_native(self.native.aggregate(selection))
         except Exception as e:  # noqa: BLE001
             raise catch_duckdb_exception(e, self) from None
 
     def select(self, *exprs: DuckDBExpr) -> Self:
-        selection = (
+        selection = [
             val.alias(name) for name, val in evaluate_exprs_and_aliases(self, *exprs)
-        )
+        ]
+        if error := self._check_empty_selection_supported(selection):
+            raise error
         try:
             return self._with_native(self.native.select(*selection))
         except Exception as e:  # noqa: BLE001
@@ -398,13 +405,29 @@ class DuckDBLazyFrame(
             else f'rhs."{name}"'
             for name in keep_cols
         )
-        query = f"""
-            SELECT {",".join(rhs_select)}
-            FROM lhs
-            ASOF LEFT JOIN rhs
-            ON {condition}
-            """  # noqa: S608
-        joined = duckdb.sql(query)
+        # Found by replacement scan, which a table or view of the same name on the
+        # connection would shadow: hence names no user table should have.
+        _narwhals_asof_lhs, _narwhals_asof_rhs = lhs, rhs
+
+        def query(source: str) -> str:
+            return f"""
+                SELECT {",".join(rhs_select)}
+                FROM {source} AS lhs
+                ASOF LEFT JOIN _narwhals_asof_rhs AS rhs
+                ON {condition}
+                """  # noqa: S608
+
+        joined = None
+        if BACKEND_VERSION < (2,):
+            # `rel.query`'s view would outlive the frame on the default connection.
+            with DEFAULT_CONNECTION_LOCK, suppress(duckdb.InvalidInputException):
+                joined = duckdb.sql(query("_narwhals_asof_lhs"))
+        if joined is None:  # pragma: no branch  # only False on duckdb<2
+            # `rel.query` runs on the relation's own connection, at the cost of a view,
+            # see `temporary_view_name`. Unavoidable until the relational API gains
+            # ASOF LEFT JOIN support.
+            view = temporary_view_name(lhs)
+            joined = lhs.query(view, query(view))
         assert joined is not None  # noqa: S101
 
         select = [col(name) for name in lhs.columns]
@@ -468,64 +491,61 @@ class DuckDBLazyFrame(
         return self._with_native(self.native.sort(*it))
 
     def top_k(self, k: int, *, by: Iterable[str], reverse: bool | Sequence[bool]) -> Self:
-        _rel = self.native
         by = list(by)
         if isinstance(reverse, bool):
             descending = extend_bool(not reverse, len(by))
         else:
             descending = tuple(not rev for rev in reverse)
+        tmp_name = generate_temporary_column_name(8, self.columns, prefix="row_number_")
         expr = window_expression(
             F("row_number"),
             order_by=by,
             descending=descending,
             nulls_last=extend_bool(True, len(by)),
         )
-        condition = expr <= lit(k)
-        query = f"""
-            SELECT *
-            FROM _rel
-            QUALIFY {condition}
-        """  # noqa: S608
-        rel = duckdb.sql(query)
-        assert rel is not None  # noqa: S101
-        return self._with_native(rel)
+        return self._with_native(
+            self.native.select(StarExpression(), expr.alias(tmp_name)).filter(
+                col(tmp_name) <= lit(k)
+            )
+        ).drop([tmp_name], strict=False)
 
     def drop_nulls(self, subset: Sequence[str] | None) -> Self:
         subset_ = subset if subset is not None else self.columns
         keep_condition = reduce(and_, (col(name).isnotnull() for name in subset_))
         return self._with_native(self.native.filter(keep_condition))
 
-    def explode(self, columns: Sequence[str]) -> Self:
-        dtypes = self._version.dtypes
-        schema = self.collect_schema()
-        for name in columns:
-            dtype = schema[name]
-            if dtype != dtypes.List:
-                msg = (
-                    f"`explode` operation not supported for dtype `{dtype}`, "
-                    "expected List type"
-                )
-                raise InvalidOperationError(msg)
-
-        if len(columns) != 1:
-            msg = (
-                "Exploding on multiple columns is not supported with DuckDB backend since "
-                "we cannot guarantee that the exploded columns have matching element counts."
-            )
-            raise NotImplementedError(msg)
-
-        col_to_explode = col(columns[0])
+    def explode(
+        self,
+        columns: Sequence[str],
+        *,
+        empty_as_null: bool = True,
+        keep_nulls: bool = True,
+    ) -> Self:
+        col_to_explode = col(self._validate_explode_columns(columns))
         rel = self.native
         original_columns = self.columns
 
         zero = lit(0)
-        not_null_condition = col_to_explode.isnotnull() & F("len", col_to_explode) > zero
+        # The union below emits a null row for both empty and null lists, so drop the
+        # rows the flags exclude up front.
+        if not empty_as_null:
+            rel = rel.filter(
+                ~col_to_explode.isnotnull() | (F("len", col_to_explode) > zero)
+            )
+        if not keep_nulls:
+            rel = rel.filter(col_to_explode.isnotnull())
+
+        not_null_condition = col_to_explode.isnotnull() & (
+            F("len", col_to_explode) > zero
+        )
         non_null_rel = rel.filter(not_null_condition).select(
             *(
                 F("unnest", col_to_explode).alias(name) if name in columns else name
                 for name in original_columns
             )
         )
+        if not (empty_as_null or keep_nulls):
+            return self._with_native(non_null_rel)
 
         null_rel = rel.filter(~not_null_condition).select(
             *(
@@ -556,18 +576,30 @@ class DuckDBLazyFrame(
 
         unpivot_on = join_column_names(*on_)
         _rel = self.native
-        # Replace with Python API once
+        # Replace with the Python API once
         # https://github.com/duckdb/duckdb/discussions/16980 is addressed.
-        query = f"""
-            unpivot _rel
-            on {unpivot_on}
-            into
-                name {col(variable_name)}
-                value {col(value_name)}
-            """
-        rel = duckdb.sql(query)
-        assert rel is not None  # noqa: S101
-        return self._with_native(rel.select(*[*index_, variable_name, value_name]))
+
+        def query(source: str) -> str:
+            return f"""
+                unpivot {source}
+                on {unpivot_on}
+                into
+                    name {col(variable_name)}
+                    value {col(value_name)}
+                """
+
+        unpivoted = None
+        if BACKEND_VERSION < (2,):
+            # `rel.query`'s view would outlive the frame on the default connection.
+            with DEFAULT_CONNECTION_LOCK, suppress(duckdb.InvalidInputException):
+                unpivoted = duckdb.sql(query("_rel"))
+        if unpivoted is None:  # pragma: no branch  # only False on duckdb<2
+            # `rel.query` runs on the relation's own connection, at the cost of a view,
+            # see `temporary_view_name`.
+            view = temporary_view_name(_rel)
+            unpivoted = _rel.query(view, query(view))
+        assert unpivoted is not None  # noqa: S101
+        return self._with_native(unpivoted.select(*index_, variable_name, value_name))
 
     @requires.backend_version((1, 3))
     def with_row_index(self, name: str, order_by: Sequence[str]) -> Self:

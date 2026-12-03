@@ -31,7 +31,7 @@ from narwhals.dependencies import is_pandas_like_series
 from narwhals.exceptions import ShapeError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator, Mapping
+    from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
     from types import ModuleType
     from typing import TypeAlias
 
@@ -69,10 +69,10 @@ PD_DATETIME_RGX = r"""^
         (?:,                                      # Begin non-capturing group for optional timezone
             \s*                                   # Optional whitespace after comma
             (?P<time_zone>                        # Start named group for timezone
-                [a-zA-Z\/]+                       # Match timezone name, e.g., UTC, America/New_York
+                [a-zA-Z0-9_+\/-]+                 # IANA name, e.g. UTC, America/Port-au-Prince, Etc/GMT+5
                 (?:[+-]\d{2}:\d{2})?              # Optional offset in format +HH:MM or -HH:MM
                 |                                 # OR
-                pytz\.FixedOffset\(\d+\)          # Match pytz.FixedOffset with integer offset in parentheses
+                pytz\.FixedOffset\(-?\d+\)        # Match pytz.FixedOffset with integer offset in parentheses
             )                                     # End time_zone group
         )?                                        # End optional timezone group
     \]                                            # Closing bracket for datetime64
@@ -170,9 +170,13 @@ def set_index(
 
     We can set `copy` / `inplace` based on implementation/version.
     """
-    if isinstance(index, implementation.to_native_namespace().Index) and (
-        expected_len := len(index)
-    ) != (actual_len := len(obj)):
+    ns = implementation.to_native_namespace()
+    if isinstance(index, list) and index and all(map(is_pandas_like_series, index)):
+        # As in `DataFrame.set_index`: one array gives a flat index, several a MultiIndex.
+        index = index[0] if len(index) == 1 else ns.MultiIndex.from_arrays(index)
+    if isinstance(index, ns.Index) and (expected_len := len(index)) != (
+        actual_len := len(obj)
+    ):
         msg = f"Expected object of length {expected_len}, got length: {actual_len}"
         raise ShapeError(msg)
     if implementation is Implementation.CUDF:
@@ -647,6 +651,14 @@ def select_columns_by_name(
         if error := check_columns_exist(column_names, available=df.columns.tolist()):
             raise error from e
         raise
+
+
+def drop_null_keys(df: pd.DataFrame, keys: Sequence[str]) -> pd.DataFrame:
+    """Drop rows with a null in any of `keys`, to match Polars' joins on null keys."""
+    # `dropna` copies the whole frame even when there is nothing to drop.
+    if any(df[key].isna().any() for key in keys):
+        return df.dropna(subset=keys, how="any")
+    return df
 
 
 def is_non_nullable_boolean(s: PandasLikeSeries) -> bool:

@@ -166,9 +166,6 @@ class ArrowExpr(EagerExpr["ArrowDataFrame", ArrowSeries]):
             else:
                 _, aliases = evaluate_output_names_and_aliases(self, df, [])
                 leaf_ce = self
-            if order_by:
-                df = df.sort(*order_by, descending=False, nulls_last=False)
-
             if overlap := set(aliases).intersection(partition_by):
                 # E.g. `df.select(nw.all().sum().over('a'))`. This is well-defined,
                 # we just don't support it yet.
@@ -181,7 +178,12 @@ class ArrowExpr(EagerExpr["ArrowDataFrame", ArrowSeries]):
             partition_tbl = df.simple_select(*partition_by)
             has_nulls = [ca.null_count > 0 for ca in partition_tbl.native.columns]
             if not any(has_nulls):
-                tmp = df.group_by(partition_by, drop_null_keys=False).agg(leaf_ce)
+                grouped_df = (
+                    df.sort(*order_by, descending=False, nulls_last=False)
+                    if order_by
+                    else df
+                )
+                tmp = grouped_df.group_by(partition_by, drop_null_keys=False).agg(leaf_ce)
                 tmp = partition_tbl.join(
                     tmp,
                     how="left",
@@ -219,7 +221,14 @@ class ArrowExpr(EagerExpr["ArrowDataFrame", ArrowSeries]):
                     encoded_cols.append(plx._expr._from_series(indices))
 
             tbl_encoded = df.with_columns(*encoded_cols)
-            windowed = tbl_encoded.group_by(group_keys, drop_null_keys=False).agg(leaf_ce)
+            grouped_encoded = (
+                tbl_encoded.sort(*order_by, descending=False, nulls_last=False)
+                if order_by
+                else tbl_encoded
+            )
+            windowed = grouped_encoded.group_by(group_keys, drop_null_keys=False).agg(
+                leaf_ce
+            )
             ret = tbl_encoded.simple_select(*group_keys).join(
                 windowed,
                 left_on=group_keys,

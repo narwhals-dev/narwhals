@@ -11,12 +11,14 @@ from narwhals._utils import (
     Version,
     _Implementation,
     _resolve_sample_size,
+    _validate_bin_intervals,
     _validate_rolling_arguments,
     eager_namespace,
     ensure_type,
     generate_repr,
     is_compliant_series,
     is_index_selector,
+    native_repr,
     qualified_type_name,
     supports_arrow_c_array,
     supports_arrow_c_stream,
@@ -36,6 +38,7 @@ from narwhals.functions import col
 from narwhals.series_cat import SeriesCatNamespace
 from narwhals.series_dt import SeriesDateTimeNamespace
 from narwhals.series_list import SeriesListNamespace
+from narwhals.series_map import SeriesMapNamespace
 from narwhals.series_str import SeriesStringNamespace
 from narwhals.series_struct import SeriesStructNamespace
 from narwhals.translate import to_native
@@ -578,7 +581,7 @@ class Series(Generic[IntoSeriesT]):
         return function(self, *args, **kwargs)
 
     def __repr__(self) -> str:  # pragma: no cover
-        return generate_repr("Narwhals Series", self.to_native().__repr__())
+        return generate_repr("Narwhals Series", native_repr(self._compliant_series))
 
     def __len__(self) -> int:
         return len(self._compliant_series)
@@ -1032,6 +1035,53 @@ class Series(Generic[IntoSeriesT]):
             self._compliant_series.clip(
                 lower_bound=self._extract_native(lower_bound),
                 upper_bound=self._extract_native(upper_bound),
+            )
+        )
+
+    @unstable
+    def bin_intervals(
+        self,
+        intervals: Sequence[float],
+        *,
+        labels: Sequence[str] | Literal[False],
+        right_closed: bool = False,
+    ) -> Self:
+        """Assign each integer or floating-point value to a bin.
+
+        Warning:
+            This functionality is considered **unstable**. It may be changed at any point
+            without it being considered a breaking change.
+
+        Arguments:
+            intervals: Strictly increasing, finite breakpoints. Pass `[]` for a single bin.
+            labels: One unique string per bin, or `False` for zero-based `UInt32` indices.
+            right_closed: Use right-closed bins `(a, b]` instead of left-closed `[a, b)`.
+
+        Notes:
+            - Labelled output is `Categorical` on PyArrow and `Enum` elsewhere.
+            - Nulls stay null and NaN goes in the last bin. NumPy-backed pandas treats
+              NaN as null, so `labels=False` returns `Float64` when a value is missing.
+            - The Polars backend requires Polars 0.20.8 or newer. It compares breakpoints
+              as `Float64`, so binning can lose precision beyond `2**53` in magnitude.
+
+        Examples:
+            >>> import pandas as pd
+            >>> import narwhals as nw
+            >>>
+            >>> s_native = pd.Series([0, 1, 2, 3])
+            >>> nw.from_native(s_native, series_only=True).bin_intervals(
+            ...     [1, 2], labels=False
+            ... ).to_native()
+            0    0
+            1    1
+            2    2
+            3    2
+            dtype: uint32
+        """
+        intervals, labels = _validate_bin_intervals(intervals, labels)
+        return self._with_compliant(
+            self._compliant_series.bin_intervals(
+                intervals, labels=labels, right_closed=right_closed
             )
         )
 
@@ -2854,14 +2904,19 @@ class Series(Generic[IntoSeriesT]):
     ) -> DataFrame[Any]:
         """Bin values into buckets and count their occurrences.
 
+        Null and NaN values are not counted.
+
         Warning:
             This functionality is considered **unstable**. It may be changed at any point
             without it being considered a breaking change.
 
         Arguments:
-            bins: A monotonically increasing sequence of values.
-            bin_count: If no bins provided, this will be used to determine the distance of the bins.
-            include_breakpoint: Include a column that shows the intervals as categories.
+            bins: A monotonically increasing sequence of bin edges.
+            bin_count: Number of equal-width bins spanning the data, used when `bins`
+                is not given. If every value is null or NaN, the bins span [0, 1].
+                Defaults to 10.
+            include_breakpoint: Include a `breakpoint` column with the upper edge of
+                each bin.
 
         Examples:
             >>> import pandas as pd
@@ -3108,6 +3163,10 @@ class Series(Generic[IntoSeriesT]):
     @property
     def list(self) -> SeriesListNamespace[Self]:
         return SeriesListNamespace(self)
+
+    @property
+    def map(self) -> SeriesMapNamespace[Self]:
+        return SeriesMapNamespace(self)
 
     @property
     def struct(self) -> SeriesStructNamespace[Self]:

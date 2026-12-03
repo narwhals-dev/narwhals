@@ -20,6 +20,7 @@ from narwhals._utils import (
     maybe_get_index,
     maybe_reset_index,
     maybe_set_index,
+    not_implemented,
     validate_strict_and_pass_though,
 )
 from narwhals.dataframe import DataFrame as NwDataFrame, LazyFrame as NwLazyFrame
@@ -75,6 +76,8 @@ from narwhals.stable.v1.typing import (
 )
 from narwhals.translate import _from_native_impl, get_native_namespace, to_py_scalar
 
+__version__: str
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
     from types import ModuleType
@@ -128,6 +131,17 @@ if TYPE_CHECKING:
     T = TypeVar("T", default=Any)
     P = ParamSpec("P")
     R = TypeVar("R")
+
+
+if not TYPE_CHECKING:
+
+    def __getattr__(name: str) -> Any:
+        if name == "__version__":
+            return nw.__version__
+        msg = f"module {__name__!r} has no attribute {name!r}"
+        raise AttributeError(msg)
+else:
+    ...
 
 
 # NOTE legit
@@ -413,9 +427,15 @@ class Series(NwSeries[IntoSeriesT]):
         issue_warning(msg, NarwhalsUnstableWarning)
         return super().any_value(ignore_nulls=ignore_nulls)
 
+    # Too unstable to consider including here.
+    bin_intervals: Any = not_implemented()
+
 
 class Expr(NwExpr):
     _version = Version.V1
+
+    # Too unstable to consider including here.
+    bin_intervals: Any = not_implemented()
 
     def _l1_norm(self) -> Self:
         return super()._taxicab_norm()

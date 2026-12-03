@@ -11,6 +11,7 @@ from narwhals._pandas_like.series import PANDAS_TO_NUMPY_DTYPE_MISSING, PandasLi
 from narwhals._pandas_like.utils import (
     align_and_extract_native,
     broadcast_series_to_index,
+    drop_null_keys,
     get_dtype_backend,
     import_array_module,
     iter_dtype_backends,
@@ -610,7 +611,7 @@ class PandasLikeDataFrame(
     def _join_inner(
         self, other: Self, *, left_on: Sequence[str], right_on: Sequence[str], suffix: str
     ) -> pd.DataFrame:
-        return self.native.dropna(subset=left_on, how="any").merge(
+        return drop_null_keys(self.native, left_on).merge(
             other.native,
             left_on=left_on,
             right_on=right_on,
@@ -622,7 +623,7 @@ class PandasLikeDataFrame(
         self, other: Self, *, left_on: Sequence[str], right_on: Sequence[str], suffix: str
     ) -> pd.DataFrame:
         result_native = self.native.merge(
-            other.native.dropna(subset=right_on, how="any"),
+            drop_null_keys(other.native, right_on),
             how="left",
             left_on=left_on,
             right_on=right_on,
@@ -705,7 +706,7 @@ class PandasLikeDataFrame(
             columns_to_select=list(right_on),
             columns_mapping=dict(zip(right_on, left_on, strict=False)),
         )
-        return self.native.dropna(subset=left_on, how="any").merge(
+        return drop_null_keys(self.native, left_on).merge(
             other_native, how="inner", left_on=left_on, right_on=left_on
         )
 
@@ -716,7 +717,7 @@ class PandasLikeDataFrame(
 
         if impl.is_cudf():
             return self.native.merge(
-                other.native.dropna(subset=left_on, how="any"),
+                drop_null_keys(other.native, left_on),
                 how="leftanti",
                 left_on=left_on,
                 right_on=right_on,
@@ -732,7 +733,7 @@ class PandasLikeDataFrame(
             columns_mapping=dict(zip(right_on, left_on, strict=True)),
         )
         result_native = self.native.merge(
-            other_native.dropna(subset=left_on, how="any"),
+            drop_null_keys(other_native, left_on),
             # TODO(FBruzzesi): See https://github.com/modin-project/modin/issues/7384
             how="left" if impl.is_pandas() else "outer",
             indicator=indicator_token,
@@ -905,13 +906,9 @@ class PandasLikeDataFrame(
         if backend is Implementation.DASK:
             import dask.dataframe as dd  # ignore-banned-import
 
-            from narwhals._dask.dataframe import DaskLazyFrame
-
-            return DaskLazyFrame(
-                native_dataframe=dd.from_pandas(pandas_df),
-                validate_backend_version=True,
-                version=self._version,
-            )
+            native_dask = dd.from_pandas(pandas_df)
+            dask_ns = self._version.namespace.from_backend(Implementation.DASK)
+            return dask_ns.compliant.from_native(native_dask)
         if backend is Implementation.IBIS:
             import ibis  # ignore-banned-import
 
@@ -1222,33 +1219,61 @@ class PandasLikeDataFrame(
             )
         )
 
-    def explode(self, columns: Sequence[str]) -> Self:
-        dtypes = self._version.dtypes
-
+    def _validate_explode_dtypes(self, columns: Sequence[str]) -> None:
+        list_dtype = self._version.dtypes.List
         schema = self.collect_schema()
-        for col_to_explode in columns:
-            dtype = schema[col_to_explode]
-
-            if dtype != dtypes.List:
+        for name in columns:
+            if (dtype := schema[name]) != list_dtype:
                 msg = (
                     f"`explode` operation not supported for dtype `{dtype}`, "
                     "expected List type"
                 )
                 raise InvalidOperationError(msg)
 
+    def explode(
+        self,
+        columns: Sequence[str],
+        *,
+        empty_as_null: bool = True,
+        keep_nulls: bool = True,
+    ) -> Self:
+        self._validate_explode_dtypes(columns)
+
+        native_frame = self.native
+        empty_rows = 1 if empty_as_null else 0
+        null_rows = 1 if keep_nulls else 0
+
+        def explode_shape(name: str) -> pd.Series[int]:
+            # Per-row "shape" of the explode: a real list (length >= 1) keeps its
+            # length, while an empty `[]` / null list maps to *minus* the number of rows
+            # it expands to under the flags (`0` => drops out, `-1` => a single null row).
+            # pandas<3 `list.len` resets the index, so align it back to the frame.
+            raw = set_index(
+                native_frame[name].list.len(),
+                native_frame.index,
+                implementation=self._implementation,
+            )
+            is_null = native_frame[name].isna()
+            return raw.mask(raw == 0, -empty_rows).where(~is_null, -null_rows)
+
+        # Multiple columns can only be exploded together if they share this shape per row.
+        shapes: list[pd.Series[int]] = []
+        if len(columns) > 1:
+            shapes = [explode_shape(name) for name in columns]
+            if not all((shape == shapes[0]).all() for shape in shapes[1:]):
+                msg = "exploded columns must have matching element counts"
+                raise ShapeError(msg)
+
+        # Drop cells that expand to zero rows up front, else native `explode` would emit
+        # a null row for every empty/null list.
+        if not (empty_as_null and keep_nulls):
+            anchor_shape = shapes[0] if shapes else explode_shape(columns[0])
+            native_frame = native_frame[anchor_shape != 0]
+
         if len(columns) == 1:
             return self._with_native(
-                self.native.explode(columns[0]), validate_column_names=False
+                native_frame.explode(columns[0]), validate_column_names=False
             )
-        native_frame = self.native
-        anchor_series = native_frame[columns[0]].list.len()
-
-        if not all(
-            (native_frame[col_name].list.len() == anchor_series).all()
-            for col_name in columns[1:]
-        ):
-            msg = "exploded columns must have matching element counts"
-            raise ShapeError(msg)
 
         original_columns = self.columns
         other_columns = [c for c in original_columns if c not in columns]

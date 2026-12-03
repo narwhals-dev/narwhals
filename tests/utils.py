@@ -174,9 +174,9 @@ def assert_equal_data(result: Any, expected: Mapping[str, Any]) -> None:
             elif lhs is None:
                 are_equivalent_values = rhs is None
             elif isinstance(lhs, list) and isinstance(rhs, list):
-                are_equivalent_values = all(
+                are_equivalent_values = len(lhs) == len(rhs) and all(
                     left_side == right_side
-                    for left_side, right_side in zip(lhs, rhs, strict=False)
+                    for left_side, right_side in zip(lhs, rhs, strict=True)
                 )
             elif is_pd_na(lhs):
                 are_equivalent_values = is_pd_na(rhs)
@@ -291,6 +291,12 @@ def uses_pyarrow_backend(constructor: Constructor | ConstructorEager) -> bool:
     }
 
 
+def skip_if_no_tz_support(constructor: Constructor, /) -> None:
+    """Skip pyarrow-backed constructors on Windows without a tz database."""
+    if is_pyarrow_windows_no_tzdata(constructor):
+        pytest.skip(reason="pyarrow needs a tz database on Windows")
+
+
 def maybe_collect(df: Frame) -> Frame:
     """Collect to DataFrame if it is a LazyFrame.
 
@@ -301,12 +307,20 @@ def maybe_collect(df: Frame) -> Frame:
 
 
 def time_unit_compat(time_unit: TimeUnit, request: pytest.FixtureRequest, /) -> TimeUnit:
-    """Replace `time_unit` with one that is supported by the requested backend."""
+    """Replace `time_unit` with one that is supported by the requested backend.
+
+    The backend is read from the test id (`request.node.callspec.id`), which only
+    contains a backend name if the test is parametrized by a `constructor*` fixture.
+    Matching on the id by hand is error-prone (`"pyarrow"` also matches
+    `"pandas[pyarrow]"`), so this function does it once.
+
+    The test does not have to call the constructor, only to request one of
+    `_CONSTRUCTOR_FIXTURE_NAMES` next to `request`.
+    """
     if _CONSTRUCTOR_FIXTURE_NAMES.isdisjoint(request.fixturenames):  # pragma: no cover
         msg = (
-            f"`time_unit_compat` requires the test function to use a `constructor*` fixture.\n"
-            f"Hint:\n\n"
-            f"Try adding one of these as a parameter:\n    {sorted(_CONSTRUCTOR_FIXTURE_NAMES)!r}"
+            "`time_unit_compat` reads the backend from the test id, so the test must "
+            f"request one of these fixtures: {sorted(_CONSTRUCTOR_FIXTURE_NAMES)!r}"
         )
         raise NotImplementedError(msg)
     request_id = request.node.callspec.id

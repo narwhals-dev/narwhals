@@ -9,6 +9,7 @@ from narwhals._compliant.any_namespace import (
     CatNamespace,
     DateTimeNamespace,
     ListNamespace,
+    MapNamespace,
     NameNamespace,
     StringNamespace,
     StructNamespace,
@@ -395,7 +396,7 @@ class EagerExpr(
 
     def _reuse_series_namespace(
         self,
-        series_namespace: Literal["cat", "dt", "list", "name", "str", "struct"],
+        series_namespace: Literal["cat", "dt", "list", "map", "name", "str", "struct"],
         method_name: str,
         **expressifiable_args: Any,
     ) -> Self:
@@ -578,6 +579,17 @@ class EagerExpr(
         return self._reuse_series("arg_max", returns_scalar=True)
 
     # Other
+
+    def bin_intervals(
+        self,
+        intervals: Sequence[float],
+        *,
+        labels: Sequence[str] | Literal[False],
+        right_closed: bool,
+    ) -> Self:
+        return self._reuse_series(
+            "bin_intervals", intervals=intervals, labels=labels, right_closed=right_closed
+        )
 
     def clip(self, lower_bound: Self, upper_bound: Self) -> Self:
         return self._reuse_series(
@@ -911,6 +923,10 @@ class EagerExpr(
         return EagerExprListNamespace(self)
 
     @property
+    def map(self) -> EagerExprMapNamespace[Self]:
+        return EagerExprMapNamespace(self)
+
+    @property
     def name(self) -> EagerExprNameNamespace[Self]:
         return EagerExprNameNamespace(self)
 
@@ -1228,6 +1244,13 @@ class EagerExprStringNamespace(
         return self.compliant._reuse_series_namespace(
             "str", "pad_end", length=length, fill_char=fill_char
         )
+
+
+class EagerExprMapNamespace(
+    EagerExprNamespace[EagerExprT], MapNamespace[EagerExprT], Generic[EagerExprT]
+):
+    def get(self, key: NonNestedLiteral) -> EagerExprT:
+        return self.compliant._reuse_series_namespace("map", "get", key=key)
 
 
 class EagerExprStructNamespace(

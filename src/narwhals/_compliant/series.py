@@ -6,6 +6,7 @@ from narwhals._compliant.any_namespace import (
     CatNamespace,
     DateTimeNamespace,
     ListNamespace,
+    MapNamespace,
     StringNamespace,
     StructNamespace,
 )
@@ -68,6 +69,7 @@ __all__ = [
     "EagerSeriesDateTimeNamespace",
     "EagerSeriesHist",
     "EagerSeriesListNamespace",
+    "EagerSeriesMapNamespace",
     "EagerSeriesNamespace",
     "EagerSeriesStringNamespace",
     "EagerSeriesStructNamespace",
@@ -267,6 +269,8 @@ class EagerSeries(CompliantSeries[NativeSeriesT], Protocol[NativeSeriesT]):
     @property
     def list(self) -> EagerSeriesListNamespace[Self, NativeSeriesT]: ...
     @property
+    def map(self) -> EagerSeriesMapNamespace[Self, NativeSeriesT]: ...
+    @property
     def struct(self) -> EagerSeriesStructNamespace[Self, NativeSeriesT]: ...
 
 
@@ -332,6 +336,13 @@ class EagerSeriesListNamespace(  # pyright: ignore[reportInvalidTypeVarUse]
 ): ...
 
 
+class EagerSeriesMapNamespace(  # type: ignore[misc]
+    _SeriesNamespace[EagerSeriesT_co, NativeSeriesT_co],
+    MapNamespace[EagerSeriesT_co],
+    Protocol[EagerSeriesT_co, NativeSeriesT_co],
+): ...
+
+
 class EagerSeriesStringNamespace(
     _SeriesNamespace[EagerSeriesT, NativeSeriesT_co],
     StringNamespace[EagerSeriesT],
@@ -380,7 +391,8 @@ class EagerSeriesHist(Protocol[NativeSeriesT, _CountsT_co]):  # type: ignore[mis
 
     # NOTE: **Should** be handled at narwhals-level
     def data_empty(self) -> HistData[NativeSeriesT, _CountsT_co]:
-        return {"breakpoint": [], "count": []} if self._breakpoint else {"count": []}
+        # No bins: typed like the result of a series that has data, not as plain lists
+        return self.series_empty(0)
 
     # NOTE: *Could* be handled at narwhals-level, **iff** we add `nw.repeat`, `nw.linear_space`
     # See https://github.com/narwhals-dev/narwhals/pull/2839#discussion_r2215630696
