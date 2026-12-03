@@ -335,7 +335,7 @@ class ArrowDataFrame(
         else:
             selector = columns
         # NOTE: Fixed in https://github.com/zen-xu/pyarrow-stubs/pull/221
-        return self._with_native(self.native.select(selector))  # pyright: ignore[reportArgumentType]
+        return self._with_native(self.native.select(selector))
 
     @property
     def schema(self) -> dict[str, DType]:

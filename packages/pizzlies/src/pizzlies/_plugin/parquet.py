@@ -314,7 +314,7 @@ def _zstd() -> Any:
             raise NotImplementedError(msg) from None
     else:
         try:  # optional: `pip install pizzlies[zstd]`
-            from backports import zstd  # type: ignore[import-not-found,unused-ignore]  # pyright: ignore[reportMissingImports]
+            from backports import zstd  # type: ignore[import-not-found,unused-ignore]
         except ImportError:
             msg = (
                 "Reading zstd-compressed Parquet needs Python 3.14+, or the "

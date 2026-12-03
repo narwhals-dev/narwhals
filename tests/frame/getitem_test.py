@@ -268,7 +268,7 @@ def test_getitem_ndarray_columns_labels(constructor_eager: ConstructorEager) -> 
 
     data = {"col1": ["a", "b", "c", "d"], "col2": np.arange(4), "col3": [4, 3, 2, 1]}
     nw_df = nw.from_native(constructor_eager(data), eager_only=True)
-    arr: np.ndarray[tuple[int], np.dtype[Any]] = np.array(["col1", "col2"])  # pyright: ignore[reportAssignmentType]
+    arr: np.ndarray[tuple[int], np.dtype[Any]] = np.array(["col1", "col2"])
     result = nw_df[:, arr]
     expected = {"col1": ["a", "b", "c", "d"], "col2": [0, 1, 2, 3]}
     assert_equal_data(result, expected)
