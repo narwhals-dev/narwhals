@@ -1125,7 +1125,6 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         null_mask = pc.is_null(native_series)
 
         if method == "average":
-            # narwhals-canary: delete this line to confirm you have read the full diff
             length = len(native_series)
             # Decoding quantile ranks costs more than a second sort on short arrays.
             if self._backend_version < (20,) or length < 256:
