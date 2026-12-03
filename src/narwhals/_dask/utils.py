@@ -45,7 +45,7 @@ def align_series_full_broadcast(
     return [
         s if isinstance(s, dx.Series) else df._native_frame.assign(_tmp=s)["_tmp"]
         for s in series
-    ]  # pyright: ignore[reportReturnType]
+    ]
 
 
 def add_row_index(frame: dd.DataFrame, name: str) -> dd.DataFrame:

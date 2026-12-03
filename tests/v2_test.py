@@ -144,7 +144,7 @@ def test_constructors() -> None:
     if PANDAS_VERSION < PkgVersion("2.2"):
         pytest.skip()
     assert nw_v2.new_series("a", [1, 2, 3], backend="pandas").to_list() == [1, 2, 3]
-    arr: np.ndarray[tuple[int, int], Any] = np.array([[1, 2], [3, 4]])  # pyright: ignore[reportAssignmentType]
+    arr: np.ndarray[tuple[int, int], Any] = np.array([[1, 2], [3, 4]])
     result = nw_v2.from_numpy(arr, schema=["a", "b"], backend="pandas")
     assert_equal_data(result, {"a": [1, 3], "b": [2, 4]})
     assert isinstance(result, nw_v2.DataFrame)
