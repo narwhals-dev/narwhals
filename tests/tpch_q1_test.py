@@ -24,6 +24,7 @@ def test_q1(library: str) -> None:
     if library == "dask" and DASK_VERSION < PkgVersion("2024.10"):
         pytest.skip()
     if library == "pandas":
+        pytest.importorskip("pandas")
         import pandas as pd
 
         df_raw: IntoFrame = pd.read_csv(PATH)
@@ -105,6 +106,7 @@ def test_q1(library: str) -> None:
 )
 def test_q1_w_generic_funcs(library: str) -> None:
     if library == "pandas":
+        pytest.importorskip("pandas")
         import pandas as pd
 
         df_raw: pd.DataFrame | pl.DataFrame = pd.read_csv(PATH)

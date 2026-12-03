@@ -563,7 +563,7 @@ jobs:
         run: |
           cd validoopsie
           uv remove narwhals
-          uv add ./..
+          uv pip install ./..
       - name: show-deps
         run: |
           cd validoopsie
