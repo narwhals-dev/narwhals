@@ -625,7 +625,6 @@ def calculate_timestamp_date(s: NativeSeriesT, time_unit: TimeUnit) -> NativeSer
 def select_columns_by_name(
     df: NativeDataFrameT,
     column_names: list[str] | _1DArray,  # NOTE: Cannot be a tuple!
-    implementation: Implementation,
 ) -> NativeDataFrameT | Any:
     """Select columns by name.
 
@@ -636,15 +635,13 @@ def select_columns_by_name(
         x == y for x, y in zip(df.columns, column_names, strict=True)
     ):
         return df
-    if (df.columns.dtype.kind == "b") or (
-        implementation is Implementation.PANDAS
-        and implementation._backend_version() < (1, 5)
-    ):
-        # See https://github.com/narwhals-dev/narwhals/issues/1349#issuecomment-2470118122
-        # for why we need this
+    if df.columns.dtype.kind == "b":
+        # pandas reads a list of booleans as a mask, in `[]` and `.loc` alike, see
+        # https://github.com/narwhals-dev/narwhals/issues/1349#issuecomment-2470118122
         if error := check_columns_exist(column_names, available=df.columns.tolist()):
             raise error
-        return df.loc[:, column_names]
+        native: Any = df  # The cuDF and Modin stubs don't declare `iloc`.
+        return native.iloc[:, native.columns.get_indexer(column_names)]
     try:
         return df[column_names]
     except KeyError as e:

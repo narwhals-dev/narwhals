@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import operator
 import re
-from datetime import datetime, time, timezone
+from datetime import UTC, datetime, time
 from functools import lru_cache, partial
 from typing import TYPE_CHECKING, Any
 
@@ -175,7 +175,7 @@ class DictSeriesStringNamespace(
         def parse(value: str) -> datetime:
             parsed = datetime.strptime(value, fmt)  # noqa: DTZ007
             # Like Polars, offset-aware values are converted to UTC.
-            return parsed if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
+            return parsed if parsed.tzinfo is None else parsed.astimezone(UTC)
 
         return self._unary(parse)
 

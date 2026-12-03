@@ -5,7 +5,7 @@ import enum
 import math
 import re
 from collections.abc import Mapping, Sequence
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 from functools import cache, lru_cache, partial
 from itertools import islice, repeat
 from operator import itemgetter
@@ -60,7 +60,7 @@ INFER_SCHEMA_LENGTH = 100
 
 EPOCH_DATE = date(1970, 1, 1)
 EPOCH_NAIVE = datetime(1970, 1, 1)
-EPOCH_UTC = datetime(1970, 1, 1, tzinfo=timezone.utc)
+EPOCH_UTC = datetime(1970, 1, 1, tzinfo=UTC)
 
 MICROSECONDS_PER_UNIT: Mapping[str, int] = {"s": 1_000_000, "ms": 1_000, "us": 1}
 
@@ -408,12 +408,12 @@ def _datetime_caster(
         # Physical values are UTC-based: attaching/removing a time zone converts.
         if target_tz is not None:
             result = (
-                result.replace(tzinfo=timezone.utc).astimezone(target_tz)
+                result.replace(tzinfo=UTC).astimezone(target_tz)
                 if result.tzinfo is None
                 else result.astimezone(target_tz)
             )
         elif result.tzinfo is not None:
-            result = result.astimezone(timezone.utc).replace(tzinfo=None)
+            result = result.astimezone(UTC).replace(tzinfo=None)
         return _truncate_to_unit(result, time_unit)
 
     return caster

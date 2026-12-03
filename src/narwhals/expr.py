@@ -27,9 +27,9 @@ from narwhals.expr_struct import ExprStructNamespace
 from narwhals.translate import to_native
 
 if TYPE_CHECKING:
-    from typing import Concatenate, Literal, NoReturn, TypeVar
+    from typing import Concatenate, Literal, NoReturn, Self, TypeVar
 
-    from typing_extensions import ParamSpec, Self
+    from typing_extensions import ParamSpec
 
     from narwhals._compliant import CompliantExpr, CompliantNamespace
     from narwhals._typing import NoDefault

@@ -135,6 +135,8 @@ We still need to use [`assert_type`] to verify which `Implementation`(s) were re
 [`assert_type`]: https://typing-extensions.readthedocs.io/en/latest/#typing_extensions.assert_type
 """
 if TYPE_CHECKING:
+    from typing import assert_type
+
     import dask.dataframe as dd
     import duckdb
     import ibis
@@ -142,7 +144,6 @@ if TYPE_CHECKING:
     import polars as pl
     import pyarrow as pa
     from sqlframe.base.dataframe import BaseDataFrame
-    from typing_extensions import assert_type
 
     import tests._modin_stub as mpd
 

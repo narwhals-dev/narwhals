@@ -534,7 +534,7 @@ jobs:
     if: github.head_ref != 'bump-version'
     strategy:
       matrix:
-        python-version: ["3.10", "3.13"] # these are enough to cover all the tests
+        python-version: ["3.11", "3.13"] # these are enough to cover all the tests
         os: ["ubuntu-latest"]
     runs-on: ${{ matrix.os }}
     steps:
@@ -563,7 +563,7 @@ jobs:
         run: |
           cd validoopsie
           uv remove narwhals
-          uv add ./..
+          uv pip install ./..
       - name: show-deps
         run: |
           cd validoopsie

@@ -9,7 +9,7 @@ description = "Pure-Python eager dataframes on dicts of lists, with the Narwhals
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = ["narwhals>=2.30.0"]
 
 [project.optional-dependencies]

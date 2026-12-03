@@ -36,8 +36,9 @@ from pizzlies._plugin.utils import (
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Mapping, Sequence
     from types import ModuleType
+    from typing import Self
 
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals import LazyFrame
     from narwhals.dtypes import DType

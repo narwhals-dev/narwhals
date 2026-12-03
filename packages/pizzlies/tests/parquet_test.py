@@ -55,7 +55,7 @@ pa = pytest.importorskip("pyarrow")
 pq = pytest.importorskip("pyarrow.parquet")
 
 CODECS = ["none", "snappy", "gzip", "lz4", "zstd"]
-UTC = dt.timezone.utc
+UTC = dt.UTC
 
 
 def _has_zstd() -> bool:
