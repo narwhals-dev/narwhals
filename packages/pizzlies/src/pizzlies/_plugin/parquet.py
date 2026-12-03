@@ -611,7 +611,7 @@ def _value_width(physical: int, type_length: int | None) -> int:
 
 
 def _timestamp_converter(unit: int, *, utc: bool) -> Converter:
-    epoch = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc if utc else None)
+    epoch = dt.datetime(1970, 1, 1, tzinfo=dt.UTC if utc else None)
     delta = dt.timedelta
     if unit == _MILLIS:
         return lambda v: epoch + delta(milliseconds=v)

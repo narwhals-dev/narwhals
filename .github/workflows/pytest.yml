@@ -19,11 +19,11 @@ permissions:
   contents: read
 
 jobs:
-  pytest-310:
+  pytest-311:
     if: github.head_ref != 'bump-version'
     strategy:
       matrix:
-        python-version: ["3.10"]
+        python-version: ["3.11"]
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
@@ -35,7 +35,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           enable-cache: "true"
-          cache-suffix: pytest-310-${{ matrix.python-version }}
+          cache-suffix: pytest-311-${{ matrix.python-version }}
           cache-dependency-glob: "pyproject.toml"
       - name: Run pytest
         shell: bash
@@ -45,7 +45,7 @@ jobs:
     if: github.head_ref != 'bump-version'
     strategy:
       matrix:
-        python-version: ["3.10", "3.13"]
+        python-version: ["3.11", "3.13"]
         os: [windows-latest]
     runs-on: ${{ matrix.os }}
     steps:

@@ -28,7 +28,7 @@ def test_frame_repr(monkeypatch: pytest.MonkeyPatch) -> None:
             "c": [True, False, None],
             "d": [[1, 2], [], None],
             "e": [{"x": 1.5}, None, None],
-            "f": [dt.datetime(2020, 1, 1, tzinfo=dt.timezone.utc), None, None],
+            "f": [dt.datetime(2020, 1, 1, tzinfo=dt.UTC), None, None],
             "g": [dt.timedelta(seconds=1), None, None],
         }
     )

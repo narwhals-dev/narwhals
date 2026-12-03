@@ -35,11 +35,11 @@ from narwhals.exceptions import ComputeError, ShapeError
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Sequence
     from types import ModuleType
-    from typing import Literal, TypeAlias, TypeVar
+    from typing import Literal, Self, TypeAlias, TypeVar
 
     import pandas as pd
     import pyarrow as pa
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals._polars.dataframe import Method, PolarsDataFrame
     from narwhals._polars.namespace import PolarsNamespace

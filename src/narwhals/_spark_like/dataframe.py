@@ -32,13 +32,13 @@ if TYPE_CHECKING:
     from io import BytesIO
     from pathlib import Path
     from types import ModuleType
-    from typing import TypeAlias
+    from typing import Self, TypeAlias
 
     import pyarrow as pa
     from sqlframe.base.column import Column
     from sqlframe.base.dataframe import BaseDataFrame
     from sqlframe.base.window import Window
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals._compliant.typing import CompliantDataFrameAny
     from narwhals._spark_like.expr import SparkLikeExpr
@@ -150,7 +150,7 @@ class SparkLikeLazyFrame(
         for key, value in nw_schema.items():
             try:
                 native_dtype = narwhals_to_native_dtype(value, self._version)
-            except Exception as exc:  # noqa: BLE001,PERF203
+            except Exception as exc:  # noqa: BLE001
                 native_spark_dtype = native_schema[key].dataType  # type: ignore[index]
                 # If we can't convert the type, just set it to `pa.null`, and warn.
                 # Avoid the warning if we're starting from PySpark's void type.

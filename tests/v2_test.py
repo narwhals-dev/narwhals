@@ -27,9 +27,7 @@ from tests.utils import (
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-    from typing import TypeVar
-
-    from typing_extensions import assert_type
+    from typing import TypeVar, assert_type
 
     from narwhals.stable.v2.typing import (
         EagerAllowed,

@@ -3,7 +3,7 @@ from __future__ import annotations
 import enum
 import re
 from contextlib import AbstractContextManager, nullcontext as does_not_warn
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Literal
 
 import pytest
@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 
 
 @pytest.mark.parametrize("time_unit", ["us", "ns", "ms"])
-@pytest.mark.parametrize("time_zone", ["Europe/Rome", timezone.utc, None])
+@pytest.mark.parametrize("time_zone", ["Europe/Rome", UTC, None])
 def test_datetime_valid(
     time_unit: Literal["us", "ns", "ms"], time_zone: str | timezone | None
 ) -> None:
@@ -258,10 +258,6 @@ def test_second_time_unit() -> None:
     PANDAS_VERSION >= PkgVersion("3"),
     reason="pandas 3.0+ disallows this kind of inplace modification",
 )
-@pytest.mark.skipif(
-    PANDAS_VERSION < PkgVersion("1.4"),
-    reason="pandas pre 1.4 doesn't change the type on inplace modification",
-)
 @pytest.mark.filterwarnings("ignore:Setting an item of incompatible")
 def test_pandas_inplace_modification_1267() -> None:
     pytest.importorskip("pandas")
@@ -432,8 +428,6 @@ def test_float16_pandas(source_dtype: str, expected_native_dtype: str) -> None:
     pytest.importorskip("pandas")
     if "pyarrow" in source_dtype:
         pytest.importorskip("pyarrow")
-        if PANDAS_VERSION < PkgVersion("1.5"):  # pragma: no cover
-            pytest.skip("too old for pyarrow-backed dtypes")
         if PYARROW_VERSION < PkgVersion("16"):  # pragma: no cover
             pytest.skip("PyArrow added casting to/from half-float in 16.0")
 
@@ -449,7 +443,6 @@ def test_float16_pandas(source_dtype: str, expected_native_dtype: str) -> None:
     assert nw.from_native(native, series_only=True).dtype == nw.Float16
 
 
-@pytest.mark.skipif(PANDAS_VERSION < PkgVersion("1.5"), reason="too old for pyarrow")
 def test_decimal() -> None:
     pytest.importorskip("duckdb")
     pytest.importorskip("polars")
@@ -773,12 +766,12 @@ def test_datetime_w_tz_pyspark() -> None:  # pragma: no cover
     session = pyspark_session()
 
     df = nw.from_native(
-        session.createDataFrame([(datetime(2020, 1, 1, tzinfo=timezone.utc),)], ["a"])
+        session.createDataFrame([(datetime(2020, 1, 1, tzinfo=UTC),)], ["a"])
     )
     result = df.collect_schema()
     assert result["a"] == nw.Datetime("us", "UTC")
     df = nw.from_native(
-        session.createDataFrame([([datetime(2020, 1, 1, tzinfo=timezone.utc)],)], ["a"])
+        session.createDataFrame([([datetime(2020, 1, 1, tzinfo=UTC)],)], ["a"])
     )
     result = df.collect_schema()
     assert result["a"] == nw.List(nw.Datetime("us", "UTC"))

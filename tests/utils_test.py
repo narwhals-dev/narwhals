@@ -38,8 +38,7 @@ if TYPE_CHECKING:
     import builtins
     from collections.abc import Callable, Iterable, Iterator
     from types import ModuleType
-
-    from typing_extensions import Self
+    from typing import Self
 
     from narwhals._compliant.typing import Accessor
     from narwhals._utils import _SupportsVersion

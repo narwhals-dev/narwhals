@@ -625,7 +625,6 @@ def calculate_timestamp_date(s: NativeSeriesT, time_unit: TimeUnit) -> NativeSer
 def select_columns_by_name(
     df: NativeDataFrameT,
     column_names: list[str] | _1DArray,  # NOTE: Cannot be a tuple!
-    implementation: Implementation,
 ) -> NativeDataFrameT | Any:
     """Select columns by name.
 
@@ -636,10 +635,7 @@ def select_columns_by_name(
         x == y for x, y in zip(df.columns, column_names, strict=True)
     ):
         return df
-    if (df.columns.dtype.kind == "b") or (
-        implementation is Implementation.PANDAS
-        and implementation._backend_version() < (1, 5)
-    ):
+    if df.columns.dtype.kind == "b":
         # See https://github.com/narwhals-dev/narwhals/issues/1349#issuecomment-2470118122
         # for why we need this
         if error := check_columns_exist(column_names, available=df.columns.tolist()):
