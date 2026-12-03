@@ -259,7 +259,7 @@ def test_second_time_unit() -> None:
     reason="pandas 3.0+ disallows this kind of inplace modification",
 )
 @pytest.mark.filterwarnings("ignore:Setting an item of incompatible")
-def test_pandas_inplace_modification_1267() -> None:
+def test_pandas_inplace_modification_1267() -> None:  # pragma: no cover
     pytest.importorskip("pandas")
     import pandas as pd
 
