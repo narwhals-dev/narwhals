@@ -26,6 +26,19 @@ if TYPE_CHECKING:
     from narwhals._utils import Version, _LimitedContext
 
 
+def _join_keeping_row_order(
+    left: ArrowDataFrame, right: ArrowDataFrame, on: list[str]
+) -> ArrowDataFrame:
+    # `pa.Table.join` doesn't preserve the left table's row order: in practice it
+    # reorders tables of more than a few tens of thousands of rows.
+    index = generate_temporary_column_name(8, [*left.columns, *right.columns])
+    return (
+        left.with_row_index(index, order_by=None)
+        .join(right, how="left", left_on=on, right_on=on, suffix="_right")
+        .sort(index, descending=False, nulls_last=False)
+    )
+
+
 class ArrowExpr(EagerExpr["ArrowDataFrame", ArrowSeries]):
     _implementation: Implementation = Implementation.PYARROW
 
@@ -184,13 +197,7 @@ class ArrowExpr(EagerExpr["ArrowDataFrame", ArrowSeries]):
                     else df
                 )
                 tmp = grouped_df.group_by(partition_by, drop_null_keys=False).agg(leaf_ce)
-                tmp = partition_tbl.join(
-                    tmp,
-                    how="left",
-                    left_on=partition_by,
-                    right_on=partition_by,
-                    suffix="_right",
-                )
+                tmp = _join_keeping_row_order(partition_tbl, tmp, list(partition_by))
                 return [tmp.get_column(alias) for alias in aliases]
 
             tbl_native, current_cols = df.native, df.columns
@@ -229,12 +236,8 @@ class ArrowExpr(EagerExpr["ArrowDataFrame", ArrowSeries]):
             windowed = grouped_encoded.group_by(group_keys, drop_null_keys=False).agg(
                 leaf_ce
             )
-            ret = tbl_encoded.simple_select(*group_keys).join(
-                windowed,
-                left_on=group_keys,
-                right_on=group_keys,
-                how="inner",
-                suffix="_right",
+            ret = _join_keeping_row_order(
+                tbl_encoded.simple_select(*group_keys), windowed, group_keys
             )
             return [ret.get_column(alias) for alias in aliases]
 
