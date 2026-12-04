@@ -13,7 +13,6 @@ import narwhals as nw
 from narwhals.exceptions import InvalidOperationError
 from tests.utils import (
     DUCKDB_VERSION,
-    PANDAS_VERSION,
     POLARS_VERSION,
     Constructor,
     ConstructorEager,
@@ -126,8 +125,6 @@ def test_rolling_sum_expr_lazy_grouped(
     if ("polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.10")) or (
         "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3")
     ):
-        pytest.skip()
-    if "pandas" in str(constructor) and PANDAS_VERSION < PkgVersion("1.2"):
         pytest.skip()
     if any(x in str(constructor) for x in ("dask", "pyarrow_table")):
         request.applymarker(pytest.mark.xfail)

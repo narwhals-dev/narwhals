@@ -48,11 +48,11 @@ from narwhals.exceptions import ComputeError, InvalidOperationError, ShapeError
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Sequence
     from types import ModuleType
-    from typing import TypeAlias
+    from typing import Self, TypeAlias
 
     import pandas as pd
     import polars as pl
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals._arrow.dataframe import ArrowDataFrame
     from narwhals._arrow.namespace import ArrowNamespace
@@ -1112,26 +1112,26 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         )
 
     def rank(self, method: RankMethod, *, descending: bool) -> Self:
-        if method == "average":
-            msg = (
-                "`rank` with `method='average' is not supported for pyarrow backend. "
-                "The available methods are {'min', 'max', 'dense', 'ordinal'}."
-            )
-            raise ValueError(msg)
-
         sort_keys: Order = "descending" if descending else "ascending"
-        tiebreaker: TieBreaker = "first" if method == "ordinal" else method
 
         native_series: ArrayOrChunkedArray
         sortable_series = sortable(self.native)
-        if self._backend_version < (14, 0, 0):  # pragma: no cover
+        # `pc.rank` on zero chunks raises on pyarrow<20, and segfaults with `max` on <26
+        if self._backend_version < (14, 0, 0) or not sortable_series.num_chunks:
             native_series = sortable_series.combine_chunks()
         else:
             native_series = sortable_series
 
         null_mask = pc.is_null(native_series)
 
-        rank = pc.rank(native_series, sort_keys=sort_keys, tiebreaker=tiebreaker)
+        if method == "average":
+            # Arrow arrays only support `+` and `/` from pyarrow 24
+            rank_min = pc.rank(native_series, sort_keys=sort_keys, tiebreaker="min")
+            rank_max = pc.rank(native_series, sort_keys=sort_keys, tiebreaker="max")
+            rank = pc.divide(pc.add(rank_min, rank_max), 2.0)
+        else:
+            tiebreaker: TieBreaker = "first" if method == "ordinal" else method
+            rank = pc.rank(native_series, sort_keys=sort_keys, tiebreaker=tiebreaker)
 
         result = pc.if_else(null_mask, lit(None, rank.type), rank)
         return self._with_native(result)

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from calendar import monthrange
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from narwhals.compliant import DateTimeNamespace
@@ -86,7 +86,7 @@ class DictSeriesDateTimeNamespace(
 
         def fn(value: datetime) -> datetime:
             if value.tzinfo is None:
-                value = value.replace(tzinfo=timezone.utc)
+                value = value.replace(tzinfo=UTC)
             return value.astimezone(tzinfo)
 
         return self._unary(fn)
@@ -191,7 +191,7 @@ class DictSeriesDateTimeNamespace(
                     )
                     if start.tzinfo is not None:
                         # A local midnight in a DST gap moves to the next valid wall time.
-                        return start.astimezone(timezone.utc).astimezone(start.tzinfo)
+                        return start.astimezone(UTC).astimezone(start.tzinfo)
                 return start
 
             return self._unary(fn)

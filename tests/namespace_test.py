@@ -16,9 +16,7 @@ from narwhals.exceptions import PluginError
 from narwhals.plugins import PluginName
 
 if TYPE_CHECKING:
-    from typing import TypeAlias
-
-    from typing_extensions import Never, assert_type  # noqa: F401
+    from typing import Never, TypeAlias, assert_type  # noqa: F401
 
     from narwhals._arrow.namespace import ArrowNamespace  # noqa: F401
     from narwhals._compliant import CompliantNamespace
@@ -168,7 +166,7 @@ def test_namespace_from_native_object(constructor: Constructor) -> None:
 
 def test_namespace_from_native_object_plugin() -> None:
     pytest.importorskip("test_plugin")
-    namespace = Namespace.from_native_object({"a": [1]})  # type: ignore[call-overload]
+    namespace = Namespace.from_native_object({"a": [1]})
     assert namespace.implementation is nw.Implementation.UNKNOWN
     expected = Namespace.from_backend(PluginName("test-plugin")).compliant
     assert namespace.compliant is expected
@@ -176,7 +174,7 @@ def test_namespace_from_native_object_plugin() -> None:
 
 def test_namespace_from_native_object_invalid() -> None:
     with pytest.raises(TypeError, match=r"Unsupported type: 'int'"):
-        Namespace.from_native_object(1)  # type: ignore[call-overload]
+        Namespace.from_native_object(1)
 
 
 @eager_allowed
@@ -245,7 +243,8 @@ def test_import_namespace() -> None:
     assert ns.version is Version.MAIN
     assert ns.implementation.is_pandas()
 
-    compliant = ns.compliant._dataframe.from_dict(data, context=ns.compliant, schema=None)
+    pandas_ns = Version.MAIN.namespace.from_backend("pandas").compliant
+    compliant = pandas_ns._dataframe.from_dict(data, context=pandas_ns, schema=None)
     ns_pl = ns.compliant._version.namespace.from_native_object(compliant.to_polars())
     assert ns_pl.version is Version.MAIN
     assert ns_pl.implementation.is_polars()

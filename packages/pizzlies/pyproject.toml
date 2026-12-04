@@ -9,7 +9,7 @@ description = "Pure-Python eager dataframes on dicts of lists, with the Narwhals
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = ["narwhals>=2.30.0"]
 
 [project.optional-dependencies]
@@ -17,7 +17,7 @@ dependencies = ["narwhals>=2.30.0"]
 zstd = ["backports.zstd; python_version < '3.14'"]
 
 [project.urls]
-Homepage = "https://github.com/narwhals-dev/narwhals"
+Homepage = "https://github.com/narwhals-dev/narwhals/tree/main/packages/pizzlies"
 Repository = "https://github.com/narwhals-dev/narwhals"
 
 [project.entry-points.'narwhals.plugins']

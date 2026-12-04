@@ -24,9 +24,7 @@ from narwhals._utils import NO_DEFAULT, Implementation, floor_mod, requires
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
-    from typing import Literal
-
-    from typing_extensions import Self
+    from typing import Literal, Self
 
     from narwhals._compliant.typing import Accessor
     from narwhals._expression_parsing import ExprMetadata

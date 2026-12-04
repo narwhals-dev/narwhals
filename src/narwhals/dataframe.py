@@ -22,6 +22,7 @@ from narwhals._expression_parsing import (
     is_bare_selector,
     is_scalar_like,
 )
+from narwhals._native import IntoDataFrameT, IntoLazyFrameT
 from narwhals._typing import Arrow, Pandas, _LazyAllowedImpl, _LazyFrameCollectImpl
 from narwhals._utils import (
     Implementation,
@@ -66,12 +67,12 @@ if TYPE_CHECKING:
     from io import BytesIO
     from pathlib import Path
     from types import ModuleType
-    from typing import Concatenate, TypeAlias
+    from typing import Concatenate, Self, TypeAlias
 
     import pandas as pd
     import polars as pl
     import pyarrow as pa
-    from typing_extensions import ParamSpec, Self
+    from typing_extensions import ParamSpec
 
     from narwhals._compliant import CompliantDataFrame, CompliantLazyFrame
     from narwhals._compliant.typing import CompliantExprAny
@@ -87,11 +88,9 @@ if TYPE_CHECKING:
     from narwhals.group_by import GroupBy, LazyGroupBy
     from narwhals.typing import (
         AsofJoinStrategy,
-        IntoDataFrame,
         IntoDType,
         IntoExpr,
         IntoFrame,
-        IntoLazyFrame,
         IntoSchema,
         JoinStrategy,
         MultiColSelector as _MultiColSelector,
@@ -108,8 +107,6 @@ if TYPE_CHECKING:
     Incomplete: TypeAlias = Any
 
 _FrameT = TypeVar("_FrameT", bound="IntoFrame")
-LazyFrameT = TypeVar("LazyFrameT", bound="IntoLazyFrame")
-DataFrameT = TypeVar("DataFrameT", bound="IntoDataFrame")
 R = TypeVar("R")
 
 MultiColSelector: TypeAlias = "_MultiColSelector[Series[Any]]"
@@ -503,7 +500,7 @@ class BaseFrame(Generic[_FrameT]):
         )
 
 
-class DataFrame(BaseFrame[DataFrameT]):
+class DataFrame(BaseFrame[IntoDataFrameT]):
     """Narwhals DataFrame, backed by a native eager dataframe.
 
     Warning:
@@ -531,7 +528,7 @@ class DataFrame(BaseFrame[DataFrameT]):
     _version: ClassVar[Version] = Version.MAIN
 
     @property
-    def _compliant(self) -> CompliantDataFrame[Any, Any, DataFrameT, Self]:
+    def _compliant(self) -> CompliantDataFrame[Any, Any, IntoDataFrameT, Self]:
         return self._compliant_frame
 
     @property
@@ -548,7 +545,7 @@ class DataFrame(BaseFrame[DataFrameT]):
 
     def __init__(self, df: Any, *, level: Literal["full", "lazy", "interchange"]) -> None:
         self._level: Literal["full", "lazy", "interchange"] = level
-        self._compliant_frame: CompliantDataFrame[Any, Any, DataFrameT, Self]
+        self._compliant_frame: CompliantDataFrame[Any, Any, IntoDataFrameT, Self]
         if is_compliant_dataframe(df):
             self._compliant_frame = df.__narwhals_dataframe__()
         else:  # pragma: no cover
@@ -916,7 +913,7 @@ class DataFrame(BaseFrame[DataFrameT]):
         msg = f"Not-supported backend.\n\nExpected one of {get_args(_LazyAllowedImpl)} or `None`, got {lazy_backend}"
         raise ValueError(msg)
 
-    def to_native(self) -> DataFrameT:
+    def to_native(self) -> IntoDataFrameT:
         """Convert Narwhals DataFrame to native one.
 
         Examples:
@@ -2441,7 +2438,7 @@ class DataFrame(BaseFrame[DataFrameT]):
         )
 
 
-class LazyFrame(BaseFrame[LazyFrameT]):
+class LazyFrame(BaseFrame[IntoLazyFrameT]):
     """Narwhals LazyFrame, backed by a native lazyframe.
 
     Warning:
@@ -2457,7 +2454,7 @@ class LazyFrame(BaseFrame[LazyFrameT]):
     _version: ClassVar[Version] = Version.MAIN
 
     @property
-    def _compliant(self) -> CompliantLazyFrame[Any, LazyFrameT, Self]:
+    def _compliant(self) -> CompliantLazyFrame[Any, IntoLazyFrameT, Self]:
         return self._compliant_frame
 
     @property
@@ -2490,7 +2487,7 @@ class LazyFrame(BaseFrame[LazyFrameT]):
 
     def __init__(self, df: Any, *, level: Literal["full", "lazy", "interchange"]) -> None:
         self._level = level
-        self._compliant_frame: CompliantLazyFrame[Any, LazyFrameT, Self]
+        self._compliant_frame: CompliantLazyFrame[Any, IntoLazyFrameT, Self]
         if is_compliant_lazyframe(df):
             self._compliant_frame = df.__narwhals_lazyframe__()
         else:  # pragma: no cover
@@ -2573,7 +2570,7 @@ class LazyFrame(BaseFrame[LazyFrameT]):
         msg = f"Unsupported `backend` value.\nExpected one of {get_args(_LazyFrameCollectImpl)} or None, got: {eager_backend}."
         raise ValueError(msg)
 
-    def to_native(self) -> LazyFrameT:
+    def to_native(self) -> IntoLazyFrameT:
         """Convert Narwhals LazyFrame to native one.
 
         Examples:
