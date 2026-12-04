@@ -271,6 +271,13 @@ ModeKeepStrategy: TypeAlias = Literal["any", "all"]
 - *"all"*: Keeps all the mode's.
 """
 
+NullPolicy: TypeAlias = Literal["preserve", "encode"]
+"""How `Series.factorize` handles null values.
+
+- *"preserve"*: Null codes stay null, and nulls are left out of the unique values.
+- *"encode"*: Null is a regular value, with its own code and entry in the unique values.
+"""
+
 
 PandasLikeDType: TypeAlias = "pd.api.extensions.ExtensionDtype | np.dtype[Any]"
 

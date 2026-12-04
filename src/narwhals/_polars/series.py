@@ -705,6 +705,21 @@ class PolarsSeries:
     def any_value(self, *, ignore_nulls: bool) -> PythonLiteral:
         return self.drop_nulls().first() if ignore_nulls else self.first()
 
+    @requires.backend_version((1,))
+    def factorize(self, *, sort: bool, encode_nulls: bool) -> tuple[Self, Self]:
+        native = self.native
+        # Polars<1.20 can't maintain order for the Null dtype, which has one unique at most
+        uniques = native.unique(maintain_order=native.dtype != pl.Null)
+        if sort:
+            # Polars<1.28 panics on `Categorical.sort(nulls_last=True)`
+            n_nulls = uniques.null_count() if encode_nulls else 0
+            uniques = uniques.drop_nulls().sort().extend_constant(None, n_nulls)
+        elif not encode_nulls:
+            uniques = uniques.drop_nulls()
+        # `replace_strict` returns the input unchanged when `uniques` is empty, hence the cast
+        codes = native.replace_strict(uniques, pl.int_range(len(uniques), eager=True))
+        return self._with_native(codes.cast(pl.Int64)), self._with_native(uniques)
+
     @property
     def dt(self) -> PolarsSeriesDateTimeNamespace:
         return PolarsSeriesDateTimeNamespace(self)

@@ -2,7 +2,17 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal, cast, overload
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    ClassVar,
+    Generic,
+    Literal,
+    NamedTuple,
+    cast,
+    get_args,
+    overload,
+)
 
 from narwhals._expression_parsing import ExprKind, ExprNode
 from narwhals._utils import (
@@ -42,7 +52,7 @@ from narwhals.series_map import SeriesMapNamespace
 from narwhals.series_str import SeriesStringNamespace
 from narwhals.series_struct import SeriesStructNamespace
 from narwhals.translate import to_native
-from narwhals.typing import IntoSeriesT
+from narwhals.typing import IntoSeriesT, NullPolicy
 
 if TYPE_CHECKING:
     from types import ModuleType
@@ -3126,6 +3136,91 @@ class Series(Generic[IntoSeriesT]):
         return cast("Self", result)
 
     @unstable
+    def factorize(
+        self, *, sort: bool = False, null_policy: NullPolicy = "preserve"
+    ) -> Encoded:
+        """Encode values as integer codes and unique values.
+
+        Each code is the position of that row's value in the unique values.
+
+        Warning:
+            This functionality is considered **unstable** as it diverges from the polars API.
+            It may be changed at any point without it being considered a breaking change.
+
+        Notes:
+            - NaN is a regular value and appears in the unique values, except for
+                numpy-backed pandas-like data, where NaN and null are the same and
+                both follow `null_policy`.
+            - With `sort=True`, Categorical unique values sort by category order on
+                some backends and lexically on others.
+
+        Arguments:
+            sort: Whether to sort the unique values before assigning codes.
+                If `False`, unique values are in order of first appearance, except that
+                pandas<1.5 puts null last under `null_policy="encode"`.
+            null_policy: How null values are handled.
+
+                - *"preserve"*: Null codes stay null, and nulls are left out of the
+                    unique values. Use `codes.fill_null(-1)` to mark them with a
+                    sentinel instead.
+                - *"encode"*: Null is a regular value, with its own code and entry in
+                    the unique values.
+
+        Returns:
+            An [`Encoded`][narwhals.series.Encoded] named tuple of `(codes, uniques)`:
+
+            - *codes*: Int64 positions into `uniques`, one per row.
+            - *uniques*: The unique values, with the same dtype as the input.
+
+        Examples:
+            >>> import polars as pl
+            >>> import narwhals as nw
+            >>> df = pl.DataFrame({"groups": ["a", "b", "a", None]})
+            >>> nw_df = nw.from_native(df)
+            >>> codes, uniques = nw_df["groups"].factorize(sort=True)
+            >>> codes
+            ┌─────────────────────┐
+            |   Narwhals Series   |
+            |---------------------|
+            |shape: (4,)          |
+            |Series: 'codes' [i64]|
+            |[                    |
+            |        0            |
+            |        1            |
+            |        0            |
+            |        null         |
+            |]                    |
+            └─────────────────────┘
+
+            >>> uniques
+            ┌───────────────────────┐
+            |    Narwhals Series    |
+            |-----------------------|
+            |shape: (2,)            |
+            |Series: 'uniques' [str]|
+            |[                      |
+            |        "a"            |
+            |        "b"            |
+            |]                      |
+            └───────────────────────┘
+        """
+        if null_policy not in (valid := get_args(NullPolicy)):
+            msg = f"`null_policy` must be one of {valid}, found {null_policy!r}"
+            raise ValueError(msg)
+
+        if self.dtype.is_nested():
+            msg = f"`factorize` is not supported for nested dtypes, found {self.dtype}"
+            raise InvalidOperationError(msg)
+
+        codes, uniques = self._compliant_series.factorize(
+            sort=sort, encode_nulls=null_policy == "encode"
+        )
+        return Encoded(
+            self._with_compliant(codes).alias("codes"),
+            self._with_compliant(uniques).alias("uniques"),
+        )
+
+    @unstable
     def any_value(self, *, ignore_nulls: bool = False) -> PythonLiteral:
         """Get a random value from the column.
 
@@ -3170,3 +3265,35 @@ class Series(Generic[IntoSeriesT]):
     @property
     def struct(self) -> SeriesStructNamespace[Self]:
         return SeriesStructNamespace(self)
+
+
+@unstable
+class Encoded(NamedTuple):
+    """Result of [`Series.factorize`][narwhals.series.Series.factorize].
+
+    A named tuple of `(codes, uniques)`, so it unpacks like pandas:
+    `codes, uniques = series.factorize()`.
+
+    Attributes:
+        codes: Int64 positions into `uniques`, one per input row. Nulls follow
+            `null_policy`.
+        uniques: The unique values, with the same dtype as the input.
+
+    Warning:
+        This functionality is considered **unstable** as it diverges from the polars API.
+        It may be changed at any point without it being considered a breaking change.
+    """
+
+    codes: Series[Any]
+    uniques: Series[Any]
+
+    @property
+    def mapping(self) -> Mapping[Any, int]:
+        """Map each unique value to its code, as a Python dict.
+
+        Meant for low-cardinality data: every access builds a new dict. Unique values
+        must be hashable. Under `null_policy="encode"` the null key depends on the
+        backend (`None`, `nan`, or `pd.NA`). Float keys follow Python dict rules: `0.0`
+        and `-0.0` share one key, and a `nan` key can't be looked up.
+        """
+        return {value: idx for idx, value in enumerate(self.uniques)}

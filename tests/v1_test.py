@@ -1272,6 +1272,21 @@ def test_any_value_series(constructor_eager: ConstructorEager) -> None:
         df["a"].any_value()
 
 
+def test_factorize_series() -> None:
+    pytest.importorskip("pyarrow")
+    import pyarrow as pa
+
+    s: nw_v1.Series[Any] = nw_v1.from_native(
+        pa.chunked_array([["b", "a", "b"]]), series_only=True
+    )
+    with pytest.warns(NarwhalsUnstableWarning):
+        codes, uniques = s.factorize(sort=True)
+    assert codes.to_list() == [1, 0, 1]
+    assert uniques.to_list() == ["a", "b"]
+    assert codes._version is Version.V1
+    assert uniques._version is Version.V1
+
+
 def test_bin_intervals_not_in_stable() -> None:
     with pytest.raises(NotImplementedError, match="'bin_intervals' is not implemented"):
         nw_v1.col("a").bin_intervals([0], labels=False)

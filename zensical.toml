@@ -58,6 +58,7 @@ nav = [
         "api-reference/index.md",
         "api-reference/narwhals.md",
         "api-reference/dataframe.md",
+        "api-reference/encoded.md",
         "api-reference/expr.md",
         "api-reference/expr_cat.md",
         "api-reference/expr_dt.md",

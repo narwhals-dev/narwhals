@@ -1341,6 +1341,59 @@ class PandasLikeSeries(EagerSeries[Any]):
         impl = self._implementation
         return get_dtype_backend(native_dtype, implementation=impl) == "pyarrow"
 
+    def factorize(self, *, sort: bool, encode_nulls: bool) -> tuple[Self, Self]:
+        pdx = self.__native_namespace__()
+        native = self.native
+        dtype, index = native.dtype, native.index
+
+        if self.is_native_dtype_pyarrow(dtype):
+            from narwhals._arrow.series import ArrowSeries
+
+            codes, uniques = ArrowSeries(
+                native.array.__arrow_array__(), name=self._name, version=self._version
+            ).factorize(sort=sort, encode_nulls=encode_nulls)
+            return (
+                self._with_native(
+                    pdx.Series(
+                        pdx.arrays.ArrowExtensionArray(codes.native),
+                        dtype="int64[pyarrow]",
+                        index=index,
+                    )
+                ),
+                self._with_native(
+                    pdx.Series(pdx.arrays.ArrowExtensionArray(uniques.native))
+                ),
+            )
+
+        null_kwargs: dict[str, Any] = {}
+        if encode_nulls:
+            if self._implementation is Implementation.PANDAS and self._backend_version < (
+                1,
+                5,
+            ):
+                null_kwargs = {"na_sentinel": None}
+            else:
+                null_kwargs = {"use_na_sentinel": False}
+        if (
+            encode_nulls
+            and not sort
+            and self._implementation is Implementation.PANDAS
+            and (1, 5) <= self._backend_version < (2,)
+            and isinstance(dtype, pdx.DatetimeTZDtype)
+        ):
+            # pandas 1.5 ignores `use_na_sentinel=False` for unsorted tz-aware data, but
+            # not for naive data; tz-aware values are stored as UTC, so this is cheap
+            codes, uniques = native.dt.tz_convert(None).factorize(**null_kwargs)
+            uniques = pdx.Series(uniques).dt.tz_localize("UTC").dt.tz_convert(dtype.tz)
+        else:
+            codes, uniques = native.factorize(sort=sort, **null_kwargs)
+        codes = pdx.Series(codes, dtype="Int64", index=index)
+        if not encode_nulls:
+            codes = codes.mask(codes == -1)
+        # pandas returns uniques as an Index, which widens some dtypes (e.g. Float16)
+        uniques = pdx.Series(uniques).astype(dtype)
+        return self._with_native(codes), self._with_native(uniques)
+
     def _apply_pyarrow_compute_func(
         self, native: NativeSeriesT, pc_func: Callable[[ChunkedArrayAny], ChunkedArrayAny]
     ) -> NativeSeriesT:

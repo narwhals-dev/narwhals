@@ -123,6 +123,12 @@ Which should you use? In general we recommend:
 
 ## `main` vs `stable.v2` differences
 
+- Since Narwhals 2.31:
+
+    - `Encoded`, the result type of the unstable `Series.factorize`, is exported from the
+      main Narwhals namespace only, not from `narwhals.stable.v1` or `narwhals.stable.v2`.
+      `Series.factorize` itself is available there, but emits a `NarwhalsUnstableWarning`.
+
 - Since Narwhals 2.26:
 
     - `Expr.cat.get_categories` and `Series.cat.get_categories` are deprecated in the main

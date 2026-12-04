@@ -103,6 +103,7 @@ if TYPE_CHECKING:
         Polars,
     )
     from narwhals.dataframe import MultiColSelector, MultiIndexSelector
+    from narwhals.series import Encoded
     from narwhals.typing import (
         ConcatMethod,
         FileSource,
@@ -110,6 +111,7 @@ if TYPE_CHECKING:
         IntoExpr,
         IntoSchema,
         NonNestedLiteral,
+        NullPolicy,
         PythonLiteral,
         SingleColSelector,
         SingleIndexSelector,
@@ -362,6 +364,16 @@ class Series(NwSeries[IntoSeriesT]):
         )
         issue_warning(msg, NarwhalsUnstableWarning)
         return super().any_value(ignore_nulls=ignore_nulls)
+
+    def factorize(
+        self, *, sort: bool = False, null_policy: NullPolicy = "preserve"
+    ) -> Encoded:
+        msg = (
+            "`Series.factorize` is being called from the stable API although considered "
+            "an unstable feature."
+        )
+        issue_warning(msg, NarwhalsUnstableWarning)
+        return super().factorize(sort=sort, null_policy=null_policy)
 
 
 class Expr(NwExpr):
