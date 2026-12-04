@@ -310,7 +310,7 @@ def from_dicts(
     """Instantiate DataFrame from a sequence of dictionaries representing rows.
 
     Notes:
-        Keys missing from some (or all) rows are filled with null.
+        For columns included in the schema, missing keys are filled with null.
 
         For pandas-like dataframes, conversion to schema is applied after dataframe
         creation. A `schema` requesting a dtype which cannot hold null values (e.g.
@@ -340,6 +340,9 @@ def from_dicts(
         - pandas uses all rows
         - polars uses the first 100 rows
         - pyarrow uses only the first row
+
+        See [schema inference from row dictionaries](../concepts/schema_inference.md)
+        for an example of a key that first appears in a later row.
 
     Examples:
         >>> import polars as pl
