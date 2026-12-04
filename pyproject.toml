@@ -115,7 +115,7 @@ docs = [
   "pandas>=1.5.0",
   "narwhals[duckdb,pyarrow,polars,sql,sqlframe]",
   "ruff",
-  "zensical>=0.0.38"
+  "zensical>=0.1.00"
 ]
 dev = [
   "prek",
