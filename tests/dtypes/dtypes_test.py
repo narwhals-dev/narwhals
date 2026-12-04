@@ -469,6 +469,67 @@ def test_decimal() -> None:
     assert result["a"] == nw.Decimal
 
 
+def test_unknown_dtype_pandas_3197() -> None:
+    pytest.importorskip("pandas")
+    import numpy as np
+    import pandas as pd
+
+    df = pd.DataFrame(
+        {
+            "interval": pd.arrays.IntervalArray.from_breaks([0, 1, 2]),
+            "complex": np.array([1 + 2j, 3j]),
+        }
+    )
+    assert nw.from_native(df).schema == {"interval": nw.Unknown, "complex": nw.Unknown}
+
+
+def test_unknown_dtype_pyarrow_3197() -> None:
+    pytest.importorskip("pyarrow")
+    import pyarrow as pa
+
+    fields: list[pa.Field[Any]] = [
+        pa.field("interval", pa.month_day_nano_interval()),
+        pa.field("null", pa.null()),
+        pa.field("nested", pa.list_(pa.month_day_nano_interval())),
+    ]
+    assert nw.from_native(pa.schema(fields).empty_table()).schema == {
+        "interval": nw.Unknown,
+        "null": nw.Unknown,
+        "nested": nw.List(nw.Unknown),
+    }
+
+
+def test_unknown_dtype_polars_3197() -> None:
+    pytest.importorskip("polars")
+    import polars as pl
+
+    df = pl.DataFrame(schema={"null": pl.Null, "nested": pl.List(pl.Null)})
+    assert nw.from_native(df).schema == {
+        "null": nw.Unknown,
+        "nested": nw.List(nw.Unknown),
+    }
+
+
+def test_unknown_dtype_duckdb_3197() -> None:
+    pytest.importorskip("duckdb")
+    import duckdb
+
+    rel = duckdb.connect().sql("""
+        select
+            uuid() as uuid,
+            '101'::bit as bit,
+            union_value(num := 2) as union_col,
+            [uuid()] as nested
+    """)
+    assert rel is not None
+    assert nw.from_native(rel).collect_schema() == {
+        "uuid": nw.Unknown,
+        "bit": nw.Unknown,
+        "union_col": nw.Unknown,
+        "nested": nw.List(nw.Unknown),
+    }
+
+
 def test_dtype_is_x() -> None:
     dtypes = (
         nw.Array,
