@@ -23,27 +23,34 @@ def map_frame(
     constructor: Constructor,
     data: list[Any] = string_data,
     value_type: Any = None,
+    *,
+    include_row_id: bool = False,
 ) -> Any:
     """Build a native frame with a `Map(String | Int64, Int64)` column `a`.
 
     `value_type` overrides the Arrow value type; Spark-like backends ignore it.
+    `include_row_id` adds a column for sorting results into input order.
     """
+    columns = {"a": data}
+    if include_row_id:
+        columns["row_id"] = list(range(len(data)))
     name = str(constructor)
+    is_pandas_like = "pandas" in name or "modin" in name
     if any(backend in name for backend in ("dask", "cudf")):
         request.applymarker(pytest.mark.xfail(reason="no native Map dtype"))
-        return constructor({"a": data})
+        return constructor(columns)
     if "polars" in name and POLARS_VERSION < PkgVersion("2"):  # pragma: no cover
         pytest.skip(reason="native Map dtype requires Polars 2.0.0")
-    if "pandas" in name and PANDAS_VERSION < PkgVersion("2.2"):  # pragma: no cover
-        pytest.skip(reason="pandas too old for pyarrow types")
+    if is_pandas_like and PANDAS_VERSION < PkgVersion("2.1"):  # pragma: no cover
+        pytest.skip(reason="map namespace requires pandas 2.1 or newer")
     if "sqlframe" in name or "pyspark" in name:
         # Spark infers `MapType` from dicts, but can't read Arrow maps.
-        return constructor({"a": data})
+        return constructor(columns)
     pa = pytest.importorskip("pyarrow")
     key_type = pa.int64() if data is int_data else pa.string()
     map_type = pa.map_(key_type, pa.int64() if value_type is None else value_type)
-    table = pa.table({"a": pa.array(data, type=map_type)})
-    if "pandas" in name or "modin" in name:
+    table = pa.table({**columns, "a": pa.array(data, type=map_type)})
+    if is_pandas_like:
         pd = pytest.importorskip("pandas")
         df = table.to_pandas(types_mapper=pd.ArrowDtype)
         if "modin" in name:
@@ -54,7 +61,9 @@ def map_frame(
     if "ibis" in name:
         # The Ibis constructor goes through Polars, and Ibis can't read Polars maps.
         return nw.from_native(table).lazy("ibis").to_native()
-    return constructor({"a": table["a"]})
+    return constructor(
+        {column_name: table[column_name] for column_name in table.column_names}
+    )
 
 
 def test_get_expr(request: pytest.FixtureRequest, constructor: Constructor) -> None:
@@ -101,12 +110,14 @@ def test_get_duplicate_keys(
     POLARS_VERSION >= PkgVersion("2"),
     reason="native polars.Map dtype is supported on 'polars>=2.0'",
 )
-def test_get_polars_unsupported() -> None:  # pragma: no cover
+def test_map_polars_unsupported() -> None:  # pragma: no cover - Polars 2 in coverage CI.
     pl = pytest.importorskip("polars")
     df = nw.from_native(pl.DataFrame({"a": [1]}))
-    msg = "`Map` dtype is only supported for 'polars>=2.0'"
-    with pytest.raises(NotImplementedError, match=re.escape(msg)):
+    msg = re.escape("`Map` dtype is only supported for 'polars>=2.0'")
+    with pytest.raises(NotImplementedError, match=msg):
         df.select(nw.col("a").map.get("x"))
+    with pytest.raises(NotImplementedError, match=msg):
+        df.select(nw.col("a").map.len())
 
 
 def test_get_pandas_non_pyarrow() -> None:
@@ -131,7 +142,7 @@ def test_get_dictionary_values(
 def test_get_non_map(constructor_eager: ConstructorEager) -> None:
     is_polars = "polars" in str(constructor_eager)
     if is_polars and POLARS_VERSION < PkgVersion("2"):  # pragma: no cover
-        pytest.skip(reason="covered by test_get_polars_unsupported")
+        pytest.skip(reason="covered by test_map_polars_unsupported")
     df = nw.from_native(constructor_eager({"a": [1, 2]}), eager_only=True)
     with pytest.raises(InvalidOperationError if is_polars else TypeError):
         df.select(nw.col("a").map.get("x"))

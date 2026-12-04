@@ -12,6 +12,27 @@ class SeriesMapNamespace(Generic[SeriesT]):
     def __init__(self, series: SeriesT) -> None:
         self._narwhals_series = series
 
+    def len(self) -> SeriesT:
+        """Return the number of entries in each map.
+
+        Empty maps return zero, and null maps return null. Entries with null values
+        count towards the total.
+
+        Examples:
+            >>> import pyarrow as pa
+            >>> import narwhals as nw
+            >>> maps = pa.array(
+            ...     [[("x", 1), ("y", 2)], [("x", None)], [], None],
+            ...     type=pa.map_(pa.string(), pa.int64()),
+            ... )
+            >>> s = nw.from_native(pa.chunked_array([maps]), series_only=True)
+            >>> s.map.len().to_list()
+            [2, 1, 0, None]
+        """
+        return self._narwhals_series._with_compliant(
+            self._narwhals_series._compliant_series.map.len()
+        )
+
     def get(self, key: NonNestedLiteral) -> SeriesT:
         """Return the value for `key` in each map.
 

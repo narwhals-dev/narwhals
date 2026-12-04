@@ -15,6 +15,13 @@ if TYPE_CHECKING:
 class PandasLikeSeriesMapNamespace(
     PandasLikeSeriesNamespace, MapNamespace["PandasLikeSeries"]
 ):
+    def len(self) -> PandasLikeSeries:
+        from narwhals._arrow.utils import map_len
+
+        return self.with_native(
+            self.compliant._apply_pyarrow_compute_func(self.native, map_len)
+        )
+
     def get(self, key: NonNestedLiteral) -> PandasLikeSeries:
         from narwhals._arrow.utils import map_get
 

@@ -1394,6 +1394,11 @@ class PandasLikeSeries(EagerSeries[Any]):
         if not isinstance(self.dtype, self._version.dtypes.Map):
             msg = "Series must be of PyArrow Map type to support map namespace."
             raise TypeError(msg)
+
+        if PANDAS_VERSION < (2, 1):  # pragma: no cover
+            # `ArrowExtensionArray._pa_array` was added in pandas 2.1.
+            msg = f"`map` namespace is only supported for 'pandas>=2.1', found version {PANDAS_VERSION}."
+            raise NotImplementedError(msg)
         return PandasLikeSeriesMapNamespace(self)
 
     @property
