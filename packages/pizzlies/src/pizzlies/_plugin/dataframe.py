@@ -6,7 +6,6 @@ import random
 from bisect import bisect_left, bisect_right
 from collections import Counter
 from collections.abc import Mapping
-from functools import cache
 from itertools import chain, compress, islice, repeat
 from typing import TYPE_CHECKING, Any, Literal, cast, overload
 
@@ -20,12 +19,17 @@ from pizzlies._plugin._vendored import (
     scale_bytes,
 )
 from pizzlies._plugin.repr import frame_repr
+from pizzlies._plugin.schema import op_dtypes, value_dtype
 from pizzlies._plugin.series import DictSeries
 from pizzlies._plugin.utils import (
+    INFER_SCHEMA_LENGTH,
+    asof_excluded_right,
     canonical_nans,
+    dtypes_compatible,
     gatherer,
     infer_dtype,
     is_native_frame,
+    nan_last,
     nan_last_column,
 )
 
@@ -34,12 +38,13 @@ if TYPE_CHECKING:
     from io import BytesIO
     from pathlib import Path
     from types import ModuleType
+    from typing import Self
 
     import pandas as pd
     import polars as pl
     import pyarrow as pa
     from _typeshed import SupportsWrite
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals.compliant import CompliantDataFrame, CompliantLazyFrame
     from narwhals.dtypes import DType
@@ -109,13 +114,43 @@ def _unique_key_index(keys: list[Any]) -> dict[Any, int] | None:
     return index
 
 
+def _without_maps(arrow_type: Any) -> Any:  # noqa: PLR0911
+    """`arrow_type` (a type or schema), with maps as lists of key-value structs."""
+    import pyarrow as pa  # ignore-banned-import
+
+    types = pa.types
+    if isinstance(arrow_type, pa.Schema):
+        return pa.schema(
+            [field.with_type(_without_maps(field.type)) for field in arrow_type]
+        )
+    if types.is_map(arrow_type):
+        entry = pa.struct(
+            [
+                pa.field("key", _without_maps(arrow_type.key_type), nullable=False),
+                pa.field("value", _without_maps(arrow_type.item_type)),
+            ]
+        )
+        return pa.list_(entry)
+    if types.is_struct(arrow_type):
+        return pa.struct(
+            [field.with_type(_without_maps(field.type)) for field in arrow_type]
+        )
+    if types.is_large_list(arrow_type):
+        return pa.large_list(_without_maps(arrow_type.value_type))
+    if types.is_fixed_size_list(arrow_type):
+        return pa.list_(_without_maps(arrow_type.value_type), arrow_type.list_size)
+    if types.is_list(arrow_type):
+        return pa.list_(_without_maps(arrow_type.value_type))
+    return arrow_type
+
+
 class DictDataFrame(
     EagerDataFrame["DictSeries", "DictExpr", "DictFrame", "NativeSeries"]  # type: ignore[type-var]
 ):
     _implementation = Implementation.UNKNOWN
-    # Set on the sub-frames of `over` partitions and `group_by` groups, so that dtype
-    # selectors pick the same columns in each (e.g. an all-null slice infers `Unknown`).
-    _parent_schema: Callable[[], Mapping[str, DType]] | None = None
+    # The dtypes, see `_declared_schema`. Inferred from the values only for frames made
+    # from data, otherwise set by the operation which made the frame.
+    _schema: dict[str, DType] | None = None
 
     def __init__(
         self,
@@ -164,6 +199,15 @@ class DictDataFrame(
                         for name, dtype in casts.items()
                     )
                 )
+                # Expressions built here carry no dtype rules, so the schema would be
+                # inferred from the values (e.g. `Unknown` for a column of nulls).
+                version = context._version
+                result._schema = {
+                    **result._declared_schema,
+                    **{
+                        name: value_dtype(dtype, version) for name, dtype in casts.items()
+                    },
+                }
         return result
 
     @classmethod
@@ -210,11 +254,21 @@ class DictDataFrame(
         # Accepts both `pa.Table` and any `__arrow_c_stream__` object.
         table = pa.table(data)
         check_column_names_are_unique(table.column_names)
+        # Maps become lists of `{"key": ..., "value": ...}` structs, as in Polars.
+        if (schema := _without_maps(table.schema)) != table.schema:
+            table = table.cast(schema)
         native: DictFrame = {
             name: column.to_pylist()
             for name, column in zip(table.column_names, table.columns, strict=True)
         }
-        return cls(native, version=context._version)
+        version = context._version
+        result = cls(native, version=version)
+        arrow = version.namespace.from_backend("pyarrow").compliant.from_native(table)
+        result._schema = {
+            name: value_dtype(dtype, version, plain_decimals=True)
+            for name, dtype in arrow.schema.items()
+        }
+        return result
 
     def __narwhals_namespace__(self) -> DictNamespace:
         from pizzlies._plugin.namespace import DictNamespace
@@ -256,17 +310,65 @@ class DictDataFrame(
 
     @property
     def schema(self) -> dict[str, DType]:
-        version = self._version
-        return {
-            name: infer_dtype(column, version) for name, column in self.native.items()
-        }
+        return dict(self._declared_schema)
 
     def collect_schema(self) -> dict[str, DType]:
         return self.schema
 
-    def _schema_for_sub_frames(self) -> Callable[[], Mapping[str, DType]]:
-        """This frame's schema, inferred on first call, for its sub-frames' `_parent_schema`."""
-        return self._parent_schema or cache(lambda: self.schema)
+    @property
+    def _declared_schema(self) -> dict[str, DType]:
+        """The dtypes, shared (so not to be modified) with frames derived from this one.
+
+        A frame made from data infers them from its first `INFER_SCHEMA_LENGTH` rows (a
+        column without values there is `Unknown`), and a frame made by an operation
+        gets them from its inputs', see `pizzlies._plugin.schema`.
+        """
+        if (schema := self._schema) is None:
+            version = self._version
+            schema = self._schema = {
+                name: infer_dtype(column, version, max_rows=INFER_SCHEMA_LENGTH)
+                for name, column in self.native.items()
+            }
+        return schema
+
+    def _with_op_schema(
+        self,
+        result: Self,
+        name: str,
+        *args: Any,
+        others: Sequence[Self] = (),
+        **kwargs: Any,
+    ) -> Self:
+        """Set `result`'s schema, as the output of operation `name` on this frame."""
+        names = result.columns
+        schemas = [self._declared_schema, *(other._declared_schema for other in others)]
+        dtypes = op_dtypes(name, args, kwargs, frame=self, schemas=schemas, names=names)
+        version = self._version
+        unknown = version.dtypes.Unknown
+        # Where the rules can't tell (e.g. `map_batches` without `return_dtype`), the
+        # values can.
+        result._schema = {
+            column: infer_dtype(
+                result.native[column], version, max_rows=INFER_SCHEMA_LENGTH
+            )
+            if isinstance(dtype, unknown)
+            else dtype
+            for column, dtype in zip(names, dtypes, strict=True)
+        }
+        return result
+
+    def _with_rows(self, native: DictFrame) -> Self:
+        """A frame with this one's columns (and dtypes), but other rows."""
+        result = self._with_native(native, validate_column_names=False)
+        result._schema = self._declared_schema
+        return result
+
+    def _with_columns_of(self, native: DictFrame, names: Mapping[str, str]) -> Self:
+        """A frame of some of this one's columns: `names` maps new names to old ones."""
+        result = self._with_native(native, validate_column_names=False)
+        schema = self._declared_schema
+        result._schema = {new: schema[old] for new, old in names.items()}
+        return result
 
     def native_repr(self) -> str:
         return frame_repr(self.native, self.schema)
@@ -283,38 +385,48 @@ class DictDataFrame(
         # Membership first: the full existence check is O(columns), for the error only.
         if name not in self.native and (error := self._check_columns_exist([name])):
             raise error
-        return DictSeries(self.native[name], name=name, version=self._version)
+        series = DictSeries(self.native[name], name=name, version=self._version)
+        series._declared_dtype = self._declared_schema[name]
+        return series
 
     def iter_columns(self) -> Iterator[DictSeries]:
+        schema = self._declared_schema
         for name, column in self.native.items():
-            yield DictSeries(column, name=name, version=self._version)
+            series = DictSeries(column, name=name, version=self._version)
+            series._declared_dtype = schema[name]
+            yield series
 
     _iter_columns = iter_columns
 
     def simple_select(self, *column_names: str) -> Self:
         if error := self._check_columns_exist(column_names):
             raise error
-        return self._with_native(
+        check_column_names_are_unique(column_names)
+        return self._with_columns_of(
             {name: self.native[name] for name in column_names},
-            validate_column_names=False,
+            {name: name for name in column_names},
         )
 
     def select(self, *exprs: DictExpr) -> Self:
         new_series = self._evaluate_exprs(*exprs)
         if not new_series:
-            return self._with_native({}, validate_column_names=False)
+            return self._with_columns_of({}, {})
         names = [s.name for s in new_series]
         check_column_names_are_unique(names)
         aligned = new_series[0]._align_full_broadcast(*new_series)
-        return self._with_native(
+        result = self._with_native(
             {s.name: s.native for s in aligned}, validate_column_names=False
         )
+        return self._with_op_schema(result, "select", *exprs)
 
     def with_columns(self, *exprs: DictExpr) -> Self:
         native = dict(self.native)
-        for series in self._evaluate_exprs(*exprs):
+        new_series = self._evaluate_exprs(*exprs)
+        check_column_names_are_unique([series.name for series in new_series])
+        for series in new_series:
             native[series.name] = self._extract_comparand(series)
-        return self._with_native(native, validate_column_names=False)
+        result = self._with_native(native, validate_column_names=False)
+        return self._with_op_schema(result, "with_columns", *exprs)
 
     def _extract_comparand(self, other: DictSeries) -> list[Any]:
         length = len(self)
@@ -333,15 +445,15 @@ class DictDataFrame(
         names = [mapping.get(name, name) for name in self.native]
         check_column_names_are_unique(names)
         native = dict(zip(names, self.native.values(), strict=True))
-        return self._with_native(native, validate_column_names=False)
+        return self._with_columns_of(native, dict(zip(names, self.native, strict=True)))
 
     def drop(self, columns: Sequence[str], *, strict: bool) -> Self:
         if strict and (error := self._check_columns_exist(columns)):
             raise error
         to_drop = set(columns)
-        return self._with_native(
-            {name: column for name, column in self.native.items() if name not in to_drop},
-            validate_column_names=False,
+        kept = [name for name in self.native if name not in to_drop]
+        return self._with_columns_of(
+            {name: self.native[name] for name in kept}, {name: name for name in kept}
         )
 
     # Row-wise operations
@@ -350,9 +462,8 @@ class DictDataFrame(
             msg = f"Expected mask of length {len(self)}, got: {len(mask)}."
             raise ShapeError(msg)
         keep = _row_filter(mask, n_kept=mask.count(True), n_columns=len(self.native))
-        return self._with_native(
-            {name: keep(column) for name, column in self.native.items()},
-            validate_column_names=False,
+        return self._with_rows(
+            {name: keep(column) for name, column in self.native.items()}
         )
 
     def filter(self, predicate: DictExpr | Any) -> Self:
@@ -388,18 +499,16 @@ class DictDataFrame(
         their own positions (`sort`, `unique`, `sample`, grouping) skip the
         per-row `operator.index` coercion.
         """
-        return self._with_native(
-            {name: [column[i] for i in indices] for name, column in self.native.items()},
-            validate_column_names=False,
+        return self._with_rows(
+            {name: [column[i] for i in indices] for name, column in self.native.items()}
         )
 
     def _gather_slice(self, rows: _SliceIndex | range) -> Self:
-        return self._with_native(
+        return self._with_rows(
             {
                 name: column[rows.start : rows.stop : rows.step]
                 for name, column in self.native.items()
-            },
-            validate_column_names=False,
+            }
         )
 
     def _select_multi_index(self, columns: SizedMultiIndexSelector[NativeSeries]) -> Self:
@@ -534,13 +643,13 @@ class DictDataFrame(
             for rank, original in enumerate(order):
                 index_column[original] = rank
         check_column_names_are_unique([name, *self.columns])
-        return self._with_native({name: index_column, **self.native})
+        result = self._with_native({name: index_column, **self.native})
+        return self._with_op_schema(result, "with_row_index", name, order_by)
 
     # Conversions
     def clone(self) -> Self:
-        return self._with_native(
-            {name: list(column) for name, column in self.native.items()},
-            validate_column_names=False,
+        return self._with_rows(
+            {name: list(column) for name, column in self.native.items()}
         )
 
     @overload
@@ -930,16 +1039,13 @@ class DictDataFrame(
         """Raise on keys of different dtypes, as Polars does.
 
         Python would otherwise match e.g. `True` with `1`, and `1` with `1.0`. `Unknown`
-        (an all-null column) matches anything.
+        (an empty or all-null column) matches anything, see `dtypes_compatible`.
         """
         version = self._version
-        unknown = version.dtypes.Unknown
+        left_schema, right_schema = self._declared_schema, other._declared_schema
         for left, right in zip(left_on, right_on, strict=True):
-            left_dtype = infer_dtype(self.native[left], version)
-            right_dtype = infer_dtype(other.native[right], version)
-            if left_dtype != right_dtype and not (
-                isinstance(left_dtype, unknown) or isinstance(right_dtype, unknown)
-            ):
+            left_dtype, right_dtype = left_schema[left], right_schema[right]
+            if not dtypes_compatible(left_dtype, right_dtype, version):
                 msg = (
                     f"datatypes of join keys don't match - `{left}`: {left_dtype} on "
                     f"left does not match `{right}`: {right_dtype} on right"
@@ -947,6 +1053,28 @@ class DictDataFrame(
                 raise InvalidOperationError(msg)
 
     def join(
+        self,
+        other: Self,
+        *,
+        how: JoinStrategy,
+        left_on: Sequence[str] | None,
+        right_on: Sequence[str] | None,
+        suffix: str,
+    ) -> Self:
+        result = self._join(
+            other, how=how, left_on=left_on, right_on=right_on, suffix=suffix
+        )
+        return self._with_op_schema(
+            result,
+            "join",
+            others=(other,),
+            how=how,
+            left_on=left_on,
+            right_on=right_on,
+            suffix=suffix,
+        )
+
+    def _join(
         self,
         other: Self,
         *,
@@ -989,7 +1117,8 @@ class DictDataFrame(
 
         Rows with a null asof key (or any null `by` key) are never match
         candidates. Keys are sorted here rather than validated as sorted, so
-        the probe side needs no ordering assumptions at all.
+        the probe side needs no ordering assumptions at all. They're `nan_last`
+        keys: Polars orders NaN after every other value.
         """
         groups: dict[Any, list[tuple[Any, int]]] = {}
         by_keys: Iterable[Any] = repeat(None) if by is None else self._join_keys(by)
@@ -999,11 +1128,43 @@ class DictDataFrame(
             groups.setdefault(by_key, []).append((key, row))
         result: dict[Any, tuple[list[Any], list[int]]] = {}
         for by_key, pairs in groups.items():
-            pairs.sort(key=operator.itemgetter(0))
-            result[by_key] = ([key for key, _ in pairs], [row for _, row in pairs])
+            keyed = sorted(
+                ((nan_last(key), row) for key, row in pairs), key=operator.itemgetter(0)
+            )
+            result[by_key] = ([key for key, _ in keyed], [row for _, row in keyed])
         return result
 
     def join_asof(
+        self,
+        other: Self,
+        *,
+        left_on: str,
+        right_on: str,
+        by_left: Sequence[str] | None,
+        by_right: Sequence[str] | None,
+        strategy: AsofJoinStrategy,
+        suffix: str,
+    ) -> Self:
+        result = self._join_asof(
+            other,
+            left_on=left_on,
+            right_on=right_on,
+            by_left=by_left,
+            by_right=by_right,
+            strategy=strategy,
+            suffix=suffix,
+        )
+        return self._with_op_schema(
+            result,
+            "join_asof",
+            others=(other,),
+            left_on=left_on,
+            right_on=right_on,
+            by_right=by_right,
+            suffix=suffix,
+        )
+
+    def _join_asof(
         self,
         other: Self,
         *,
@@ -1031,16 +1192,20 @@ class DictDataFrame(
                 right_indices.append(None)
                 continue
             keys, rows = group
-            backward = bisect_right(keys, key) - 1  # last right key <= left key
-            forward = bisect_left(keys, key)  # first right key >= left key
+            probe = nan_last(key)
+            backward = bisect_right(keys, probe) - 1  # last right key <= left key
+            forward = bisect_left(keys, probe)  # first right key >= left key
             if strategy == "backward":
                 match = rows[backward] if backward >= 0 else None
             elif strategy == "forward":
                 match = rows[forward] if forward < len(rows) else None
-            elif forward >= len(rows):
+            elif forward >= len(rows) or probe[0]:
+                # Nothing above, or a NaN left key (NaN is the largest value): backward.
+                # A NaN right key above compares as no closer, so it's taken, as Polars.
                 match = rows[backward] if backward >= 0 else None
             elif backward >= 0 and (
-                keys[backward] == key or key - keys[backward] < keys[forward] - key
+                keys[backward] == probe
+                or key - keys[backward][1] < keys[forward][1] - key
             ):
                 # nearest resolving backward: `backward` is already the last
                 # row holding the winning value (exact match included).
@@ -1050,10 +1215,13 @@ class DictDataFrame(
                 # duplicates of the winning value polars takes the last row.
                 match = rows[bisect_right(keys, keys[forward]) - 1]
             right_indices.append(match)
-        # One output row per left row: left columns pass through untouched, the
-        # asof key is coalesced and right `by` columns are dropped (like polars).
+        # One output row per left row: left columns pass through untouched, right
+        # `by` columns are dropped, and so is the right asof key if it has the left
+        # one's name (like Polars).
         right_names = self._join_output_names(
-            other, exclude_right={right_on, *(by_right or ())}, suffix=suffix
+            other,
+            exclude_right=asof_excluded_right(left_on, right_on, by_right),
+            suffix=suffix,
         )
         take_right = (
             _nullable_gatherer(right_indices)
@@ -1071,7 +1239,10 @@ class DictDataFrame(
         native: Any
         match backend:
             case None:
-                return self
+                from pizzlies._plugin.lazy import DictLazyFrame, FramePlan
+
+                plan = FramePlan(self.native, self._declared_schema)
+                return DictLazyFrame(plan, version=self._version)
             case Implementation.POLARS:
                 native = self.to_polars().lazy()
             case Implementation.DUCKDB:
@@ -1228,8 +1399,33 @@ class DictDataFrame(
             for name in index
         }
         result[variable_name] = list(chain.from_iterable(repeat(name, n) for name in on))
-        result[value_name] = list(chain.from_iterable(native[name] for name in on))
-        return self._with_native(result)
+        values = [native[name] for name in on]
+        self._check_unpivot_dtypes(values)
+        result[value_name] = list(chain.from_iterable(values))
+        return self._with_op_schema(
+            self._with_native(result), "unpivot", on, index, variable_name, value_name
+        )
+
+    def _check_unpivot_dtypes(self, columns: Sequence[Sequence[Any]]) -> None:
+        """Raise if `unpivot`'s value columns' dtypes differ.
+
+        Polars casts them to a common dtype. pizzlies only allows the mixes which dtype
+        inference resolves: integers with floats, and decimals of different scales.
+        """
+        dtypes = self._version.dtypes
+        found = {infer_dtype(column, self._version) for column in columns}
+        found = {dtype for dtype in found if dtype.base_type() is not dtypes.Unknown}
+        if (
+            all(dtypes_compatible(a, b, self._version) for a in found for b in found)
+            or all(isinstance(dtype, (dtypes.Int64, dtypes.Float64)) for dtype in found)
+            or all(isinstance(dtype, dtypes.Decimal) for dtype in found)
+        ):
+            return
+        msg = (
+            f"`unpivot` columns have different dtypes: {sorted(map(str, found))}. "
+            "Cast them to a common dtype first."
+        )
+        raise InvalidOperationError(msg)
 
     def explode(
         self,
@@ -1280,7 +1476,8 @@ class DictDataFrame(
                     for value, (_, count) in zip(column, shapes, strict=True)
                     for _ in range(count)
                 ]
-        return self._with_native(result, validate_column_names=False)
+        exploded = self._with_native(result, validate_column_names=False)
+        return self._with_op_schema(exploded, "explode", list(columns))
 
     def sample(self, n: int, *, with_replacement: bool, seed: int | None) -> Self:
         rng = random.Random(seed)  # noqa: S311

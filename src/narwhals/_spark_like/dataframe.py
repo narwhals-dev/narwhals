@@ -32,13 +32,13 @@ if TYPE_CHECKING:
     from io import BytesIO
     from pathlib import Path
     from types import ModuleType
-    from typing import TypeAlias
+    from typing import Self, TypeAlias
 
     import pyarrow as pa
     from sqlframe.base.column import Column
     from sqlframe.base.dataframe import BaseDataFrame
     from sqlframe.base.window import Window
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals._compliant.typing import CompliantDataFrameAny
     from narwhals._spark_like.expr import SparkLikeExpr
@@ -150,7 +150,7 @@ class SparkLikeLazyFrame(
         for key, value in nw_schema.items():
             try:
                 native_dtype = narwhals_to_native_dtype(value, self._version)
-            except Exception as exc:  # noqa: BLE001,PERF203
+            except Exception as exc:  # noqa: BLE001
                 native_spark_dtype = native_schema[key].dataType  # type: ignore[index]
                 # If we can't convert the type, just set it to `pa.null`, and warn.
                 # Avoid the warning if we're starting from PySpark's void type.
@@ -254,25 +254,23 @@ class SparkLikeLazyFrame(
         return self._with_native(self.native.select(*column_names))
 
     def aggregate(self, *exprs: SparkLikeExpr) -> Self:
-        new_columns = evaluate_exprs(self, *exprs)
-
-        new_columns_list = [col.alias(col_name) for col_name, col in new_columns]
-        if self._implementation.is_pyspark():
-            try:
-                return self._with_native(self.native.agg(*new_columns_list))
-            except Exception as e:  # noqa: BLE001
-                raise catch_pyspark_sql_exception(e, self) from None
-        return self._with_native(self.native.agg(*new_columns_list))
+        return self._select(*exprs, aggregate=True)
 
     def select(self, *exprs: SparkLikeExpr) -> Self:
-        new_columns = evaluate_exprs(self, *exprs)
-        new_columns_list = [col.alias(col_name) for (col_name, col) in new_columns]
-        if self._implementation.is_pyspark():  # pragma: no cover
+        return self._select(*exprs, aggregate=False)
+
+    def _select(self, *exprs: SparkLikeExpr, aggregate: bool) -> Self:
+        selection = [col.alias(name) for name, col in evaluate_exprs(self, *exprs)]
+        if error := self._check_empty_selection_supported(selection):
+            raise error
+        # PySpark's agg() raises with no arguments, so use select() to return zero columns.
+        project = self.native.agg if aggregate and selection else self.native.select
+        if self._implementation.is_pyspark():
             try:
-                return self._with_native(self.native.select(*new_columns_list))
+                return self._with_native(project(*selection))
             except Exception as e:  # noqa: BLE001
                 raise catch_pyspark_sql_exception(e, self) from None
-        return self._with_native(self.native.select(*new_columns_list))
+        return self._with_native(project(*selection))
 
     def with_columns(self, *exprs: SparkLikeExpr) -> Self:
         new_columns = evaluate_exprs(self, *exprs)

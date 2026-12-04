@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 from importlib.util import find_spec
 from typing import TYPE_CHECKING, Any, Literal, cast
 
@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     TimeUnit: TypeAlias = Literal["ns", "us"]
 
 
-data = {"a": [datetime(2020, 1, 1)], "b": [datetime(2020, 1, 1, tzinfo=timezone.utc)]}
+data = {"a": [datetime(2020, 1, 1)], "b": [datetime(2020, 1, 1, tzinfo=UTC)]}
 
 
 @pytest.mark.filterwarnings("ignore:Determining|Resolving.*")
@@ -256,8 +256,8 @@ def test_validate_not_duplicated_columns_duckdb() -> None:
     pytest.importorskip("duckdb")
     import duckdb
 
-    rel = duckdb.sql("SELECT 1 AS a, 2 AS a")
-    assert rel is not None
+    con = duckdb.connect()
+    rel = con.sql("SELECT 1 AS a, 2 AS a")
     with pytest.raises(
         ValueError, match="Expected unique column names, got:\n- 'a' 2 times"
     ):
@@ -305,8 +305,8 @@ def test_nested_dtypes() -> None:
         "b": nw.Array(nw.Int64, 2),
         "c": nw.Struct({"a": nw.Int64, "b": nw.String, "c": nw.Float64}),
     }
-    rel = duckdb.sql("select * from df_pa")
-    assert rel is not None
+    con = duckdb.connect()
+    rel = con.sql("select * from df_pa")
     nwdf = nw.from_native(rel)
     assert nwdf.collect_schema() == {
         "a": nw.List(nw.Int64),
@@ -550,11 +550,6 @@ def test_all_nulls_pandas() -> None:
 def test_schema_to_pandas(
     dtype_backend: DTypeBackend | Sequence[DTypeBackend] | None, expected: dict[str, Any]
 ) -> None:
-    if (
-        dtype_backend == "pyarrow"
-        or (isinstance(dtype_backend, list) and "pyarrow" in dtype_backend)
-    ) and PANDAS_VERSION < PkgVersion("1.5"):
-        pytest.skip()
     pytest.importorskip("pyarrow")
     pytest.importorskip("pandas")
     schema = nw.Schema(
@@ -733,8 +728,6 @@ def origin_pandas_like(
 def origin_pandas_like_pyarrow(
     constructor_pandas_like: ConstructorPandasLike,
 ) -> IntoPandasSchema:
-    if PANDAS_VERSION < PkgVersion("1.5"):
-        pytest.skip(reason="pandas too old for `pyarrow`")
     name_pandas_like = {"pandas_pyarrow_constructor", "modin_pyarrow_constructor"}
     if constructor_pandas_like.__name__ not in name_pandas_like:
         pytest.skip(f"{constructor_pandas_like.__name__!r} is not pandas_like_pyarrow")

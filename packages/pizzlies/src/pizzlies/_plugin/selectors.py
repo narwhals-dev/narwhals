@@ -15,11 +15,7 @@ if TYPE_CHECKING:
 
 class DictSelectorNamespace(CompliantSelectorNamespace["DictDataFrame", "DictSeries"]):
     def _iter_schema(self, df: DictDataFrame, /) -> Iterator[tuple[str, DType]]:
-        if df._parent_schema is None:
-            yield from df.schema.items()
-        else:
-            for series, dtype in self._iter_columns_dtypes(df):
-                yield series.name, dtype
+        yield from df.schema.items()
 
     def _iter_columns(self, df: DictDataFrame, /) -> Iterator[DictSeries]:
         yield from df.iter_columns()
@@ -27,14 +23,8 @@ class DictSelectorNamespace(CompliantSelectorNamespace["DictDataFrame", "DictSer
     def _iter_columns_dtypes(
         self, df: DictDataFrame, /
     ) -> Iterator[tuple[DictSeries, DType]]:
-        if (parent_schema := df._parent_schema) is None:
-            for series in self._iter_columns(df):
-                yield series, series.dtype
-            return
-        schema = parent_schema()
         for series in self._iter_columns(df):
-            dtype = schema.get(series.name)
-            yield series, series.dtype if dtype is None else dtype
+            yield series, series.dtype
 
     @property
     def _selector(self) -> type[DictSelector]:

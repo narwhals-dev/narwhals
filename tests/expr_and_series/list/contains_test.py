@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
@@ -116,7 +116,7 @@ def test_contains_numeric_coercion_expr(
         pytest.param(
             {"a": [[datetime(2020, 1, 1, 1, 2, 3)], [], None]},
             nw.Datetime("us"),
-            datetime(2020, 1, 1, 1, 2, 3, tzinfo=timezone.utc),
+            datetime(2020, 1, 1, 1, 2, 3, tzinfo=UTC),
             id="datetime_time_zone",
         ),
     ],

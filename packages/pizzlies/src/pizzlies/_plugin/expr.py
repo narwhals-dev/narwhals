@@ -4,22 +4,40 @@ from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from narwhals.compliant import EagerExpr
+from narwhals.exceptions import ColumnNotFoundError
 from narwhals.utils import Implementation
-from pizzlies._plugin._vendored import evaluate_output_names_and_aliases
+from pizzlies._plugin._vendored import (
+    Interval,
+    evaluate_output_names_and_aliases,
+    isinstance_or_issubclass,
+)
 from pizzlies._plugin.series import DictSeries
-from pizzlies._plugin.utils import canonical_nans
+from pizzlies._plugin.utils import _enum_categories, canonical_nans
 from pizzlies._plugin.window import GROUPED_WINDOW_LEAVES, apply_window_kernel
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
+    from typing import Self
 
-    from typing_extensions import Self
-
+    from narwhals.typing import IntoDType
     from narwhals.utils import Version
     from pizzlies._plugin._vendored import AliasNames, EvalNames, EvalSeries
     from pizzlies._plugin.dataframe import DictDataFrame
     from pizzlies._plugin.namespace import DictNamespace
     from pizzlies._plugin.typing import Context
+
+
+def _column(df: DictDataFrame, name: str) -> DictSeries:
+    """Column `name`, with the frame's dtype unless that's `Unknown`.
+
+    With the frame's dtype, operations which combine Int64 and Float64 inputs know to
+    turn ints into floats, even if the Float64 input has no values.
+    """
+    series = DictSeries(df.native[name], name=name, version=df._version)
+    dtype = df._declared_schema[name]
+    if not isinstance(dtype, df._version.dtypes.Unknown):
+        series._declared_dtype = dtype
+    return series
 
 
 class DictExpr(EagerExpr["DictDataFrame", DictSeries]):
@@ -54,6 +72,29 @@ class DictExpr(EagerExpr["DictDataFrame", DictSeries]):
             result._agg_source = (self, method_name, kwargs)
         return result
 
+    # Arguments which don't depend on the data are checked when the expression is
+    # built, rather than evaluated, so that lazy frames raise straight away too.
+    def cast(self, dtype: IntoDType) -> Self:
+        if isinstance_or_issubclass(dtype, self._version.dtypes.Enum):
+            _enum_categories(dtype, self._version)
+        return super().cast(dtype)
+
+    def _reuse_series_namespace(
+        self, series_namespace: Any, method_name: str, **kwargs: Any
+    ) -> Self:
+        if series_namespace == "dt" and method_name == "truncate":
+            Interval.parse(kwargs["every"])
+        elif series_namespace == "dt" and method_name == "offset_by":
+            Interval.parse_no_constraints(kwargs["by"])
+        return super()._reuse_series_namespace(series_namespace, method_name, **kwargs)
+
+    # Narwhals broadcasts scalar-like expressions in `select`/`with_columns`, and keeps
+    # no metadata on the result. Lazy frames read the columns an expression uses from it.
+    def broadcast(self) -> Self:
+        result = super().broadcast()
+        result._opt_metadata = self._opt_metadata
+        return result
+
     # Renaming keeps the values, so it keeps `_agg_source` too.
     def alias(self, name: str) -> Self:
         result = super().alias(name)
@@ -73,10 +114,7 @@ class DictExpr(EagerExpr["DictDataFrame", DictSeries]):
     ) -> Self:
         def func(df: DictDataFrame) -> list[DictSeries]:
             try:
-                return [
-                    DictSeries(df.native[name], name=name, version=df._version)
-                    for name in evaluate_column_names(df)
-                ]
+                return [_column(df, name) for name in evaluate_column_names(df)]
             except KeyError as e:
                 if error := df._check_columns_exist(evaluate_column_names(df)):
                     raise error from e
@@ -91,16 +129,23 @@ class DictExpr(EagerExpr["DictDataFrame", DictSeries]):
 
     @classmethod
     def from_column_indices(cls, *column_indices: int, context: Context) -> Self:
-        def func(df: DictDataFrame) -> list[DictSeries]:
+        def names(df: DictDataFrame) -> list[str]:
             columns = df.columns
-            return [
-                DictSeries(df.native[columns[i]], name=columns[i], version=df._version)
-                for i in column_indices
-            ]
+            try:
+                return [columns[i] for i in column_indices]
+            except IndexError:
+                msg = (
+                    f"Column indices {list(column_indices)} are out of range for a "
+                    f"frame with {len(columns)} columns."
+                )
+                raise ColumnNotFoundError(msg) from None
+
+        def func(df: DictDataFrame) -> list[DictSeries]:
+            return [_column(df, name) for name in names(df)]
 
         return cls(
             func,
-            evaluate_output_names=cls._eval_names_indices(column_indices),
+            evaluate_output_names=names,
             alias_output_names=None,
             version=context._version,
         )
@@ -256,19 +301,18 @@ class DictExpr(EagerExpr["DictDataFrame", DictSeries]):
         """
         groups = self._partition_indices(df, partition_by, order_by)
         if not groups:
-            # Empty frame: evaluate once so output names and dtypes are right.
-            return self(df)
+            # Empty frame: evaluate once for the output names, but keep no rows (an
+            # aggregation gives one).
+            return [series._with_native(series.native[:0]) for series in self(df)]
 
         # Gather only the columns the expression reads into each sub-frame.
         source = self._pruned(df)
-        parent_schema = source._schema_for_sub_frames()
 
         num_rows = len(df)
         outputs: list[list[Any]] = []
         names: list[str] = []
         for indices in groups.values():
             partition = source._gather_positions(indices)
-            partition._parent_schema = parent_schema
             results = self(partition)
             if not outputs:
                 outputs = [[None] * num_rows for _ in results]
@@ -337,6 +381,22 @@ class DictExpr(EagerExpr["DictDataFrame", DictSeries]):
         )
 
     def over(self, partition_by: Sequence[str], order_by: Sequence[str]) -> Self:
+        result = self._over(partition_by, order_by)
+        window_columns = [*partition_by, *order_by]
+
+        def func(df: DictDataFrame) -> Sequence[DictSeries]:
+            if error := df._check_columns_exist(window_columns):
+                raise error
+            return result(df)
+
+        return result._from_callable(
+            func,
+            evaluate_output_names=result._evaluate_output_names,
+            alias_output_names=result._alias_output_names,
+            context=result,
+        )
+
+    def _over(self, partition_by: Sequence[str], order_by: Sequence[str]) -> Self:
         if not partition_by:
             return self._over_without_partition_by(order_by)
         # Branch on the *leaf node* kind (not the whole-expression `is_scalar_like`
@@ -396,8 +456,12 @@ class DictExpr(EagerExpr["DictDataFrame", DictSeries]):
                 else df
             )
             tmp = grouping.group_by(partition_by, drop_null_keys=False).agg(self)
+            # Hash keys, as `original_keys` (`tmp` holds the original key values).
             tmp_keys = list(
-                zip(*(tmp.native[name] for name in partition_by), strict=True)
+                zip(
+                    *(canonical_nans(tmp.native[name]) for name in partition_by),
+                    strict=True,
+                )
             )
             lookups = {
                 alias: dict(zip(tmp_keys, tmp.native[alias], strict=True))

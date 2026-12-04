@@ -27,12 +27,13 @@ from tests.utils import (
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-    from typing import TypeVar
+    from typing import TypeVar, assert_type
 
-    from typing_extensions import assert_type
-
-    from narwhals._typing import EagerAllowed
-    from narwhals.stable.v2.typing import FrameT as StableFrameT, IntoDataFrameT
+    from narwhals.stable.v2.typing import (
+        EagerAllowed,
+        FrameT as StableFrameT,
+        IntoDataFrameT,
+    )
     from narwhals.typing import IntoDType, _1DArray, _2DArray
 
     FrameT = TypeVar("FrameT", nw_v2.Series[Any], nw_v2.DataFrame[Any])
@@ -141,7 +142,7 @@ def test_constructors() -> None:
     if PANDAS_VERSION < PkgVersion("2.2"):
         pytest.skip()
     assert nw_v2.new_series("a", [1, 2, 3], backend="pandas").to_list() == [1, 2, 3]
-    arr: np.ndarray[tuple[int, int], Any] = np.array([[1, 2], [3, 4]])  # pyright: ignore[reportAssignmentType]
+    arr: np.ndarray[tuple[int, int], Any] = np.array([[1, 2], [3, 4]])
     result = nw_v2.from_numpy(arr, schema=["a", "b"], backend="pandas")
     assert_equal_data(result, {"a": [1, 3], "b": [2, 4]})
     assert isinstance(result, nw_v2.DataFrame)
@@ -421,7 +422,7 @@ def test_imports() -> None:
     from narwhals.stable.v2.dependencies import is_pandas_dataframe  # noqa: F401
     from narwhals.stable.v2.dtypes import Enum  # noqa: F401
     from narwhals.stable.v2.selectors import datetime  # noqa: F401
-    from narwhals.stable.v2.typing import IntoDataFrame  # noqa: F401
+    from narwhals.stable.v2.typing import EagerAllowed, IntoBackend, IntoDataFrame  # noqa: F401
 
 
 def test_dataframe_from_dict(eager_backend: EagerAllowed) -> None:
@@ -607,6 +608,15 @@ def test_approx_quantile_warns(constructor_eager: ConstructorEager) -> None:
     assert isinstance(expr, nw_v2.Expr)
     with pytest.warns(NarwhalsUnstableWarning, match="approx_quantile"):
         df["a"].approx_quantile(0.5)
+
+
+def test_bin_intervals_not_in_stable() -> None:
+    with pytest.raises(NotImplementedError, match="'bin_intervals' is not implemented"):
+        nw_v2.col("a").bin_intervals([0], labels=False)
+    pa = pytest.importorskip("pyarrow")
+    series = nw_v2.from_native(pa.chunked_array([[1.0]]), series_only=True)
+    with pytest.raises(NotImplementedError, match="'bin_intervals' is not implemented"):
+        series.bin_intervals([0], labels=False)
 
 
 def test_first_last() -> None:

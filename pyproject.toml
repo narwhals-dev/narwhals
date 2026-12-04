@@ -5,9 +5,9 @@ build-backend = "uv_build"
 
 [project]
 name = "narwhals"
-version = "2.29.0"
+version = "2.30.0"
 dependencies = []
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 authors = [
   { name = "Marco Gorelli", email = "hello_narwhals@proton.me" },
 ]
@@ -20,11 +20,11 @@ classifiers = [
   "Development Status :: 5 - Production/Stable",
   "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
   "Programming Language :: Python :: Free Threading :: 2 - Beta",
   "Typing :: Typed",
 ]
@@ -42,7 +42,7 @@ Repository = "https://github.com/narwhals-dev/narwhals"
 # API decisions based on, so that's the one we track internally.
 # We have yet to determine the minimum Modin version we support
 # https://github.com/narwhals-dev/narwhals/issues/817
-pandas = ["pandas>=1.3.4"]
+pandas = ["pandas>=1.5.0"]
 modin = ["modin>=0.22.0"]
 cudf = ["cudf-cu12>=24.10.0; sys_platform == 'linux'"]
 pyarrow = ["pyarrow>=13.0.0"]
@@ -64,7 +64,7 @@ sql = ["narwhals[duckdb]", "sqlparse>=0.5.5"]
 
 [dependency-groups]
 core = [
-  "pandas>=1.3.4",
+  "pandas>=1.5.0",
   "duckdb>=1.5",
   "narwhals[duckdb,polars,pyarrow,sqlframe,sql]"
 ]
@@ -112,7 +112,7 @@ docs = [
   "markdown-exec[ansi]>=1.12.1",
   "mkdocs-autorefs>=1.4.4",
   "mkdocstrings-python>=2.0.3",
-  "pandas>=1.3.4",
+  "pandas>=1.5.0",
   "narwhals[duckdb,pyarrow,polars,sql,sqlframe]",
   "ruff",
   "zensical>=0.0.38"
@@ -140,13 +140,13 @@ local-dev = [
 extreme-minimum-versions = [
   "setuptools",
   "tzdata",
-  "pandas==1.3.4",
+  "pandas==1.5.0",
   "polars==0.20.4",
-  "numpy==1.21.4",
+  "numpy==1.23.2",
   "pyarrow==13.0.0",
   "pyarrow-stubs<17",
-  "scipy==1.7.3",
-  "scikit-learn==1.1.0",
+  "scipy==1.9.2",
+  "scikit-learn==1.1.3",
   "duckdb==1.1",
   {include-group = "tests"},
 ]
@@ -154,13 +154,13 @@ extreme-minimum-versions = [
 extreme-pretty-old-versions = [
   "setuptools",
   "tzdata",
-  "pandas==1.4.1",
+  "pandas==1.5.3",
   "polars==0.20.4",
-  "numpy==1.22.0",
+  "numpy==1.23.5",
   "pyarrow==14.0.0",
   "pyarrow-stubs<17",
-  "scipy==1.8.0",
-  "scikit-learn==1.1.0",
+  "scipy==1.9.3",
+  "scikit-learn==1.1.3",
   "duckdb==1.2",
   {include-group = "tests"},
 ]
@@ -173,7 +173,7 @@ extreme-not-so-old-versions = [
   "numpy==1.24.4",
   "pyarrow==15.0.0",
   "pyarrow-stubs<17",
-  "scipy==1.8.0",
+  "scipy==1.10.1",
   "scikit-learn==1.3.0",
   "duckdb==1.3",
   "dask[dataframe]==2024.10",
@@ -254,7 +254,7 @@ test-plugin = { workspace = true }
 [tool.ruff]
 line-length = 90
 fix = true
-target-version = "py310"
+target-version = "py311"
 extend-exclude = ["**/this.py"]
 
 [tool.ruff.lint]
@@ -380,6 +380,9 @@ testpaths = ["tests"]
 pythonpath = ["src"]
 filterwarnings = [
   "error",
+  # Record, don't raise: pytest-run-parallel swallows warnings raised inside its worker
+  # threads, and fails the run on this one only when it is recorded.
+  'default:The global interpreter lock \(GIL\) has been enabled:RuntimeWarning',
   # Emitted when using Dask without `narwhals-dask` installed, see `tests/dask_plugin_test.py`.
   'ignore:Dask support is moving out of Narwhals:FutureWarning',
   'ignore:.*defaulting to pandas implementation:Warning:modin',
@@ -440,7 +443,12 @@ filterwarnings = [
   "ignore:.*interchange protocol is deprecated.*:DeprecationWarning"
 ]
 xfail_strict = true
-markers = ["slow: marks tests as slow (deselect with '-m \"not slow\"')"]
+markers = [
+  "slow: marks tests as slow (deselect with '-m \"not slow\"')",
+  # Registered manually so the mark is valid even when pytest-run-parallel is not installed;
+  # the plugin (python-315t job) uses it to run marked tests single-threaded.
+  "thread_unsafe(reason): marks tests that must not run in multiple threads at once",
+]
 env = [
   "MODIN_ENGINE=python",
   "PYARROW_IGNORE_TIMEZONE=1",
@@ -474,7 +482,6 @@ exclude_also = [
   'if "(cudf|modin|pyspark|ibis)" in',
   "if not .*.is_pandas",
   "if is_ibis_table",
-  "if MYPY",
   "except ModuleNotFoundError",
   'request.applymarker\(pytest.mark.xfail',
   'backend_version <',
@@ -537,7 +544,7 @@ warn_return_any = false
 [tool.pyright]
 pythonPlatform = "All"
 # NOTE (`pyarrow-stubs` do unsafe `TypeAlias` and `TypeVar` imports)
-# pythonVersion = "3.10"
+# pythonVersion = "3.11"
 reportMissingTypeArgument = "error"
 reportIncompatibleMethodOverride = "error"
 reportMissingImports = "none"
@@ -557,7 +564,6 @@ ignore = [
   "../../../**/Lib",      # stdlib
   "../../../**/typeshed*" # typeshed-fallback
 ]
-defineConstant = { "MYPY" = false }
 extraPaths = ["packages/narwhals-dask/src", "packages/pizzlies/src"]
 
 [tool.pyrefly]

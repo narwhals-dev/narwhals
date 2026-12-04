@@ -28,10 +28,10 @@ if TYPE_CHECKING:
     from io import BytesIO
     from pathlib import Path
     from types import ModuleType
-    from typing import TypeAlias
+    from typing import Self, TypeAlias
 
     import dask.dataframe.dask_expr as dx
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals import LazyFrame
     from narwhals.compliant import CompliantDataFrame
@@ -156,6 +156,8 @@ class DaskLazyFrame(
 
     def aggregate(self, *exprs: DaskExpr) -> Self:
         new_series = evaluate_exprs(self, *exprs)
+        if not new_series:
+            return self.simple_select()
         df = dd.concat([val.rename(name) for name, val in new_series], axis=1)
         return self._with_native(df)
 
