@@ -1861,7 +1861,24 @@ class Series(Generic[IntoSeriesT]):
             self._compliant_series.__rfloordiv__(self._extract_native(other))
         )
 
-    def __pow__(self, other: object) -> Self:
+    def __pow__(self, other: object, /) -> Self:
+        """Raise each element to the power of `other`.
+
+        Equivalent to `series ** other`.
+
+        Arguments:
+            other: Exponent, as a value or Series.
+
+        Examples:
+            >>> import pandas as pd
+            >>> import narwhals as nw
+            >>> s_native = pd.Series([1, 2, 3])
+            >>> nw.from_native(s_native, series_only=True).pow(2).to_native()
+            0    1
+            1    4
+            2    9
+            dtype: int64
+        """
         return self._with_compliant(
             self._compliant_series.__pow__(self._extract_native(other))
         )
@@ -1881,32 +1898,156 @@ class Series(Generic[IntoSeriesT]):
             self._compliant_series.__rmod__(self._extract_native(other))
         )
 
-    def __eq__(self, other: object) -> Self:  # type: ignore[override]
+    def __eq__(self, other: object, /) -> Self:  # type: ignore[override]
+        """Check whether each element is equal to `other`.
+
+        Equivalent to `series == other`.
+
+        Arguments:
+            other: Value or Series to compare with.
+
+        Examples:
+            >>> import pandas as pd
+            >>> import narwhals as nw
+            >>> s_native = pd.Series([1, 2, 3])
+            >>> nw.from_native(s_native, series_only=True).eq(2).to_native()
+            0    False
+            1     True
+            2    False
+            dtype: bool
+        """
         return self._with_compliant(
             self._compliant_series.__eq__(self._extract_native(other))
         )
 
-    def __ne__(self, other: object) -> Self:  # type: ignore[override]
+    def __ne__(self, other: object, /) -> Self:  # type: ignore[override]
+        """Check whether each element is not equal to `other`.
+
+        Equivalent to `series != other`.
+
+        Arguments:
+            other: Value or Series to compare with.
+
+        Examples:
+            >>> import polars as pl
+            >>> import narwhals as nw
+            >>> s_native = pl.Series([1, 2, 3])
+            >>> nw.from_native(s_native, series_only=True).ne(
+            ...     2
+            ... ).to_native()  # doctest: +NORMALIZE_WHITESPACE
+            shape: (3,)
+            Series: '' [bool]
+            [
+              true
+              false
+              true
+            ]
+        """
         return self._with_compliant(
             self._compliant_series.__ne__(self._extract_native(other))
         )
 
-    def __gt__(self, other: Any) -> Self:
+    def __gt__(self, other: Any, /) -> Self:
+        """Check whether each element is greater than `other`.
+
+        Equivalent to `series > other`.
+
+        Arguments:
+            other: Value or Series to compare with.
+
+        Examples:
+            >>> import polars as pl
+            >>> import narwhals as nw
+            >>> s_native = pl.Series([1, 2, 3])
+            >>> nw.from_native(s_native, series_only=True).gt(
+            ...     2
+            ... ).to_native()  # doctest: +NORMALIZE_WHITESPACE
+            shape: (3,)
+            Series: '' [bool]
+            [
+              false
+              false
+              true
+            ]
+        """
         return self._with_compliant(
             self._compliant_series.__gt__(self._extract_native(other))
         )
 
-    def __ge__(self, other: Any) -> Self:
+    def __ge__(self, other: Any, /) -> Self:
+        """Check whether each element is greater than or equal to `other`.
+
+        Equivalent to `series >= other`.
+
+        Arguments:
+            other: Value or Series to compare with.
+
+        Examples:
+            >>> import pyarrow as pa
+            >>> import narwhals as nw
+            >>> s_native = pa.chunked_array([[1, 2, 3]])
+            >>> nw.from_native(s_native, series_only=True).ge(
+            ...     2
+            ... ).to_native()  # doctest: +ELLIPSIS
+            <pyarrow.lib.ChunkedArray object at ...>
+            [
+              [
+                false,
+                true,
+                true
+              ]
+            ]
+        """
         return self._with_compliant(
             self._compliant_series.__ge__(self._extract_native(other))
         )
 
-    def __lt__(self, other: Any) -> Self:
+    def __lt__(self, other: Any, /) -> Self:
+        """Check whether each element is less than `other`.
+
+        Equivalent to `series < other`.
+
+        Arguments:
+            other: Value or Series to compare with.
+
+        Examples:
+            >>> import pyarrow as pa
+            >>> import narwhals as nw
+            >>> s_native = pa.chunked_array([[1, 2, 3]])
+            >>> nw.from_native(s_native, series_only=True).lt(
+            ...     2
+            ... ).to_native()  # doctest: +ELLIPSIS
+            <pyarrow.lib.ChunkedArray object at ...>
+            [
+              [
+                true,
+                false,
+                false
+              ]
+            ]
+        """
         return self._with_compliant(
             self._compliant_series.__lt__(self._extract_native(other))
         )
 
-    def __le__(self, other: Any) -> Self:
+    def __le__(self, other: Any, /) -> Self:
+        """Check whether each element is less than or equal to `other`.
+
+        Equivalent to `series <= other`.
+
+        Arguments:
+            other: Value or Series to compare with.
+
+        Examples:
+            >>> import pandas as pd
+            >>> import narwhals as nw
+            >>> s_native = pd.Series([1, 2, 3])
+            >>> nw.from_native(s_native, series_only=True).le(2).to_native()
+            0     True
+            1     True
+            2    False
+            dtype: bool
+        """
         return self._with_compliant(
             self._compliant_series.__le__(self._extract_native(other))
         )
@@ -1943,10 +2084,38 @@ class Series(Generic[IntoSeriesT]):
 
     # unary
     def __invert__(self) -> Self:
+        """Invert each element.
+
+        For booleans, this is logical NOT. Equivalent to `~series`.
+
+        Examples:
+            >>> import polars as pl
+            >>> import narwhals as nw
+            >>> s_native = pl.Series([True, False, True])
+            >>> nw.from_native(
+            ...     s_native, series_only=True
+            ... ).not_().to_native()  # doctest: +NORMALIZE_WHITESPACE
+            shape: (3,)
+            Series: '' [bool]
+            [
+              false
+              true
+              false
+            ]
+        """
         return self._with_compliant(self._compliant_series.__invert__())
 
     def __neg__(self) -> Self:
         return self._with_compliant(self._compliant_series.__neg__())
+
+    eq = __eq__
+    ne = __ne__
+    lt = __lt__
+    le = __le__
+    gt = __gt__
+    ge = __ge__
+    pow = __pow__
+    not_ = __invert__
 
     def filter(self, predicate: Any) -> Self:
         """Filter elements in the Series based on a condition.

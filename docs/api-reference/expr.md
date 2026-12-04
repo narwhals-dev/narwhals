@@ -5,8 +5,10 @@
     options:
       members:
         - abs
+        - add
         - alias
         - all
+        - and_
         - any
         - any_value
         - bin_intervals
@@ -22,6 +24,7 @@
         - cum_sum
         - diff
         - drop_nulls
+        - eq
         - ewm_mean
         - exp
         - fill_nan
@@ -29,6 +32,9 @@
         - filter
         - first
         - floor
+        - floordiv
+        - ge
+        - gt
         - is_between
         - is_close
         - is_duplicated
@@ -41,18 +47,27 @@
         - is_unique
         - kurtosis
         - last
+        - le
         - len
         - log
+        - lt
         - map_batches
         - max
         - mean
         - median
         - min
+        - mod
         - mode
+        - mul
         - n_unique
+        - ne
+        - neg
+        - not_
         - null_count
+        - or_
         - over
         - pipe
+        - pow
         - quantile
         - rank
         - replace_strict
@@ -66,8 +81,11 @@
         - skew
         - sqrt
         - std
+        - sub
         - sum
+        - truediv
         - unique
         - var
+        - xor
       show_source: false
       show_bases: false
