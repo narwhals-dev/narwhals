@@ -55,3 +55,16 @@ def test_str_split_series(
     df = nw.from_native(constructor_eager(data), eager_only=True)
     result_series = df["s"].str.split(by=by)
     assert_equal_data({"s": result_series}, expected)
+
+
+def test_str_split_literal_separator(constructor: Constructor) -> None:
+    # `by` must be matched literally, not interpreted as a regex.
+    data_meta = {"s": ["xa|by", "a|b"]}
+    if "cudf" not in str(constructor) and (
+        constructor.__name__.startswith("pandas")
+        and "pyarrow" not in constructor.__name__
+    ):
+        pytest.skip("requires a pyarrow-backed series")
+    df = nw.from_native(constructor(data_meta))
+    result = df.select(nw.col("s").str.split(by="a|b"))
+    assert_equal_data(result, {"s": [["x", "y"], ["", ""]]})
