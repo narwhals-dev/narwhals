@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 import pytest
 from packaging.version import Version as PkgVersion
@@ -140,6 +140,32 @@ def test_unique_full_subset(
     df_raw = constructor(data)
     df = nw.from_native(df_raw)
     result = df.unique(subset, keep=keep).sort("a", "b")
+    assert_equal_data(result, expected)
+
+
+@pytest.mark.parametrize(
+    ("k", "expected"),
+    [
+        ([None, 1.0, 1.0, 2.0], {"i": [0, 3], "k": [None, 2.0]}),
+        ([None, None, 1.0, 2.0], {"i": [2, 3], "k": [1.0, 2.0]}),
+    ],
+)
+def test_unique_keep_none_null_keys(
+    constructor: Constructor,
+    k: list[float | None],
+    expected: dict[str, list[Any]],
+    request: pytest.FixtureRequest,
+) -> None:
+    if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
+        pytest.skip()
+    df = nw.from_native(constructor({"i": [0, 1, 2, 3], "k": k}))
+    if (
+        type(df._compliant_frame).__module__.startswith("narwhals._dask")
+        and None in expected["k"]
+    ):
+        # Built-in Dask is frozen: this is fixed in the `narwhals-dask` plugin only.
+        request.applymarker(pytest.mark.xfail)
+    result = df.unique(["k"], keep="none").sort("i")
     assert_equal_data(result, expected)
 
 
