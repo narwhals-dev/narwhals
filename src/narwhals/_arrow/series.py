@@ -749,7 +749,10 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         native = self.native
         if value is not None:
             _, native_value = extract_native(self, value)
-            series: ArrayOrScalar = pc.fill_null(native, native_value)
+            # `pc.coalesce` promotes to a common type (e.g. Int64 + float -> Float64),
+            # whereas `pc.fill_null` casts the fill value to the column dtype and
+            # silently truncates it. This matches Polars.
+            series: ArrayOrScalar = pc.coalesce(native, native_value)
         elif limit is None:
             series = (
                 pc.fill_null_forward(native)
