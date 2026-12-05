@@ -237,7 +237,7 @@ class DaskLazyFrame(
             token = generate_temporary_column_name(
                 n_bytes=8, columns=subset, prefix="count_"
             )
-            ser = self.native.groupby(subset).size().rename(token)
+            ser = self.native.groupby(subset, dropna=False).size().rename(token)
             ser = ser[ser == 1]
             unique = ser.reset_index().drop(columns=token)
             result = self.native.merge(unique, on=subset, how="inner")
