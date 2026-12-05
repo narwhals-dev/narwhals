@@ -343,6 +343,14 @@ def test_str_replace_null_value_expr(
         )
     if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.37"):
         request.applymarker(pytest.mark.xfail(reason="old polars propagates null"))
+    if (
+        n == -1
+        and "polars_lazy" in str(constructor)
+        and POLARS_VERSION >= PkgVersion("2.0")
+    ):
+        request.applymarker(
+            pytest.mark.xfail(reason="lazy polars raises on a null replacement")
+        )
     df = nw.from_native(constructor({"a": ["abc", "def"], "b": ["X", None]}))
     result_df = df.select(
         nw.col("a").str.replace(pattern="b", value=nw.col("b"), n=n, literal=literal)
@@ -362,6 +370,10 @@ def test_str_replace_all_null_value_expr(
         )
     if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.37"):
         request.applymarker(pytest.mark.xfail(reason="old polars propagates null"))
+    if "polars_lazy" in str(constructor) and POLARS_VERSION >= PkgVersion("2.0"):
+        request.applymarker(
+            pytest.mark.xfail(reason="lazy polars raises on a null replacement")
+        )
     data = {"a": ["abc", "def", None], "b": ["X", None, "Y"]}
     df = nw.from_native(constructor(data))
     result_df = df.select(
@@ -381,6 +393,10 @@ def test_str_replace_all_null_value_chained(
         )
     if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.37"):
         request.applymarker(pytest.mark.xfail(reason="old polars propagates null"))
+    if "polars_lazy" in str(constructor) and POLARS_VERSION >= PkgVersion("2.0"):
+        request.applymarker(
+            pytest.mark.xfail(reason="lazy polars raises on a null replacement")
+        )
     expr = nw.col("a")
     for _ in range(20):
         expr = expr.str.replace_all("a", nw.col("b"), literal=True)
