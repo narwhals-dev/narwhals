@@ -68,3 +68,21 @@ def test_str_split_literal_separator(constructor: Constructor) -> None:
     df = nw.from_native(constructor(data_meta))
     result = df.select(nw.col("s").str.split(by="a|b"))
     assert_equal_data(result, {"s": [["x", "y"], ["", ""]]})
+
+
+def test_str_split_literal_separator_arrow_dtype_dask() -> None:
+    pytest.importorskip("dask")
+    pytest.importorskip("pyarrow")
+    import dask.dataframe as dd
+    import pandas as pd
+
+    pdf = pd.DataFrame({"s": ["foo bar", "xa|by"]}).convert_dtypes(
+        dtype_backend="pyarrow"
+    )
+    df = nw.from_native(dd.from_pandas(pdf, npartitions=1))
+    assert_equal_data(
+        df.select(nw.col("s").str.split(by=" ")), {"s": [["foo", "bar"], ["xa|by"]]}
+    )
+    assert_equal_data(
+        df.select(nw.col("s").str.split(by="a|b")), {"s": [["foo bar"], ["x", "y"]]}
+    )
