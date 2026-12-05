@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import ibis
 from ibis.expr.datatypes import Timestamp
@@ -56,7 +56,9 @@ class IbisExprStringNamespace(SQLExprStringNamespace["IbisExpr"]):
         fn = self._replace_all_literal if literal else self._replace_all
         unchanged = ibis.literal(pattern if literal else self._whole_match)
         return self.compliant._with_elementwise(
-            lambda expr, value: fn(pattern, ibis.coalesce(value, unchanged))(expr),
+            lambda expr, value: fn(
+                pattern, cast("ir.StringValue", ibis.coalesce(value, unchanged))
+            )(expr),
             expression_args={"value": value},
         )
 
