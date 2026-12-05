@@ -55,3 +55,34 @@ def test_str_split_series(
     df = nw.from_native(constructor_eager(data), eager_only=True)
     result_series = df["s"].str.split(by=by)
     assert_equal_data({"s": result_series}, expected)
+
+
+def test_str_split_literal_separator(constructor: Constructor) -> None:
+    # `by` must be matched literally, not interpreted as a regex.
+    data_meta = {"s": ["xa|by", "a|b"]}
+    if "cudf" not in str(constructor) and (
+        constructor.__name__.startswith("pandas")
+        and "pyarrow" not in constructor.__name__
+    ):
+        pytest.skip("requires a pyarrow-backed series")
+    df = nw.from_native(constructor(data_meta))
+    result = df.select(nw.col("s").str.split(by="a|b"))
+    assert_equal_data(result, {"s": [["x", "y"], ["", ""]]})
+
+
+def test_str_split_literal_separator_arrow_dtype_dask() -> None:
+    pytest.importorskip("dask")
+    pytest.importorskip("pyarrow")
+    import dask.dataframe as dd
+    import pandas as pd
+
+    pdf = pd.DataFrame({"s": ["foo bar", "xa|by"]}).convert_dtypes(
+        dtype_backend="pyarrow"
+    )
+    df = nw.from_native(dd.from_pandas(pdf, npartitions=1))
+    assert_equal_data(
+        df.select(nw.col("s").str.split(by=" ")), {"s": [["foo", "bar"], ["xa|by"]]}
+    )
+    assert_equal_data(
+        df.select(nw.col("s").str.split(by="a|b")), {"s": [["foo bar"], ["x", "y"]]}
+    )

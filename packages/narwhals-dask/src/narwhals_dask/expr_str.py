@@ -92,7 +92,11 @@ class DaskExprStringNamespace(ExprNamespace["DaskExpr"], StringNamespace["DaskEx
         )
 
     def split(self, by: str) -> DaskExpr:
-        return self.compliant._with_callable(lambda expr: expr.str.split(pat=by))
+        # Split literally within each partition: pandas treats multi-character
+        # patterns as regexes unless `regex=False`.
+        return self.compliant._with_callable(
+            lambda expr: expr.map_partitions(lambda s: s.str.split(pat=by, regex=False))
+        )
 
     def to_datetime(self, format: str | None) -> DaskExpr:
         return self.compliant._with_callable(
