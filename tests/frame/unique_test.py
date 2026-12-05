@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Literal
 
 import pytest
 from packaging.version import Version as PkgVersion
@@ -153,7 +153,7 @@ def test_unique_full_subset(
 def test_unique_keep_none_null_keys(
     constructor: Constructor,
     k: list[float | None],
-    expected: dict[str, list[Any]],
+    expected: dict[str, list[float | None]],
     request: pytest.FixtureRequest,
 ) -> None:
     if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
