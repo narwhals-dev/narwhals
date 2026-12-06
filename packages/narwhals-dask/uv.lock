@@ -6,10 +6,10 @@ resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'emscripten'",
     "python_full_version >= '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform == 'win32'",
-    "python_full_version < '3.12' and sys_platform == 'win32'",
     "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform == 'emscripten'",
-    "python_full_version < '3.12' and sys_platform == 'emscripten'",
     "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version < '3.12' and sys_platform == 'win32'",
+    "python_full_version < '3.12' and sys_platform == 'emscripten'",
     "python_full_version < '3.12' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 
@@ -436,7 +436,7 @@ docs = [
     { name = "narwhals", extras = ["duckdb", "pyarrow", "polars", "sql", "sqlframe"] },
     { name = "pandas", specifier = ">=1.5.0" },
     { name = "ruff" },
-    { name = "zensical", specifier = ">=0.0.38" },
+    { name = "zensical", specifier = ">=0.1.0" },
 ]
 extreme-minimum-versions = [
     { name = "covdefaults" },
@@ -519,7 +519,7 @@ local-dev = [
     { name = "pytest-xdist" },
     { name = "ruff" },
     { name = "test-plugin", editable = "../test-plugin" },
-    { name = "zensical", specifier = ">=0.0.38" },
+    { name = "zensical", specifier = ">=0.1.0" },
 ]
 min-pyspark-version = [
     { name = "covdefaults" },
