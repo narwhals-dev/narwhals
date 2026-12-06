@@ -78,13 +78,10 @@
     display: flex;
     justify-content: center;
     align-items: center;
+    width: 100%;
     min-height: 100px;
 }
 
-
-.logo-area {
-    width: 100%;
-}
 .logo-area img {
     max-width: 100%;
     max-height: 80px;
