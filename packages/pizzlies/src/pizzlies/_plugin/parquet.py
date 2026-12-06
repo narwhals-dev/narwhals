@@ -545,7 +545,8 @@ def _decode_byte_arrays(buf: bytes, pos: int, count: int, *, utf8: bool) -> list
             pos += 4
             append(source[pos : pos + length])
             pos += length
-    except struct.error:
+    # `OverflowError`: a corrupt length pushes `pos` past `sys.maxsize` on 32-bit (wasm32).
+    except (struct.error, OverflowError):
         _raise_corrupt()
     _check_available(data, pos)
     if utf8 and source is data:
