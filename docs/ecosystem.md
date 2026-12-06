@@ -2,8 +2,7 @@
 render_macros: true
 ---
 
-{% from "cards.html" import project_card_light_dark %}
-{% from "cards.html" import project_card %}
+{% from "cards.html" import project_grid %}
 
 # Ecosystem
 
@@ -15,17 +14,7 @@ the [plugins system](extending.md).
 The following is a non-exhaustive list of {{ projects.downstream | length }} libraries and tools that choose to use Narwhals
 for their dataframe interoperability needs:
 
-<div class="project-grid">
-
-{% for project in projects.downstream %}
-    {% if 'logo_dark' not in project %}
-        {{ project_card(project.name, project.homepage, project.logo_light) }}
-    {% else %}
-        {{ project_card_light_dark(project.name, project.homepage, project.logo_light, project.logo_dark) }}
-    {% endif %}
-{% endfor %}
-
-</div>
+{{ project_grid(projects.downstream) }}
 
 If your project is missing from the list, feel free to open a PR to add it.
 
@@ -35,34 +24,14 @@ If you would like to chat with us, or if you need any support, please [join our 
 
 Narwhals directly provides support for {{ projects.upstream | length }} tabular data packages.
 
-<div class="project-grid">
-
-{% for project in projects.upstream %}
-    {% if 'logo_dark' not in project %}
-        {{ project_card(project.name, project.homepage, project.logo_light) }}
-    {% else %}
-        {{ project_card_light_dark(project.name, project.homepage, project.logo_light, project.logo_dark) }}
-    {% endif %}
-{% endfor %}
-
-</div>
+{{ project_grid(projects.upstream) }}
 
 ## Plugins: Externally Supported Tabular Data Packages
 
 Narwhals additionally provides support for {{ projects.plugin | length }} tabular data package(s), through plugins.
 See [Extensions and Plugins](extending.md) for how to write your own plugin and bring Narwhals to another tabular data package.
 
-<div class="project-grid">
-
-{% for project in projects.plugin %}
-    {% if 'logo_dark' not in project %}
-        {{ project_card(project.name, project.homepage, project.logo_light) }}
-    {% else %}
-        {{ project_card_light_dark(project.name, project.homepage, project.logo_light, project.logo_dark) }}
-    {% endif %}
-{% endfor %}
-
-</div>
+{{ project_grid(projects.plugin) }}
 
 ## Other Related projects
 

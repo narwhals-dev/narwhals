@@ -22,3 +22,15 @@
   </a>
 </div>
 {% endmacro %}
+
+{% macro project_grid(projects) %}
+<div class="project-grid">
+{% for project in projects %}
+  {%- if project.logo_dark %}
+    {{- project_card_light_dark(project.name, project.homepage, project.logo_light, project.logo_dark) }}
+  {%- else %}
+    {{- project_card(project.name, project.homepage, project.logo_light) }}
+  {%- endif %}
+{% endfor %}
+</div>
+{% endmacro %}
