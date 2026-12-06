@@ -7,8 +7,8 @@ render_macros: true
 
 # Ecosystem
 
-The Narwhals Ecosystem is comprised of tools that rely on us and the tabular data packages we support either directly or through
-the [plugins system](/narwhals/extending/)
+The Narwhals ecosystem consists of tools that rely on us and the tabular data packages we support, either directly or through
+the [plugins system](extending.md).
 
 ## Used by
 
@@ -50,7 +50,7 @@ Narwhals directly provides support for {{ projects.upstream | length }} tabular 
 ## Plugins: Externally Supported Tabular Data Packages
 
 Narwhals additionally provides support for {{ projects.plugin | length }} tabular data package(s), through plugins.
-See [Extensions and Plugins](/narwhals/extending/) for how to write your own plugin and bring Narwhals to another tabular data package.
+See [Extensions and Plugins](extending.md) for how to write your own plugin and bring Narwhals to another tabular data package.
 
 <div class="project-grid">
 
