@@ -28,7 +28,7 @@ Narwhals directly provides support for {{ projects.upstream | length }} tabular 
 
 ## Plugins: Externally Supported Tabular Data Packages
 
-Narwhals additionally provides support for {{ projects.plugin | length }} tabular data package(s), through plugins.
+Narwhals additionally provides support for {{ projects.plugin | length }} tabular data packages through plugins.
 See [Extensions and Plugins](extending.md) for how to write your own plugin and bring Narwhals to another tabular data package.
 
 {{ project_grid(projects.plugin) }}

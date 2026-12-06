@@ -160,11 +160,6 @@ upstream:
     logo_light: https://raw.githubusercontent.com/NVIDIA/cudf/refs/heads/main/img/rapids_logo.png
     logo_dark: https://raw.githubusercontent.com/NVIDIA/cudf/refs/heads/main/img/rapids_logo.png
 
-  - name: Dask
-    homepage: https://github.com/dask/dask
-    logo_light: https://docs.dask.org/en/stable/_images/dask_icon.svg
-    logo_dark: https://docs.dask.org/en/stable/_images/dask_icon.svg
-
   - name: DuckDB
     homepage: http://www.duckdb.org/
     logo_light: https://raw.githubusercontent.com/duckdb/duckdb/refs/heads/main/logo/DuckDB_Logo-stacked.svg
@@ -207,3 +202,12 @@ plugin:
   - name: Daft
     homepage: https://www.daft.ai/
     logo_light: https://raw.githubusercontent.com/Eventual-Inc/Daft/refs/heads/main/docs/img/favicon.png
+
+  - name: Dask
+    homepage: https://github.com/dask/dask
+    logo_light: https://docs.dask.org/en/stable/_images/dask_icon.svg
+    logo_dark: https://docs.dask.org/en/stable/_images/dask_icon.svg
+
+  - name: pizzlies
+    homepage: https://github.com/narwhals-dev/narwhals/tree/main/packages/pizzlies
+    logo_light: https://raw.githubusercontent.com/narwhals-dev/narwhals/main/packages/pizzlies/pizzlies.jpg
