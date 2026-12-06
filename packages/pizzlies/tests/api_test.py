@@ -134,6 +134,7 @@ def test_backend_name() -> None:
     assert_pizzlies_frame(nw.from_native({"a": [1]}, eager_only=True), {"a": [1]})
 
 
+@pytest.mark.skipif(sys.platform == "emscripten", reason="no subprocess in WASM")
 def test_first_operation_skips_slow_imports() -> None:
     # `importlib.metadata` is only needed to look up plugins by name, and `statistics` is slow
     # to import, so neither should be paid for by a simple first operation.
