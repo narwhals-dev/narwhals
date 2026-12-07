@@ -453,6 +453,25 @@ def test_replace_strict_boolean_return_dtype_with_string_default(
         assert_equal_data(df.select(expr), {"a": [True, False]})
 
 
+def test_replace_strict_int_column_default_with_nulls_is_exact(
+    constructor: Constructor, request: pytest.FixtureRequest
+) -> None:
+    xfail_if_pyspark_connect(constructor, request)
+
+    if "polars" in str(constructor) and polars_lt_v1:
+        pytest.skip(reason=pl_skip_reason)
+
+    # float64 can't hold `2**53 + 1` exactly, so `b` must keep its null as an int.
+    df = nw.from_native(constructor({"a": [2, 3], "b": [2**53 + 1, 2**53 + 1]}))
+    if _is_builtin_dask(df):
+        request.applymarker(pytest.mark.xfail(reason=BUILTIN_DASK_FROZEN))
+    default = nw.when(nw.col("a") == 2).then(nw.col("b"))
+    if df.select(default).collect_schema()["b"] != nw.Int64:
+        pytest.skip(reason="NumPy-backed ints turn into floats next to a null")
+    expr = nw.col("a").replace_strict({1: 0}, default=default, return_dtype=nw.Int64)
+    assert_equal_data(df.select(expr), {"a": [2**53 + 1, None]})
+
+
 @pytest.mark.parametrize(
     ("data", "mapping", "default", "expected"),
     [

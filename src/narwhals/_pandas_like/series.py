@@ -940,12 +940,12 @@ class PandasLikeSeries(EagerSeries[Any]):
                 [
                     result,
                     ns.Series(
-                        self._as_floats(defaults_in_use)
-                        if is_boolean
-                        else defaults_in_use.to_numpy(),
+                        self._as_floats(defaults_in_use),
                         dtype=build_dtype,
                         name=self.name,
-                    ),
+                    )
+                    if is_boolean
+                    else self._build_defaults(defaults_in_use, build_dtype),
                 ],
                 ignore_index=True,
             )
@@ -959,6 +959,22 @@ class PandasLikeSeries(EagerSeries[Any]):
         result = result.iloc[positions]
         result.index = self.native.index
         return self._with_native(result)
+
+    def _build_defaults(
+        self, defaults_in_use: pd.Series[Any], build_dtype: Any
+    ) -> pd.Series[Any]:
+        ns = self.__native_namespace__()
+        is_null = defaults_in_use.isna()
+        if defaults_in_use.dtype.kind not in "iu" or not is_null.any():
+            return ns.Series(
+                defaults_in_use.to_numpy(), dtype=build_dtype, name=self.name
+            )
+        # `to_numpy` turns nullable ints with nulls into floats (inexact past 2**53) or
+        # objects (which NumPy<2 wraps on overflow): build from ints, then mask nulls.
+        ints = defaults_in_use.to_numpy(
+            dtype=f"{defaults_in_use.dtype.kind}8", na_value=0
+        )
+        return ns.Series(ints, dtype=build_dtype, name=self.name).mask(is_null.to_numpy())
 
     def _as_floats(self, values: list[Any] | pd.Series[Any]) -> list[float] | _1DArray:
         nan = float("nan")
