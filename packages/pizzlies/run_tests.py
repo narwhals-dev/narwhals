@@ -10,7 +10,7 @@ are listed in `known_failures.txt` and excluded via `--deselect`, keyed by full
 conflated.
 
 The suite runs in this package's own environment (`packages/pizzlies/.venv`,
-see `pyproject.toml`), where neither `test-plugin` nor `narwhals-dask` is installed.
+see `pyproject.toml`), where `narwhals-dask` is not installed.
 
 Usage, from anywhere inside the repository:
 

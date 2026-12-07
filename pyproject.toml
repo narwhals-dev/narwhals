@@ -69,7 +69,7 @@ core = [
   "narwhals[duckdb,polars,pyarrow,sqlframe,sql]"
 ]
 plugins = [
-  "test-plugin",
+  "pizzlies",
 ]
 tests = [
   "covdefaults",
@@ -82,10 +82,9 @@ tests = [
   "packaging>=21.3",
 ]
 # NOTE: `plugins` is deliberately NOT included within `tests`.
-# `test-plugin` is a workspace member, so pulling it into `tests` makes the group unresolvable
-# outside the workspace (e.g. `pip install --group tests` from an unpacked sdist,
-# as hit by downstream packagers). `tests/plugins_test.py` uses `importorskip`,
-# so it skips gracefully when the plugin is absent.
+# Downstream packagers run `pip install --group tests` from an unpacked sdist, which lacks
+# the `packages/pizzlies` path source.
+# The plugin tests use `importorskip`, so they skip gracefully when it is absent.
 # CI jobs that measure `tests/` coverage add `--group plugins` explicitly.
 # See https://github.com/narwhals-dev/narwhals/pull/3664 and https://github.com/narwhals-dev/narwhals/pull/3665
 
@@ -244,12 +243,12 @@ conflicts = [
 members = ["packages/*"]
 # NOTE: the standalone plugins have their own environment and lock file. Installing
 # `narwhals-dask` replaces the built-in Dask backend, and its `dask` requirement conflicts
-# with the `extreme-*` groups. Installing `pizzlies` makes it claim every plain `dict`,
-# which clashes with `test-plugin`.
+# with the `extreme-*` groups. `pizzlies` is released on its own; the `plugins` group
+# installs it from source below.
 exclude = ["packages/narwhals-dask", "packages/pizzlies"]
 
 [tool.uv.sources]
-test-plugin = { workspace = true }
+pizzlies = { path = "packages/pizzlies", editable = true }
 
 [tool.ruff]
 line-length = 90
@@ -499,13 +498,12 @@ exclude_also = [
 files = [
   "src",
   "tests",
-  "packages/test-plugin",
   "packages/narwhals-dask/src",
   "packages/pizzlies/src",
 ]
-# NOTE: the standalone plugins are resolved from source rather than installed: installing
-# `narwhals-dask` replaces the built-in Dask backend, and `pizzlies` claims plain dicts.
-mypy_path = ["packages/narwhals-dask/src", "packages/pizzlies/src"]
+# NOTE: `narwhals-dask` is resolved from source, since installing it replaces the built-in
+# Dask backend.
+mypy_path = ["packages/narwhals-dask/src"]
 pretty = true
 strict = true
 allow_redefinition = true  # https://mypy.readthedocs.io/en/stable/command_line.html#cmdoption-mypy-allow-redefinition
@@ -556,7 +554,6 @@ typeCheckingMode = "basic"
 include = [
   "src",
   "tests",
-  "packages/test-plugin",
   "packages/narwhals-dask/src",
   "packages/pizzlies/src",
 ]
@@ -565,10 +562,10 @@ ignore = [
   "../../../**/Lib",      # stdlib
   "../../../**/typeshed*" # typeshed-fallback
 ]
-extraPaths = ["packages/narwhals-dask/src", "packages/pizzlies/src"]
+extraPaths = ["packages/narwhals-dask/src"]
 
 [tool.pyrefly]
-search-path = ["src", ".", "packages/narwhals-dask/src", "packages/pizzlies/src"]
+search-path = ["src", ".", "packages/narwhals-dask/src"]
 project-includes = ["tests"]
 ignore-missing-imports = [
     "cudf.*",

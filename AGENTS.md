@@ -53,12 +53,12 @@ Outside `src/`, the project has:
 
 - [tests/](tests/): test suite, see [CONTRIBUTING.md → Running tests](CONTRIBUTING.md#7-running-tests)
 - [tpch/](tpch/): TPC-H benchmark queries, see [tpch/README.md](tpch/README.md)
-- `packages/`: packages built and installed independently of `src/narwhals`. `test-plugin` is a uv workspace
-  member and a minimal fake backend used to test `narwhals.plugins`. `narwhals-dask` is the Dask backend being
-  moved out of core; it is excluded from the workspace and has its own `uv.lock`, see its README.
-  `pizzlies` is a pure-Python eager dataframe library on dicts of lists, usable standalone and as
+- `packages/`: packages built and installed independently of `src/narwhals`. `narwhals-dask` is the Dask
+  backend being moved out of core; it is excluded from the workspace and has its own `uv.lock`, see its README.
+  `pizzlies` is a pure-Python dataframe library on dicts of lists, usable standalone and as
   a plugin, set up the same way; run Narwhals' test suite against it with
-  `python packages/pizzlies/run_tests.py`.
+  `python packages/pizzlies/run_tests.py`. The `plugins` dependency group installs it from source,
+  and `tests/plugins_test.py` uses it to test `narwhals.plugins`.
 
 ## Hard rules
 
