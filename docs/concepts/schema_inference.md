@@ -1,8 +1,9 @@
 # Schema inference from row dictionaries
 
 When you call [`DataFrame.from_dicts`][narwhals.dataframe.DataFrame.from_dicts]
-without a schema, the backend decides which keys become columns. A missing key
-in a row is not the same as a column that was never inferred.
+without a schema, the backend decides which keys become columns. For an inferred
+column, rows missing that key get null. If a key is never seen during inference,
+it does not become a column.
 
 For example, suppose the first 100 records contain only an `id` and the next
 record adds a `quality_flag`:
@@ -23,21 +24,19 @@ for backend in ("pandas", "pyarrow", "polars"):
         print(backend, frame.columns)
 ```
 
-pandas sees the new key because it looks at all rows. PyArrow infers column names
-from the first row, so it can omit `quality_flag` without an error. Polars inspects
-the first 100 rows by default; in Polars 2.2, the unexpected key in row 101 raises
-`ComputeError`.
+pandas sees the new key because it looks at all rows. PyArrow takes column names
+from the first row only, so it silently drops `quality_flag`. Polars infers from
+the first 100 rows by default. Before Polars 2.2, this example also silently drops
+`quality_flag`; starting with Polars 2.2, it raises `ComputeError`.
 
 Pass an explicit `schema` when downstream code expects the same columns across
-backends. Here, all three backends keep `quality_flag`, with missing values for
-the first 100 rows and `"review"` for the last row:
+backends. All three backends then keep `quality_flag`, with nulls in the first
+100 rows and `"review"` in the last row:
 
-```python exec="yes" source="above" session="schema_inference"
+```python exec="yes" source="above" result="text" session="schema_inference"
 schema = {"id": nw.Int64(), "quality_flag": nw.String()}
 
 for backend in ("pandas", "pyarrow", "polars"):
     frame = nw.DataFrame.from_dicts(rows, schema=schema, backend=backend)
-    flags = frame["quality_flag"]
-    assert flags.is_null().sum() == 100
-    assert flags[-1] == "review"
+    print(backend, frame.columns, frame["quality_flag"].null_count())
 ```

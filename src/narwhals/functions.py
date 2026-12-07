@@ -310,7 +310,8 @@ def from_dicts(
     """Instantiate DataFrame from a sequence of dictionaries representing rows.
 
     Notes:
-        For columns included in the schema, missing keys are filled with null.
+        For columns in the schema (passed or inferred), missing keys are filled
+        with null.
 
         For pandas-like dataframes, conversion to schema is applied after dataframe
         creation. A `schema` requesting a dtype which cannot hold null values (e.g.
