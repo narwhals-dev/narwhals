@@ -36,30 +36,31 @@ if TYPE_CHECKING:
     IntoRhs: TypeAlias = int
 
 
-def _split_unescaped_percent_s(format: str) -> list[str] | None:
-    """Split `format` on `%s` directives, ignoring escaped `%%`.
-
-    Returns `None` when there is no unescaped `%s` directive.
-    """
-    parts: list[str] = []
-    current: list[str] = []
-    i, n = 0, len(format)
-    while i < n:
-        char, nxt = format[i], format[i + 1] if i + 1 < n else ""
-        if char == "%" and nxt in {"%", "s"}:
-            if nxt == "s":
-                parts.append("".join(current))
-                current = []
-            else:
-                current.append("%%")
-            i += 2
-        else:
-            current.append(char)
-            i += 1
-    if not parts:
-        return None
-    parts.append("".join(current))
-    return parts
+def strftime(native: ChunkedArrayAny, format: str) -> ChunkedArrayAny:
+    """`pc.strftime`, with `%s` (seconds since the epoch) computed by hand."""
+    # PyArrow differs from other libraries in that %S also prints out
+    # the fractional part of the second...:'(
+    # https://arrow.apache.org/docs/python/generated/pyarrow.compute.strftime.html
+    format = format.replace("%S.%f", "%S").replace("%S%.f", "%S")
+    parts = [""]
+    for i, chunk in enumerate(format.split("%%")):
+        first, *rest = chunk.split("%s")
+        parts[-1] += f"%%{first}" if i else first
+        parts.extend(rest)
+    if len(parts) == 1:
+        return cast("ChunkedArrayAny", pc.strftime(native, format))
+    # `pc.strftime` prints `%s` as literal text.
+    if pa.types.is_timestamp(native.type):
+        per_second = ArrowSeriesDateTimeNamespace._TIMESTAMP_DATE_FACTOR[native.type.unit]
+        epoch = floordiv_compat(native.cast(pa.int64()), lit(per_second))
+    else:
+        epoch = pc.multiply(native.cast(pa.int32()), lit(SECONDS_PER_DAY))
+    epoch = epoch.cast(pa.string())
+    args: list[Any] = []
+    for part in parts:
+        args += (pc.strftime(native, part) if "%" in part else part, epoch)
+    args[-1] = ""  # `binary_join_element_wise` takes the separator last
+    return pc.binary_join_element_wise(*args)
 
 
 class ArrowSeriesDateTimeNamespace(
@@ -83,9 +84,6 @@ class ArrowSeriesDateTimeNamespace(
         ("s", "ns"): (pc.multiply, NS_PER_SECOND),
         ("s", "us"): (pc.multiply, US_PER_SECOND),
         ("s", "ms"): (pc.multiply, MS_PER_SECOND),
-        ("ns", "s"): (floordiv_compat, NS_PER_SECOND),
-        ("us", "s"): (floordiv_compat, US_PER_SECOND),
-        ("ms", "s"): (floordiv_compat, MS_PER_SECOND),
     }
 
     @property
@@ -97,22 +95,7 @@ class ArrowSeriesDateTimeNamespace(
         return cast("Datetime", self.compliant.dtype).time_zone
 
     def to_string(self, format: str) -> ArrowSeries:
-        # PyArrow differs from other libraries in that %S also prints out
-        # the fractional part of the second...:'(
-        # https://arrow.apache.org/docs/python/generated/pyarrow.compute.strftime.html
-        format = format.replace("%S.%f", "%S").replace("%S%.f", "%S")
-        if parts := _split_unescaped_percent_s(format):
-            # `%s` (seconds since the epoch) isn't supported by `pc.strftime`,
-            # which passes it through as literal text - splice the epoch values
-            # in explicitly so the output matches the other backends.
-            epoch = pc.cast(self.timestamp("s").native, pa.string())
-            strftimed = (pc.strftime(self.native, part) for part in parts)
-            result = next(strftimed)
-            for part in strftimed:
-                # NB: `binary_join_element_wise` uses its last argument as separator.
-                result = pc.binary_join_element_wise(result, epoch, part, "")
-            return self.with_native(result)
-        return self.with_native(pc.strftime(self.native, format))
+        return self.with_native(strftime(self.native, format))
 
     def replace_time_zone(self, time_zone: str | None) -> ArrowSeries:
         if time_zone is not None:
