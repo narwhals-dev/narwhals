@@ -77,6 +77,8 @@ tests/expr_and_series/reduction_return_type_test.py::test_expr_aggregation_keeps
 tests/expr_and_series/reduction_return_type_test.py::test_expr_aggregation_keeps_dtype[dict-values-Int32-last]
 tests/expr_and_series/reduction_return_type_test.py::test_expr_aggregation_keeps_dtype[dict-values-Int32-max]
 tests/expr_and_series/reduction_return_type_test.py::test_expr_aggregation_keeps_dtype[dict-values-Int32-min]
+tests/expr_and_series/replace_strict_test.py::test_replace_strict_boolean_return_dtype_with_null_string_default[dict[lazy]]
+tests/expr_and_series/replace_strict_test.py::test_replace_strict_boolean_return_dtype_with_null_string_default[dict]
 tests/expr_and_series/replace_strict_test.py::test_replace_strict_boolean_return_dtype_with_string_default[dict-False]
 tests/expr_and_series/replace_strict_test.py::test_replace_strict_boolean_return_dtype_with_string_default[dict-default1]
 tests/expr_and_series/replace_strict_test.py::test_replace_strict_boolean_return_dtype_with_string_default[dict[lazy]-False]

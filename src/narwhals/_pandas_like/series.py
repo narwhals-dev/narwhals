@@ -1019,6 +1019,7 @@ class PandasLikeSeries(EagerSeries[Any]):
             and isinstance(
                 self._with_native(defaults_in_use).dtype, self._version.dtypes.String
             )
+            and defaults_in_use.notna().any()
         )
         if has_string:
             msg = "replace_strict can't cast strings in use to Boolean."

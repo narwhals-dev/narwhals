@@ -453,6 +453,27 @@ def test_replace_strict_boolean_return_dtype_with_string_default(
         assert_equal_data(df.select(expr), {"a": [True, False]})
 
 
+def test_replace_strict_boolean_return_dtype_with_null_string_default(
+    constructor: Constructor, request: pytest.FixtureRequest
+) -> None:
+    xfail_if_pyspark_connect(constructor, request)
+
+    if "polars" in str(constructor):
+        if polars_lt_v1:
+            pytest.skip(reason=pl_skip_reason)
+        reason = "Polars can't cast String to Boolean, not even unused values"
+        request.applymarker(pytest.mark.xfail(reason=reason))
+
+    # Only the null of `b` is in use, so there's no string to cast.
+    df = nw.from_native(constructor({"a": [1, 2], "b": ["x", None]}))
+    if _is_builtin_dask(df):
+        request.applymarker(pytest.mark.xfail(reason=BUILTIN_DASK_FROZEN))
+    expr = nw.col("a").replace_strict(
+        {1: True}, default=nw.col("b"), return_dtype=nw.Boolean
+    )
+    assert_equal_data(df.select(expr), {"a": [True, None]})
+
+
 def test_replace_strict_int_column_default_with_nulls_is_exact(
     constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:
