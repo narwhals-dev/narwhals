@@ -203,6 +203,11 @@ plugin:
     homepage: https://www.daft.ai/
     logo_light: https://raw.githubusercontent.com/Eventual-Inc/Daft/refs/heads/main/docs/img/favicon.png
 
+  - name: DataFusion
+    homepage: https://datafusion.apache.org/
+    logo_light: https://raw.githubusercontent.com/apache/datafusion/main/docs/source/_static/images/original.svg
+    logo_dark: https://raw.githubusercontent.com/apache/datafusion/main/docs/source/_static/images/original_dark.svg
+
   - name: Dask
     homepage: https://github.com/dask/dask
     logo_light: https://docs.dask.org/en/stable/_images/dask_icon.svg
