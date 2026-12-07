@@ -32,9 +32,9 @@ from narwhals._utils import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
+    from typing import Self
 
     import ibis.expr.types as ir
-    from typing_extensions import Self
 
     from narwhals._compliant import WindowInputs
     from narwhals._compliant.typing import (

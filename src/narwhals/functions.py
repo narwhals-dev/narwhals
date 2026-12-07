@@ -41,9 +41,9 @@ from narwhals.translate import to_native
 if TYPE_CHECKING:
     from collections.abc import Callable
     from types import ModuleType
-    from typing import TypeAlias
+    from typing import Self, TypeAlias
 
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals._compliant.typing import CompliantDataFrameAny, CompliantFrameAny
     from narwhals._translate import IntoArrowTable
@@ -310,12 +310,12 @@ def from_dicts(
     """Instantiate DataFrame from a sequence of dictionaries representing rows.
 
     Notes:
-        Keys missing from some (or all) rows are filled with null.
+        For columns in the schema (passed or inferred), missing keys are filled
+        with null.
 
         For pandas-like dataframes, conversion to schema is applied after dataframe
-        creation. A `schema` requesting a dtype which cannot hold null values (e.g.
-        `Int64` or `Boolean` with the default numpy dtypes) will therefore coerce or
-        raise on those missing values.
+        creation. This conversion can coerce missing values or raise. For example,
+        `Int64` and `Boolean` with the default NumPy dtypes cannot hold nulls.
 
     Arguments:
         data: Sequence with dictionaries mapping column name to value.
@@ -340,6 +340,9 @@ def from_dicts(
         - pandas uses all rows
         - polars uses the first 100 rows
         - pyarrow uses only the first row
+
+        See [schema inference from row dictionaries](../concepts/schema_inference.md)
+        for an example of a key that first appears in a later row.
 
     Examples:
         >>> import polars as pl

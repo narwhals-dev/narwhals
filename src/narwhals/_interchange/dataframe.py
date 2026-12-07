@@ -6,9 +6,11 @@ from typing import TYPE_CHECKING, Any, NoReturn
 from narwhals._utils import Version, _hasattr_static, parse_version
 
 if TYPE_CHECKING:
+    from typing import Self
+
     import pandas as pd
     import pyarrow as pa
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals._interchange.series import InterchangeSeries
     from narwhals.dtypes import DType

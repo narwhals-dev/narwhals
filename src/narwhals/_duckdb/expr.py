@@ -26,9 +26,9 @@ from narwhals._utils import NO_DEFAULT, Implementation, Version, extend_bool, fl
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
+    from typing import Self
 
     from duckdb import Expression
-    from typing_extensions import Self
 
     from narwhals._compliant import WindowInputs
     from narwhals._compliant.typing import (

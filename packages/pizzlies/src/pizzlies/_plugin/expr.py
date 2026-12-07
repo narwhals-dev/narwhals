@@ -17,8 +17,7 @@ from pizzlies._plugin.window import GROUPED_WINDOW_LEAVES, apply_window_kernel
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
-
-    from typing_extensions import Self
+    from typing import Self
 
     from narwhals.typing import IntoDType
     from narwhals.utils import Version

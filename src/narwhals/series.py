@@ -46,12 +46,11 @@ from narwhals.typing import IntoSeriesT
 
 if TYPE_CHECKING:
     from types import ModuleType
-    from typing import NoReturn
+    from typing import NoReturn, Self
 
     import pandas as pd
     import polars as pl
     import pyarrow as pa
-    from typing_extensions import Self
 
     from narwhals._compliant import CompliantSeries
     from narwhals._translate import IntoArrowSeries

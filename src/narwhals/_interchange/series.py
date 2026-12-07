@@ -6,7 +6,7 @@ from narwhals._interchange.dataframe import map_interchange_dtype_to_narwhals_dt
 from narwhals._utils import Version
 
 if TYPE_CHECKING:
-    from typing_extensions import Self
+    from typing import Self
 
     from narwhals.dtypes import DType
 

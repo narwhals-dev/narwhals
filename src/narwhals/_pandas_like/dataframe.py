@@ -11,6 +11,7 @@ from narwhals._pandas_like.series import PANDAS_TO_NUMPY_DTYPE_MISSING, PandasLi
 from narwhals._pandas_like.utils import (
     align_and_extract_native,
     broadcast_series_to_index,
+    drop_null_keys,
     get_dtype_backend,
     import_array_module,
     iter_dtype_backends,
@@ -39,11 +40,11 @@ if TYPE_CHECKING:
     from io import BytesIO
     from pathlib import Path
     from types import ModuleType
-    from typing import TypeAlias
+    from typing import Self, TypeAlias
 
     import pandas as pd
     import polars as pl
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals._compliant.typing import CompliantDataFrameAny, CompliantLazyFrameAny
     from narwhals._pandas_like.expr import PandasLikeExpr
@@ -442,7 +443,7 @@ class PandasLikeDataFrame(
     # --- reshape ---
     def simple_select(self, *column_names: str) -> Self:
         return self._with_native(
-            select_columns_by_name(self.native, list(column_names), self._implementation),
+            select_columns_by_name(self.native, list(column_names)),
             validate_column_names=False,
         )
 
@@ -610,7 +611,7 @@ class PandasLikeDataFrame(
     def _join_inner(
         self, other: Self, *, left_on: Sequence[str], right_on: Sequence[str], suffix: str
     ) -> pd.DataFrame:
-        return self.native.dropna(subset=left_on, how="any").merge(
+        return drop_null_keys(self.native, left_on).merge(
             other.native,
             left_on=left_on,
             right_on=right_on,
@@ -622,7 +623,7 @@ class PandasLikeDataFrame(
         self, other: Self, *, left_on: Sequence[str], right_on: Sequence[str], suffix: str
     ) -> pd.DataFrame:
         result_native = self.native.merge(
-            other.native.dropna(subset=right_on, how="any"),
+            drop_null_keys(other.native, right_on),
             how="left",
             left_on=left_on,
             right_on=right_on,
@@ -676,9 +677,7 @@ class PandasLikeDataFrame(
     def _join_cross(self, other: Self, *, suffix: str) -> pd.DataFrame:
         impl = self._implementation
         backend_version = impl._backend_version()
-        if (impl.is_modin() or impl.is_cudf()) or (
-            impl.is_pandas() and backend_version < (1, 4)
-        ):  # pragma: no cover
+        if impl.is_modin() or impl.is_cudf():  # pragma: no cover
             key_token = generate_temporary_column_name(
                 n_bytes=8, columns=(*self.columns, *other.columns)
             )
@@ -705,7 +704,7 @@ class PandasLikeDataFrame(
             columns_to_select=list(right_on),
             columns_mapping=dict(zip(right_on, left_on, strict=False)),
         )
-        return self.native.dropna(subset=left_on, how="any").merge(
+        return drop_null_keys(self.native, left_on).merge(
             other_native, how="inner", left_on=left_on, right_on=left_on
         )
 
@@ -716,7 +715,7 @@ class PandasLikeDataFrame(
 
         if impl.is_cudf():
             return self.native.merge(
-                other.native.dropna(subset=left_on, how="any"),
+                drop_null_keys(other.native, left_on),
                 how="leftanti",
                 left_on=left_on,
                 right_on=right_on,
@@ -732,7 +731,7 @@ class PandasLikeDataFrame(
             columns_mapping=dict(zip(right_on, left_on, strict=True)),
         )
         result_native = self.native.merge(
-            other_native.dropna(subset=left_on, how="any"),
+            drop_null_keys(other_native, left_on),
             # TODO(FBruzzesi): See https://github.com/modin-project/modin/issues/7384
             how="left" if impl.is_pandas() else "outer",
             indicator=indicator_token,
@@ -758,11 +757,7 @@ class PandasLikeDataFrame(
         """
         implementation = self._implementation
         return rename(
-            select_columns_by_name(
-                other.native,
-                column_names=columns_to_select,
-                implementation=implementation,
-            ),
+            select_columns_by_name(other.native, column_names=columns_to_select),
             columns=columns_mapping,
             implementation=implementation,
         ).drop_duplicates()

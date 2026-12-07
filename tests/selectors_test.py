@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Literal
 
 import pytest
@@ -254,7 +254,7 @@ def test_datetime(constructor: Constructor, request: pytest.FixtureRequest) -> N
     assert df.with_columns(
         nw.col("ts_ms").dt.replace_time_zone("UTC").alias("ts_utc")
     ).select(
-        ncs.datetime(time_unit=["ms", "us"], time_zone=[None, timezone.utc])
+        ncs.datetime(time_unit=["ms", "us"], time_zone=[None, UTC])
     ).collect_schema().names() == ["ts_ms", "ts_us", "ts_utc"]
 
 

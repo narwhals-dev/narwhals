@@ -6,8 +6,7 @@ from narwhals._utils import Implementation, _into_arrow_chunked_array
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
-
-    from typing_extensions import Self
+    from typing import Self
 
     from narwhals._translate import IntoArrowSeries
     from narwhals._utils import _LimitedContext

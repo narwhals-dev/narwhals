@@ -36,9 +36,9 @@ from tests.utils import Constructor, maybe_get_modin_df
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
+    from typing import assert_type
 
     from _pytest.mark import ParameterSet
-    from typing_extensions import assert_type
 
 
 class MockDataFrame:
@@ -553,8 +553,9 @@ def test_from_native_lazyframe_exhaustive() -> None:  # noqa: PLR0914, PLR0915
     pytest.importorskip("polars")
     pytest.importorskip("typing_extensions")
 
+    from typing import assert_type
+
     import polars as pl
-    from typing_extensions import assert_type
 
     pl_ldf = pl.LazyFrame(data)
 
@@ -720,9 +721,10 @@ def test_from_native_sized_lazyframe() -> None:
     pytest.importorskip("duckdb")
     pytest.importorskip("typing_extensions")
 
+    from typing import assert_type
+
     import dask.dataframe as dd
     import duckdb
-    from typing_extensions import assert_type
 
     import narwhals.stable.v2 as nw_v2
 
@@ -748,10 +750,11 @@ def test_from_native_series_exhaustive() -> None:  # noqa: PLR0914, PLR0915
     pytest.importorskip("pandas")
     pytest.importorskip("pyarrow")
     pytest.importorskip("typing_extensions")
+    from typing import assert_type
+
     import pandas as pd
     import polars as pl
     import pyarrow as pa
-    from typing_extensions import assert_type
 
     pl_ser = pl.Series([1, 2, 3])
     pd_ser = cast("pd.Series[Any]", pd.Series([1, 2, 3]))
