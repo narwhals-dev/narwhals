@@ -859,8 +859,9 @@ class PandasLikeSeries(EagerSeries[Any]):
                 # `pd.NA` can't be a pyarrow scalar.
                 is_null = self.__native_namespace__().isna(default_native)
                 arrow_default = None if is_null else default_native
+        # `__arrow_array__`, as pandas<2.1 has no `_pa_array`.
         result = ArrowSeries.from_native(
-            native.array._pa_array, context=self
+            native.array.__arrow_array__(), context=self
         ).replace_strict(arrow_default, old, new, return_dtype=return_dtype)
         native_dtype = narwhals_to_native_dtype(
             return_dtype, "pyarrow", self._implementation, self._version
