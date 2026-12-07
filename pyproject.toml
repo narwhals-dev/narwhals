@@ -334,6 +334,7 @@ extend-ignore-names = [
 "packages/*/tests/*" = [
   "S101",
   "INP001", # implicit-namespace-package; an `__init__.py` would clash with the root `tests` module
+  "SIM300", # yoda-conditions (flips `PYARROW_VERSION < PkgVersion("25")`)
 ]
 "tests/*" = [
   "S101",

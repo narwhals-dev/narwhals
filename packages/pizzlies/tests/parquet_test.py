@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 import pizzlies as pz
 import pytest
+from packaging.version import Version as PkgVersion
 from pizzlies._plugin.parquet import (
     BOOLEAN,
     BYTE_ARRAY,
@@ -53,6 +54,7 @@ if TYPE_CHECKING:
 
 pa = pytest.importorskip("pyarrow")
 pq = pytest.importorskip("pyarrow.parquet")
+PYARROW_VERSION = PkgVersion(PkgVersion(pa.__version__).base_version)
 
 CODECS = ["none", "snappy", "gzip", "lz4", "zstd"]
 UTC = dt.UTC
@@ -526,6 +528,9 @@ def _nested_table(n: int = 200) -> Any:
     def ints(k: int) -> list[Any]:
         return [maybe(rng.randint(-9, 9)) for _ in range(k)]
 
+    # pyarrow<25 cannot write a null fixed-size list (Pyodide 314 ships pyarrow 22).
+    fixed_size_list_null_rate = 0.0 if PYARROW_VERSION < PkgVersion("25") else 0.15
+
     struct_type = pa.struct(
         [("x", pa.int64()), ("y", pa.string()), ("z", pa.list_(pa.int64()))]
     )
@@ -584,7 +589,8 @@ def _nested_table(n: int = 200) -> Any:
             [maybe(ints(rng.randint(0, 3))) for _ in range(n)], pa.large_list(pa.int64())
         ),
         "fixed_size_list": pa.array(
-            [maybe(ints(2)) for _ in range(n)], pa.list_(pa.int64(), 2)
+            [maybe(ints(2), fixed_size_list_null_rate) for _ in range(n)],
+            pa.list_(pa.int64(), 2),
         ),
     }
     required = [[rng.randint(0, 9) for _ in range(rng.randint(0, 3))] for _ in range(n)]
