@@ -314,7 +314,7 @@ def _zstd() -> Any:
             raise NotImplementedError(msg) from None
     else:
         try:  # optional: `pip install pizzlies[zstd]`
-            from backports import zstd  # type: ignore[import-not-found,unused-ignore]  # pyright: ignore[reportMissingImports]
+            from backports import zstd  # type: ignore[import-not-found,unused-ignore]
         except ImportError:
             msg = (
                 "Reading zstd-compressed Parquet needs Python 3.14+, or the "
@@ -611,7 +611,7 @@ def _value_width(physical: int, type_length: int | None) -> int:
 
 
 def _timestamp_converter(unit: int, *, utc: bool) -> Converter:
-    epoch = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc if utc else None)
+    epoch = dt.datetime(1970, 1, 1, tzinfo=dt.UTC if utc else None)
     delta = dt.timedelta
     if unit == _MILLIS:
         return lambda v: epoch + delta(milliseconds=v)

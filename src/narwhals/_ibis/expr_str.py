@@ -48,7 +48,7 @@ class IbisExprStringNamespace(SQLExprStringNamespace["IbisExpr"]):
         self, pattern: IntoStringValue, value: IntoStringValue
     ) -> Callable[..., ir.StringValue]:
         def fn(expr: ir.StringColumn) -> ir.StringValue:
-            return expr.replace(pattern, value)  # pyright: ignore[reportArgumentType]
+            return expr.replace(pattern, value)
 
         return fn
 

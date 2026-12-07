@@ -38,12 +38,13 @@ if TYPE_CHECKING:
     from io import BytesIO
     from pathlib import Path
     from types import ModuleType
+    from typing import Self
 
     import pandas as pd
     import polars as pl
     import pyarrow as pa
     from _typeshed import SupportsWrite
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals.compliant import CompliantDataFrame, CompliantLazyFrame
     from narwhals.dtypes import DType

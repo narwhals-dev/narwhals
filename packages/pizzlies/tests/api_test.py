@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import math
+import subprocess
+import sys
 from io import BytesIO
 from typing import TYPE_CHECKING, Any
 
@@ -130,6 +132,20 @@ def test_backend_name() -> None:
     df = nw.from_dict({"a": [1]}, backend=pz.BACKEND)
     assert_pizzlies_frame(df, {"a": [1]})
     assert_pizzlies_frame(nw.from_native({"a": [1]}, eager_only=True), {"a": [1]})
+
+
+def test_first_operation_skips_slow_imports() -> None:
+    # `importlib.metadata` is only needed to look up plugins by name, and `statistics` is slow
+    # to import, so neither should be paid for by a simple first operation.
+    code = (
+        "import sys; import pizzlies as pz; "
+        "pz.from_dict({'a': [1]}).select(pz.col('a') * 2); "
+        "print([m for m in ('importlib.metadata', 'statistics') if m in sys.modules])"
+    )
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    )
+    assert result.stdout.strip() == "[]"
 
 
 def test_from_dicts_keys_first_seen_after_first_row() -> None:

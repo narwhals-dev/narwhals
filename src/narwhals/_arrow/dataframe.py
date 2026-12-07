@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Iterator, Mapping, Sequence
-from typing import TYPE_CHECKING, Any, Final, Literal, cast, overload
+from typing import TYPE_CHECKING, Any, Literal, cast, overload
 
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -37,11 +37,11 @@ if TYPE_CHECKING:
     from io import BytesIO
     from pathlib import Path
     from types import ModuleType
-    from typing import TypeAlias
+    from typing import Self, TypeAlias
 
     import pandas as pd
     import polars as pl
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals._arrow.expr import ArrowExpr
     from narwhals._arrow.group_by import ArrowGroupBy
@@ -77,8 +77,6 @@ if TYPE_CHECKING:
         "right outer",
         "full outer",
     ]
-
-MYPY: Final = False
 
 
 class ArrowDataFrame(
@@ -325,10 +323,8 @@ class ArrowDataFrame(
         # **Doesn't accept `ndarray`**
         elif is_numpy_array_1d(columns):
             selector = columns.tolist()
-        elif MYPY:
-            selector = columns  # type: ignore[assignment]
         else:
-            selector = columns
+            selector = columns  # type: ignore[assignment]
         return self._with_native(self.native.select(selector))
 
     def _select_multi_name(
@@ -341,7 +337,7 @@ class ArrowDataFrame(
         else:
             selector = columns
         # NOTE: Fixed in https://github.com/zen-xu/pyarrow-stubs/pull/221
-        return self._with_native(self.native.select(selector))  # pyright: ignore[reportArgumentType]
+        return self._with_native(self.native.select(selector))
 
     @property
     def schema(self) -> dict[str, DType]:
