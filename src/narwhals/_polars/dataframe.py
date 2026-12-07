@@ -807,15 +807,11 @@ class PolarsLazyFrame(PolarsBaseFrame[pl.LazyFrame]):
         if self._backend_version < (1, 37):
             yield from iter_slices(self.collect(backend), chunk_size)
             return
-        batches = iter(self.native.collect_batches(chunk_size=chunk_size))
-        while True:
-            try:
-                batch = next(batches)
-            except StopIteration:
-                return
-            except Exception as e:  # noqa: BLE001
-                raise catch_polars_exception(e) from None
-            yield self._to_eager(batch, backend)
+        try:
+            for batch in self.native.collect_batches(chunk_size=chunk_size):
+                yield self._to_eager(batch, backend)
+        except Exception as e:  # noqa: BLE001
+            raise catch_polars_exception(e) from None
 
     def _to_eager(
         self, result: pl.DataFrame, backend: _EagerAllowedImpl | None

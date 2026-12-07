@@ -79,7 +79,7 @@ from narwhals.translate import _from_native_impl, get_native_namespace, to_py_sc
 __version__: str
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
     from types import ModuleType
     from typing import Self
 
@@ -302,19 +302,8 @@ class LazyFrame(NwLazyFrame[IntoLazyFrameT]):
     ) -> DataFrame[Any]:
         return _stableify(super().collect(backend=backend, **kwargs))
 
-    def collect_batches(
-        self,
-        *,
-        chunk_size: int | None = None,
-        backend: IntoBackend[Polars | Pandas | Arrow] | None = None,
-    ) -> Iterator[DataFrame[Any]]:
-        msg = (
-            "`LazyFrame.collect_batches` is being called from the stable API although "
-            "considered an unstable feature."
-        )
-        issue_warning(msg, NarwhalsUnstableWarning)
-        batches = super().collect_batches(chunk_size=chunk_size, backend=backend)
-        return cast("Iterator[DataFrame[Any]]", batches)
+    # Too unstable to consider including here.
+    collect_batches: Any = not_implemented()
 
     def _l1_norm(self) -> Self:
         # Private, just used to test the stable API.

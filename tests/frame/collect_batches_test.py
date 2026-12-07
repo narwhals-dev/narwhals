@@ -8,7 +8,7 @@ import narwhals as nw
 import narwhals.stable.v1 as nw_v1
 import narwhals.stable.v2 as nw_v2
 from narwhals._utils import Implementation
-from narwhals.exceptions import InvalidOperationError, NarwhalsUnstableWarning
+from narwhals.exceptions import ComputeError, InvalidOperationError
 from tests.utils import Constructor, assert_equal_data
 
 data = {"a": [1, 2, 3, 4, 5], "b": [6.0, 7.0, 8.0, 9.0, 10.0]}
@@ -83,7 +83,8 @@ def test_collect_batches_polars_error(chunk_size: int | None) -> None:
     lf = nw.from_native(pl.LazyFrame({"a": ["1", "x", "3"]})).with_columns(
         nw.col("a").cast(nw.Int64)
     )
-    with pytest.raises(InvalidOperationError):
+    # Polars<1.0 raises ComputeError for a failed strict cast.
+    with pytest.raises((ComputeError, InvalidOperationError)):
         list(lf.collect_batches(chunk_size=chunk_size))
 
 
@@ -108,9 +109,8 @@ def test_collect_batches_duckdb_error_releases_connection() -> None:
 
 
 @pytest.mark.parametrize("nw_stable", [nw_v1, nw_v2])
-def test_collect_batches_stable(constructor: Constructor, nw_stable: Any) -> None:
-    lf = nw_stable.from_native(constructor(data)).lazy()
-    with pytest.warns(NarwhalsUnstableWarning, match="collect_batches"):
-        batches = list(lf.collect_batches(chunk_size=2))
-    assert all(isinstance(batch, nw_stable.DataFrame) for batch in batches)
-    assert_equal_data(nw_stable.concat(batches).sort("a"), data)
+def test_collect_batches_not_in_stable(nw_stable: Any) -> None:
+    pl = pytest.importorskip("polars")
+    lf = nw_stable.from_native(pl.LazyFrame(data))
+    with pytest.raises(NotImplementedError, match="'collect_batches' is not implemented"):
+        lf.collect_batches()

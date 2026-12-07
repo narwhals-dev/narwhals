@@ -2584,14 +2584,12 @@ class LazyFrame(BaseFrame[IntoLazyFrameT]):
             This functionality is considered **unstable**. It may be changed at any point
             without it being considered a breaking change.
 
-        Backends that can stream results (Polars 1.37+, DuckDB) yield each batch as it
-        is produced. The others, and older Polars versions, collect the whole result
-        first and then split it.
+        Polars>=1.37 and DuckDB yield each batch as it is produced. Other backends (and
+        older Polars) collect the whole result first and then split it.
 
         Arguments:
-            chunk_size: the most rows in each batch. If None, the backend decides how
-                many rows each batch holds; when the result is collected first, it is
-                one batch.
+            chunk_size: maximum number of rows per batch. If None, the backend picks the
+                batch size (a single batch when the result is collected first).
             backend: specifies which eager backend each batch is collected to. Accepts
                 the same values as in [`collect`][narwhals.LazyFrame.collect].
 
@@ -2601,6 +2599,12 @@ class LazyFrame(BaseFrame[IntoLazyFrameT]):
         Notes:
             LazyFrame makes no guarantee about row order, so neither the order of the
             batches nor the order of rows within them is guaranteed.
+
+            On DuckDB, don't run other queries on the same connection until the
+            iterator is exhausted: DuckDB<2.0 silently ends the stream early, and
+            DuckDB>=2.0 raises. Batches are converted through PyArrow, so
+            `backend="pandas"` can give different dtypes from `collect(backend="pandas")`
+            (e.g. Date and Decimal columns come out as `object`).
 
         Examples:
             >>> import polars as pl
