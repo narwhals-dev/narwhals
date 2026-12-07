@@ -996,9 +996,11 @@ class PandasLikeSeries(EagerSeries[Any]):
     ) -> None:
         # The constructor turns values outside the categories into nulls.
         ns = self.__native_namespace__()
-        values = ns.Series(values_in_use, dtype=object).dropna().tolist()
+        values = self._with_native(ns.Series(values_in_use, dtype=object))
+        values = values.drop_nulls().to_list()
         if defaults_in_use is not None:
-            values.extend(defaults_in_use.dropna().unique().tolist())
+            defaults = self._with_native(defaults_in_use).drop_nulls().unique()
+            values.extend(defaults.to_list())
         categories = set(return_dtype.categories)
         unknown = [v for v in dict.fromkeys(values) if v not in categories]
         if unknown:
