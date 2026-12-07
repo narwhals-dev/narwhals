@@ -30,8 +30,10 @@ the first 100 rows by default. Before Polars 2.2, this example also silently dro
 `quality_flag`; starting with Polars 2.2, it raises `ComputeError`.
 
 Pass an explicit `schema` when downstream code expects the same columns across
-backends. All three backends then keep `quality_flag`, with nulls in the first
-100 rows and `"review"` in the last row:
+backends. All three backends then keep `quality_flag` and its final value,
+`"review"`. The null counts can differ: with default pandas settings before
+3.0, casting to `String` turns the first 100 missing values into the string
+`"nan"` rather than keeping them null.
 
 ```python exec="yes" source="above" result="text" session="schema_inference"
 schema = {"id": nw.Int64(), "quality_flag": nw.String()}

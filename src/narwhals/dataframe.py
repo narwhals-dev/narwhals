@@ -675,9 +675,8 @@ class DataFrame(BaseFrame[DataFrameT]):
             with null.
 
             For pandas-like dataframes, conversion to schema is applied after dataframe
-            creation. A `schema` requesting a dtype which cannot hold null values (e.g.
-            `Int64` or `Boolean` with the default numpy dtypes) will therefore coerce or
-            raise on those missing values.
+            creation. This conversion can coerce missing values or raise. For example,
+            `Int64` and `Boolean` with the default NumPy dtypes cannot hold nulls.
 
         Arguments:
             data: Sequence with dictionaries mapping column name to value.
