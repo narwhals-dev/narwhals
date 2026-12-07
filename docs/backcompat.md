@@ -202,16 +202,17 @@ available in `narwhals.stable.v2`.
     # v1 syntax:
     nw.from_native(df, strict=False)
 
-    # main namespace (and, when we get there, v2) syntax:
+    # main namespace and v2 syntax:
     nw.from_native(df, pass_through=True)
     ```
     If you are using Narwhals>=1.13.0, then we recommend using `pass_through`, as that
     works consistently across namespaces.
 
-    In the future:
+    Since Narwhals 2.0:
 
-    - in the main Narwhals namespace, `strict` will be removed in favour of `pass_through`
-    - in `stable.v1`, we will keep both `strict` and `pass_through`
+    - in the main Narwhals namespace (and in `stable.v2`), `strict` has been removed in favour of
+      `pass_through`
+    - in `stable.v1`, both `strict` and `pass_through` are still available
 
 - Since Narwhals 1.9.0, `Datetime` and `Duration` dtypes hash using both `time_unit` and
     `time_zone`.
