@@ -372,7 +372,7 @@ def test_replace_strict_used_value_out_of_return_dtype_range(
         and "sqlframe" not in str(constructor)
         and PYSPARK_VERSION < PkgVersion("4")
     ):
-        request.applymarker(pytest.mark.xfail(reason="Spark<4 (ANSI off) returns null"))
+        request.applymarker(pytest.mark.xfail(reason="Spark<4 (ANSI off) wraps around"))
 
     # Row 4 takes the null `b`: values that don't fit must raise next to nulls too.
     df = nw.from_native(constructor({"a": [1, 3, 4], "b": [None, 1000, None]}))

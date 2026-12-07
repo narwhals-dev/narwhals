@@ -896,9 +896,10 @@ class Expr:
                 type (e.g. integer replacements with a string `default` and
                 `return_dtype=nw.String`). Only the values that end up in the result
                 need to fit it. One that doesn't fit raises an error, except on
-                Polars (when `default` is set) and PySpark<4, which return null. If
-                set to `None` (default), the data type is determined automatically
-                based on the other inputs.
+                Polars (when `default` is set), which returns null, and on PySpark<4
+                with ANSI mode off (its default), which wraps integers around and
+                returns null for strings it can't parse. If set to `None` (default),
+                the data type is determined automatically based on the other inputs.
 
         Raises:
             InvalidOperationError: If any non-null values in the original column were not
