@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence, Sized
-from typing import TYPE_CHECKING, Any, Final, Generic, Literal, TypeVar, cast, overload
+from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar, cast, overload
 
 import polars as pl
 
@@ -37,11 +37,11 @@ from narwhals.exceptions import ColumnNotFoundError
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
     from types import ModuleType
-    from typing import TypeAlias
+    from typing import Self, TypeAlias
 
     import pandas as pd
     import pyarrow as pa
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals._compliant.typing import CompliantDataFrameAny, CompliantLazyFrameAny
     from narwhals._polars.expr import PolarsExpr
@@ -65,8 +65,6 @@ if TYPE_CHECKING:
 
     T = TypeVar("T")
     R = TypeVar("R")
-
-MYPY: Final = False
 
 Method: TypeAlias = "Callable[..., R]"
 """Generic alias representing all methods implemented via `__getattr__`.
@@ -567,10 +565,8 @@ class PolarsDataFrame(PolarsBaseFrame[pl.DataFrame]):
                     else:
                         native = native[:, columns]
                 elif isinstance(columns, slice):
-                    if MYPY:
-                        int_slice = convert_str_slice_to_int_slice(columns, self.columns)  # type: ignore[arg-type]
-                    else:
-                        int_slice = convert_str_slice_to_int_slice(columns, self.columns)
+                    # https://github.com/python/mypy/issues/21508
+                    int_slice = convert_str_slice_to_int_slice(columns, self.columns)  # type: ignore[arg-type]
                     native = native.select(self.columns[slice(*int_slice)])
                 elif is_compliant_series(columns):
                     native = native.select(columns.native.to_list())

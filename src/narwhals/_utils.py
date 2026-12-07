@@ -22,6 +22,7 @@ from itertools import pairwise
 from math import ceil, floor, inf, isfinite, nextafter
 from numbers import Integral
 from operator import attrgetter, gt, lt
+from types import NoneType
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -62,12 +63,12 @@ from narwhals.exceptions import (
 if TYPE_CHECKING:
     from collections.abc import Set  # noqa: PYI025
     from types import ModuleType
-    from typing import IO, Concatenate, TypeAlias, TypeGuard
+    from typing import IO, Concatenate, LiteralString, Self, TypeAlias, TypeGuard
 
     import pandas as pd
     import polars as pl
     import pyarrow as pa
-    from typing_extensions import LiteralString, ParamSpec, Self, TypeIs
+    from typing_extensions import ParamSpec, TypeIs
 
     from narwhals._compliant import CompliantExprT, CompliantSeriesT, NativeSeriesT_co
     from narwhals._compliant.any_namespace import NamespaceAccessor
@@ -626,7 +627,7 @@ def is_pyspark_pre_4(implementation: Implementation) -> bool:
 
 
 MIN_VERSIONS: Mapping[Implementation, tuple[int, ...]] = {
-    Implementation.PANDAS: (1, 3, 4),
+    Implementation.PANDAS: (1, 5, 0),
     Implementation.MODIN: (0, 22, 0),
     Implementation.CUDF: (24, 10),
     Implementation.PYARROW: (13,),
@@ -1005,9 +1006,15 @@ def maybe_set_index(
         keys = column_names
 
     if is_pandas_like_dataframe(native_obj):
-        return df_any._with_compliant(
-            df_any._compliant_frame._with_native(native_obj.set_index(keys))
-        )
+        from narwhals._pandas_like.utils import set_index
+
+        if index is None:
+            native_obj = native_obj.set_index(keys)
+        else:
+            native_obj = set_index(
+                native_obj, keys, implementation=df_any._compliant_frame._implementation
+            )
+        return df_any._with_compliant(df_any._compliant_frame._with_native(native_obj))
     if is_pandas_like_series(native_obj):
         from narwhals._pandas_like.utils import set_index
 
@@ -1549,7 +1556,7 @@ def native_repr(compliant: Any) -> str:
 def generate_repr(header: str, native_repr: str) -> str:
     try:
         terminal_width = os.get_terminal_size().columns
-    except OSError:
+    except (AttributeError, OSError):  # Emscripten/Pyodide has no `os.get_terminal_size`
         terminal_width = int(os.getenv("COLUMNS", 80))  # noqa: PLW1508
     native_lines = native_repr.expandtabs().splitlines()
     max_native_width = max((len(line) for line in native_lines), default=0)
@@ -2588,6 +2595,3 @@ so plugins can compare against it with `default is NO_DEFAULT`.
 """
 # keep this for tubular https://github.com/azukds/tubular/issues/725
 no_default = NO_DEFAULT
-
-# Can be imported from types in Python 3.10
-NoneType = type(None)

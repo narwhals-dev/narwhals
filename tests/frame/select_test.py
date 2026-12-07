@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from operator import methodcaller
 from typing import Any
 
 import pytest
@@ -193,6 +194,24 @@ def test_missing_columns(
         maybe_collect(df.select(nw.col("fdfa")))
     with pytest.raises(ColumnNotFoundError, match=msg):
         maybe_collect(df.select(nw.col("fdfa").sum()))
+
+
+@pytest.mark.parametrize(
+    "expr",
+    [nw.col("missing").abs(), nw.col("missing") == 5, nw.col("missing") + nw.col("a")],
+)
+def test_missing_column_traceback_has_no_methodcaller(
+    constructor_eager: ConstructorEager, expr: nw.Expr
+) -> None:
+    # The GC freeing an `operator.methodcaller` from a reference cycle, such as this
+    # traceback's frames, crashes Pyodide without cpython#156762's fix.
+    df = nw.from_native(constructor_eager({"a": [1, 2]}), eager_only=True)
+    with pytest.raises(ColumnNotFoundError) as excinfo:
+        df.select(expr)
+    tb = excinfo.value.__traceback__
+    while tb is not None:
+        assert not any(isinstance(v, methodcaller) for v in tb.tb_frame.f_locals.values())
+        tb = tb.tb_next
 
 
 def test_left_to_right_broadcasting(constructor: Constructor) -> None:

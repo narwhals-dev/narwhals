@@ -27,9 +27,9 @@ from narwhals.expr_struct import ExprStructNamespace
 from narwhals.translate import to_native
 
 if TYPE_CHECKING:
-    from typing import Concatenate, Literal, NoReturn, TypeVar
+    from typing import Concatenate, Literal, NoReturn, Self, TypeVar
 
-    from typing_extensions import ParamSpec, Self
+    from typing_extensions import ParamSpec
 
     from narwhals._compliant import CompliantExpr, CompliantNamespace
     from narwhals._typing import NoDefault
@@ -210,25 +210,25 @@ class Expr:
         return self._with_binary("__and__", other)
 
     def __rand__(self, other: Any) -> Self:
-        return (self & other).alias("literal")  # type: ignore[no-any-return]
+        return self._with_binary("__and__", other).alias("literal")
 
     def __or__(self, other: Any) -> Self:
         return self._with_binary("__or__", other)
 
     def __ror__(self, other: Any) -> Self:
-        return (self | other).alias("literal")  # type: ignore[no-any-return]
+        return self._with_binary("__or__", other).alias("literal")
 
     def __xor__(self, other: Any) -> Self:
         return self._with_binary("__xor__", other)
 
     def __rxor__(self, other: Any) -> Self:
-        return (self ^ other).alias("literal")  # type: ignore[no-any-return]
+        return self._with_binary("__xor__", other).alias("literal")
 
     def __add__(self, other: Any) -> Self:
         return self._with_binary("__add__", other)
 
     def __radd__(self, other: Any) -> Self:
-        return (self + other).alias("literal")  # type: ignore[no-any-return]
+        return self._with_binary("__add__", other).alias("literal")
 
     def __sub__(self, other: Any) -> Self:
         return self._with_binary("__sub__", other)
@@ -246,7 +246,7 @@ class Expr:
         return self._with_binary("__mul__", other)
 
     def __rmul__(self, other: Any) -> Self:
-        return (self * other).alias("literal")  # type: ignore[no-any-return]
+        return self._with_binary("__mul__", other).alias("literal")
 
     def __le__(self, other: Any) -> Self:
         return self._with_binary("__le__", other)

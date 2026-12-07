@@ -32,9 +32,9 @@ from narwhals_dask.utils import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
+    from typing import Self
 
     import dask.dataframe.dask_expr as dx
-    from typing_extensions import Self
 
     from narwhals.typing import (
         FillNullStrategy,
@@ -123,7 +123,7 @@ class DaskExpr(CompliantExpr["DaskLazyFrame", "dx.Series"]):  # pyright: ignore[
 
     def __init__(
         self,
-        call: EvalSeries[DaskLazyFrame, dx.Series],  # pyright: ignore[reportInvalidTypeForm]
+        call: EvalSeries[DaskLazyFrame, dx.Series],
         *,
         evaluate_output_names: EvalNames[DaskLazyFrame],
         alias_output_names: AliasNames | None,

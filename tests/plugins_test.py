@@ -24,9 +24,9 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
     from types import ModuleType
+    from typing import Self
 
     import pyarrow as pa
-    from typing_extensions import Self
 
     from narwhals._typing import EagerAllowed, IntoBackend
     from narwhals.plugins import Plugin

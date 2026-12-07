@@ -12,7 +12,7 @@ from narwhals.stable.v1.dependencies import is_into_series as v1_is_into_series
 from narwhals.stable.v2.dependencies import is_into_series as v2_is_into_series
 
 if TYPE_CHECKING:
-    from typing_extensions import Self
+    from typing import Self
 
     from tests.dependencies.conftest import AlwaysHasAttr
     from tests.utils import ConstructorEager
