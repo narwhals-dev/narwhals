@@ -97,7 +97,7 @@ downstream:
     logo_dark: https://img.shields.io/badge/pysummaries-informational?style=for-the-badge
 
   - name: Rio
-    homepage: https://rio.dev/
+    homepage: https://rio-ui.dev/
     logo_light: https://raw.githubusercontent.com/rio-labs/rio/master/rio/assets/hosted/rio_logos/rio_logo_square.png
     logo_dark: https://raw.githubusercontent.com/rio-labs/rio/master/rio/assets/hosted/rio_logos/rio_logo_square.png
 
@@ -150,7 +150,7 @@ downstream:
     logo_dark: https://vegafusion.io/_static/VegaFusionLogo-Color.svg
 
   - name: Wimsey
-    homepage: https://benrutter.codeberg.page/wimsey-docs
+    homepage: https://codeberg.org/benrutter/wimsey
     logo_light: https://img.shields.io/badge/wimsey-informational?style=for-the-badge
     logo_dark: https://img.shields.io/badge/wimsey-informational?style=for-the-badge
 
