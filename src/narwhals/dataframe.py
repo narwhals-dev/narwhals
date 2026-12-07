@@ -2591,7 +2591,7 @@ class LazyFrame(BaseFrame[IntoLazyFrameT]):
             chunk_size: maximum number of rows per batch. If None, the backend picks the
                 batch size (a single batch when the result is collected first).
             backend: specifies which eager backend each batch is collected to. Accepts
-                the same values as in [`collect`][narwhals.LazyFrame.collect].
+                the same values as in [`collect`][narwhals.dataframe.LazyFrame.collect].
 
         Returns:
             An iterator of DataFrames. An empty result yields no batch.
