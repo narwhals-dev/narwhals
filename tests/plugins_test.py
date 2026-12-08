@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 
 DEPENDENCIES_MODULES = (nw_dependencies, nw_v1_dependencies, nw_v2_dependencies)
 
-BACKEND = PluginName("test-plugin")
+BACKEND = PluginName("pizzlies")
 DATA: dict[str, Any] = {"a": [1, 1, 2], "b": [4, 5, 6]}
 ROWS = [{"a": 1, "b": 4}, {"a": 1, "b": 5}, {"a": 2, "b": 6}]
 
@@ -163,7 +163,7 @@ def _arrow_chunked_array() -> pa.ChunkedArray[Any]:
 
 @pytest.fixture
 def plugin_module() -> ModuleType:
-    plugin: ModuleType = pytest.importorskip("test_plugin")
+    plugin: ModuleType = pytest.importorskip("pizzlies")
     return plugin
 
 
@@ -192,63 +192,53 @@ def file_path(request: pytest.FixtureRequest) -> str:
 
 
 @requires_plugin
-def test_plugin_is_lazy() -> None:
-    lf = nw.from_native(DATA)  # type: ignore[call-overload]
+def test_plugin_from_native() -> None:
+    df = nw.from_native(DATA)  # type: ignore[call-overload]
+    assert isinstance(df, nw.DataFrame)
+    assert df.to_native() == DATA
+    lf = nw.from_native(df.lazy().to_native())
     assert isinstance(lf, nw.LazyFrame)
-    assert lf.columns == ["a", "b"]
+    assert lf.collect().to_native() == DATA
 
 
-@requires_plugin
-def test_not_implemented() -> None:
-    lf = nw.from_native(DATA)  # type: ignore[call-overload]
-    with pytest.raises(
-        NotImplementedError, match="is not implemented for: 'DictLazyFrame'"
-    ):
-        lf.select(nw.col("a").ewm_mean())
+@pytest.mark.parametrize("spelling", ["entry-point-name", "module"])
+def test_scan_plugin(plugin_module: ModuleType, parquet_path: str, spelling: str) -> None:
+    backend = BACKEND if spelling == "entry-point-name" else plugin_module
+    lf = nw.scan_parquet(parquet_path, backend=backend)
+    assert isinstance(lf, nw.LazyFrame)
+    assert lf.collect().to_native() == DATA
 
 
-@pytest.mark.parametrize("spelling", ["entry-point-name", "module-name", "module"])
-@pytest.mark.parametrize(
-    ("scan_function", "file_path"),
-    [(nw.scan_csv, "csv_path"), (nw.scan_parquet, "parquet_path")],
-    ids=["scan_csv", "scan_parquet"],
-    indirect=["file_path"],
-)
-def test_scan_plugin(
-    plugin_module: ModuleType,
-    scan_function: Callable[..., nw.LazyFrame[Any]],
-    file_path: str,
-    spelling: str,
+def test_plugin_entry_point_and_module_name(
+    plugin_module: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    backend = {
-        "entry-point-name": "test-plugin",
-        "module-name": "test_plugin",
-        "module": plugin_module,
-    }[spelling]
-    lf = scan_function(file_path, backend=backend)
-    assert isinstance(lf, nw.LazyFrame)
-    assert lf.columns == ["a", "b"]
+    """A plugin resolves by its entry point name and by its module name."""
+    from importlib.metadata import EntryPoint
+
+    from narwhals import plugins
+
+    entry_point = EntryPoint("dict-plugin", plugin_module.__name__, "narwhals.plugins")
+    monkeypatch.setattr(plugins, "_discover_entrypoints", lambda: (entry_point,))
+    # Skip the cache: other tests filled it from the real entry points.
+    monkeypatch.setattr(plugins, "_find_plugin", plugins._find_plugin.__wrapped__)
+    for name in ("dict-plugin", plugin_module.__name__):
+        assert plugins._resolve_plugin(PluginName(name)) is plugin_module
 
 
 @requires_plugin
 @pytest.mark.parametrize(
-    ("read_function", "file_path", "expected"),
-    [
-        (nw.read_csv, "csv_path", {"a": ["1", "1", "2"], "b": ["4", "5", "6"]}),
-        (nw.read_parquet, "parquet_path", DATA),
-    ],
+    ("read_function", "file_path"),
+    [(nw.read_csv, "csv_path"), (nw.read_parquet, "parquet_path")],
     ids=["read_csv", "read_parquet"],
     indirect=["file_path"],
 )
 def test_read_plugin(
-    read_function: Callable[..., nw.DataFrame[Any]],
-    file_path: str,
-    expected: dict[str, Any],
+    read_function: Callable[..., nw.DataFrame[Any]], file_path: str
 ) -> None:
     """`read_*` dispatch to the namespace's eager half of the IO contract."""
     df = read_function(file_path, backend=BACKEND)
     assert isinstance(df, nw.DataFrame)
-    assert df.to_native() == expected
+    assert df.to_native() == DATA
 
 
 @requires_plugin
@@ -333,33 +323,27 @@ def test_series_getitem_list_plugin() -> None:
 
 @requires_plugin
 def test_dataframe_filter_mask_plugin() -> None:
-    # Reaching `all_horizontal` means the mask was built by the plugin's namespace.
     df = nw.from_dict(DATA, backend=BACKEND)
-    with pytest.raises(
-        NotImplementedError,
-        match="'all_horizontal' is not implemented for: 'DictNamespace'",
-    ):
-        df.filter([True, False, True])
+    assert df.filter([True, False, True]).to_native() == {"a": [1, 2], "b": [4, 6]}
 
 
 @requires_plugin
 def test_dataframe_numpy_expr_plugin() -> None:
     np = pytest.importorskip("numpy")
-    # Reaching `_expr` means the array was turned into a Series by the plugin's namespace.
     df = nw.from_dict(DATA, backend=BACKEND)
-    with pytest.raises(
-        NotImplementedError, match="'_expr' is not implemented for: 'DictNamespace'"
-    ):
-        df.with_columns(c=np.array([7, 8, 9]))
+    result = df.with_columns(c=np.array([7, 8, 9]))
+    assert result.to_native() == {**DATA, "c": [7, 8, 9]}
 
 
 @requires_plugin
 @pytest.mark.parametrize("stable", [nw_v1, nw_v2], ids=["v1", "v2"])
-def test_stable_api_plugin(stable: Any, csv_path: str) -> None:
+def test_stable_api_plugin(stable: Any, csv_path: str, parquet_path: str) -> None:
     assert isinstance(stable.from_dict(DATA, backend=BACKEND), stable.DataFrame)
     assert isinstance(stable.new_series("a", [1], backend=BACKEND), stable.Series)
     assert isinstance(stable.read_csv(csv_path, backend=BACKEND), stable.DataFrame)
-    assert isinstance(stable.scan_csv(csv_path, backend=BACKEND), stable.LazyFrame)
+    assert isinstance(
+        stable.scan_parquet(parquet_path, backend=BACKEND), stable.LazyFrame
+    )
 
 
 @pytest.mark.parametrize(
@@ -440,17 +424,17 @@ def test_from_native_unsupported_object() -> None:
 @requires_plugin
 def test_is_into_lazyframe() -> None:
     # https://github.com/narwhals-dev/narwhals/issues/3714
-    df_native = {"a": [1, 1, 2], "b": [4, 5, 6]}
+    lf_native = nw.from_dict(DATA, backend=BACKEND).lazy().to_native()
     for dependencies in DEPENDENCIES_MODULES:
-        assert dependencies.is_into_lazyframe(df_native)
+        assert dependencies.is_into_lazyframe(lf_native)
+        assert not dependencies.is_into_dataframe(lf_native)
 
 
 @requires_plugin
 def test_is_into_dataframe() -> None:
-    # `test_plugin` converts to a LazyFrame, so `is_into_dataframe` should not match.
-    df_native = {"a": [1, 1, 2], "b": [4, 5, 6]}
     for dependencies in DEPENDENCIES_MODULES:
-        assert not dependencies.is_into_dataframe(df_native)
+        assert dependencies.is_into_dataframe(DATA)
+        assert not dependencies.is_into_lazyframe(DATA)
 
 
 @pytest.mark.parametrize(
@@ -479,16 +463,17 @@ def test_is_into_mocked_plugin(
 
 
 def test_get_native_namespace_plugin(plugin_module: ModuleType) -> None:
-    lf = nw.from_native(DATA)  # type: ignore[call-overload]
+    df = nw.from_native(DATA)  # type: ignore[call-overload]
     assert nw.get_native_namespace(DATA) is plugin_module  # type: ignore[arg-type]
-    assert nw.get_native_namespace(lf) is plugin_module
+    assert nw.get_native_namespace(df) is plugin_module
+    assert nw.get_native_namespace(df.lazy()) is plugin_module
 
 
 @requires_plugin
 def test_typing() -> None:
-    import test_plugin
+    import pizzlies
 
-    _plugin: Plugin = test_plugin
+    _plugin: Plugin = pizzlies
 
 
 def test_eager_hint_examples_exhaustive() -> None:

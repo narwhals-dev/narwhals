@@ -141,10 +141,6 @@ conflicts = [[
 ]]
 
 [manifest]
-members = [
-    "narwhals",
-    "test-plugin",
-]
 excludes = ["narwhals-dask"]
 
 [[package]]
@@ -2003,6 +1999,7 @@ local-dev = [
     { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-8-narwhals-cudf' and (extra == 'extra-8-narwhals-dask' or extra == 'extra-8-narwhals-pandas' or extra == 'group-8-narwhals-extreme-minimum-versions' or extra == 'group-8-narwhals-extreme-not-so-old-versions' or extra == 'group-8-narwhals-extreme-pretty-old-versions' or extra == 'group-8-narwhals-typing') or extra == 'extra-8-narwhals-dask' and (extra == 'extra-8-narwhals-modin' or extra == 'group-8-narwhals-extreme-minimum-versions' or extra == 'group-8-narwhals-extreme-pretty-old-versions') or extra == 'extra-8-narwhals-modin' and (extra == 'extra-8-narwhals-pandas' or extra != 'group-8-narwhals-extreme-not-so-old-versions') or (extra == 'group-8-narwhals-core' or extra == 'group-8-narwhals-core-tests' or extra == 'group-8-narwhals-dev-core') and (extra == 'group-8-narwhals-extreme-minimum-versions' or extra == 'group-8-narwhals-extreme-not-so-old-versions' or extra == 'group-8-narwhals-extreme-pretty-old-versions') or extra == 'group-8-narwhals-extreme-minimum-versions' and (extra == 'group-8-narwhals-extreme-not-so-old-versions' or extra == 'group-8-narwhals-extreme-pretty-old-versions' or extra == 'group-8-narwhals-local-dev' or extra == 'group-8-narwhals-min-pyspark-version' or extra == 'group-8-narwhals-typing') or extra == 'group-8-narwhals-extreme-not-so-old-versions' and (extra == 'group-8-narwhals-extreme-pretty-old-versions' or extra == 'group-8-narwhals-local-dev' or extra == 'group-8-narwhals-min-pyspark-version' or extra == 'group-8-narwhals-typing') or extra == 'group-8-narwhals-extreme-pretty-old-versions' and (extra == 'group-8-narwhals-local-dev' or extra == 'group-8-narwhals-min-pyspark-version' or extra == 'group-8-narwhals-typing')" },
     { name = "pandas", version = "3.0.6", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-8-narwhals-cudf' or extra == 'extra-8-narwhals-dask' and (extra == 'extra-8-narwhals-modin' or extra == 'group-8-narwhals-extreme-minimum-versions' or extra == 'group-8-narwhals-extreme-pretty-old-versions') or extra == 'extra-8-narwhals-modin' and (extra == 'extra-8-narwhals-pandas' or extra == 'group-8-narwhals-extreme-minimum-versions' or extra == 'group-8-narwhals-extreme-pretty-old-versions') or (extra == 'group-8-narwhals-core' or extra == 'group-8-narwhals-core-tests' or extra == 'group-8-narwhals-dev-core') and (extra == 'group-8-narwhals-extreme-minimum-versions' or extra == 'group-8-narwhals-extreme-not-so-old-versions' or extra == 'group-8-narwhals-extreme-pretty-old-versions') or extra == 'group-8-narwhals-extreme-minimum-versions' and (extra == 'group-8-narwhals-extreme-not-so-old-versions' or extra == 'group-8-narwhals-extreme-pretty-old-versions' or extra == 'group-8-narwhals-local-dev' or extra == 'group-8-narwhals-min-pyspark-version' or extra == 'group-8-narwhals-typing') or extra == 'group-8-narwhals-extreme-not-so-old-versions' and (extra == 'group-8-narwhals-extreme-pretty-old-versions' or extra == 'group-8-narwhals-local-dev' or extra == 'group-8-narwhals-min-pyspark-version' or extra == 'group-8-narwhals-typing') or extra == 'group-8-narwhals-extreme-pretty-old-versions' and (extra == 'group-8-narwhals-local-dev' or extra == 'group-8-narwhals-min-pyspark-version' or extra == 'group-8-narwhals-typing')" },
     { name = "pandas", version = "3.1.2", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-8-narwhals-cudf' and (extra == 'extra-8-narwhals-modin' or extra == 'group-8-narwhals-extreme-minimum-versions' or extra == 'group-8-narwhals-extreme-not-so-old-versions' or extra == 'group-8-narwhals-extreme-pretty-old-versions') or extra == 'extra-8-narwhals-dask' and (extra == 'extra-8-narwhals-modin' or extra != 'group-8-narwhals-extreme-not-so-old-versions') or extra != 'extra-8-narwhals-modin' and extra == 'group-8-narwhals-typing' or extra == 'extra-8-narwhals-modin' and (extra == 'extra-8-narwhals-pandas' or extra == 'group-8-narwhals-extreme-minimum-versions' or extra == 'group-8-narwhals-extreme-pretty-old-versions') or (extra == 'group-8-narwhals-core' or extra == 'group-8-narwhals-core-tests' or extra == 'group-8-narwhals-dev-core') and (extra == 'group-8-narwhals-extreme-minimum-versions' or extra == 'group-8-narwhals-extreme-not-so-old-versions' or extra == 'group-8-narwhals-extreme-pretty-old-versions') or extra == 'group-8-narwhals-extreme-minimum-versions' and (extra == 'group-8-narwhals-extreme-not-so-old-versions' or extra == 'group-8-narwhals-extreme-pretty-old-versions' or extra == 'group-8-narwhals-local-dev' or extra == 'group-8-narwhals-min-pyspark-version') or extra == 'group-8-narwhals-extreme-not-so-old-versions' and (extra == 'group-8-narwhals-extreme-pretty-old-versions' or extra == 'group-8-narwhals-local-dev' or extra == 'group-8-narwhals-min-pyspark-version' or extra == 'group-8-narwhals-typing') or extra == 'group-8-narwhals-extreme-pretty-old-versions' and (extra == 'group-8-narwhals-local-dev' or extra == 'group-8-narwhals-min-pyspark-version') or extra == 'extra-8-narwhals-pandas' and extra != 'group-8-narwhals-extreme-minimum-versions' and extra != 'group-8-narwhals-extreme-not-so-old-versions' and extra != 'group-8-narwhals-extreme-pretty-old-versions' or extra != 'extra-8-narwhals-cudf' and extra != 'extra-8-narwhals-modin' and extra != 'group-8-narwhals-extreme-minimum-versions' and extra != 'group-8-narwhals-extreme-not-so-old-versions' and extra != 'group-8-narwhals-extreme-pretty-old-versions'" },
+    { name = "pizzlies" },
     { name = "prek" },
     { name = "pytest" },
     { name = "pytest-cov" },
@@ -2010,7 +2007,6 @@ local-dev = [
     { name = "pytest-randomly" },
     { name = "pytest-xdist" },
     { name = "ruff" },
-    { name = "test-plugin" },
     { name = "zensical" },
 ]
 min-pyspark-version = [
@@ -2030,7 +2026,7 @@ min-pyspark-version = [
     { name = "pytest-xdist" },
 ]
 plugins = [
-    { name = "test-plugin" },
+    { name = "pizzlies" },
 ]
 sklearn = [
     { name = "scikit-learn", version = "1.1.3", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'group-8-narwhals-extreme-minimum-versions' or extra == 'group-8-narwhals-extreme-pretty-old-versions' or extra == 'extra-8-narwhals-cudf' and (extra == 'extra-8-narwhals-dask' or extra == 'extra-8-narwhals-modin' or extra == 'extra-8-narwhals-pandas' or extra == 'group-8-narwhals-extreme-not-so-old-versions' or extra == 'group-8-narwhals-typing') or extra == 'extra-8-narwhals-dask' and extra == 'extra-8-narwhals-modin' or extra == 'extra-8-narwhals-modin' and extra == 'extra-8-narwhals-pandas' or (extra == 'group-8-narwhals-core' or extra == 'group-8-narwhals-core-tests' or extra == 'group-8-narwhals-dev-core') and extra == 'group-8-narwhals-extreme-not-so-old-versions' or extra == 'group-8-narwhals-extreme-not-so-old-versions' and (extra == 'group-8-narwhals-local-dev' or extra == 'group-8-narwhals-min-pyspark-version' or extra == 'group-8-narwhals-typing')" },
@@ -2054,12 +2050,12 @@ typing = [
     { name = "narwhals", extra = ["duckdb", "ibis", "polars", "pyarrow", "sql", "sqlframe"], marker = "extra == 'group-8-narwhals-typing' or extra == 'extra-8-narwhals-cudf' and (extra == 'extra-8-narwhals-dask' or extra == 'extra-8-narwhals-modin' or extra == 'extra-8-narwhals-pandas' or extra == 'group-8-narwhals-extreme-minimum-versions' or extra == 'group-8-narwhals-extreme-not-so-old-versions' or extra == 'group-8-narwhals-extreme-pretty-old-versions') or extra == 'extra-8-narwhals-dask' and (extra == 'extra-8-narwhals-modin' or extra == 'group-8-narwhals-extreme-minimum-versions' or extra == 'group-8-narwhals-extreme-pretty-old-versions') or extra == 'extra-8-narwhals-modin' and (extra == 'extra-8-narwhals-pandas' or extra == 'group-8-narwhals-extreme-minimum-versions' or extra == 'group-8-narwhals-extreme-pretty-old-versions') or (extra == 'group-8-narwhals-core' or extra == 'group-8-narwhals-core-tests' or extra == 'group-8-narwhals-dev-core') and (extra == 'group-8-narwhals-extreme-minimum-versions' or extra == 'group-8-narwhals-extreme-not-so-old-versions' or extra == 'group-8-narwhals-extreme-pretty-old-versions') or extra == 'group-8-narwhals-extreme-minimum-versions' and (extra == 'group-8-narwhals-extreme-not-so-old-versions' or extra == 'group-8-narwhals-extreme-pretty-old-versions' or extra == 'group-8-narwhals-local-dev' or extra == 'group-8-narwhals-min-pyspark-version') or extra == 'group-8-narwhals-extreme-not-so-old-versions' and (extra == 'group-8-narwhals-extreme-pretty-old-versions' or extra == 'group-8-narwhals-local-dev' or extra == 'group-8-narwhals-min-pyspark-version') or extra == 'group-8-narwhals-extreme-pretty-old-versions' and (extra == 'group-8-narwhals-local-dev' or extra == 'group-8-narwhals-min-pyspark-version')" },
     { name = "narwhals", extra = ["pandas"], marker = "extra == 'extra-8-narwhals-cudf' and (extra == 'extra-8-narwhals-dask' or extra == 'extra-8-narwhals-modin' or extra == 'extra-8-narwhals-pandas' or extra == 'group-8-narwhals-extreme-minimum-versions' or extra == 'group-8-narwhals-extreme-not-so-old-versions' or extra == 'group-8-narwhals-extreme-pretty-old-versions' or extra == 'group-8-narwhals-typing') or extra == 'extra-8-narwhals-dask' and (extra == 'extra-8-narwhals-modin' or extra == 'group-8-narwhals-extreme-minimum-versions' or extra == 'group-8-narwhals-extreme-pretty-old-versions') or extra == 'extra-8-narwhals-modin' and (extra == 'extra-8-narwhals-pandas' or extra == 'group-8-narwhals-extreme-minimum-versions' or extra == 'group-8-narwhals-extreme-pretty-old-versions') or extra == 'extra-8-narwhals-pandas' and extra == 'group-8-narwhals-typing' or (extra == 'group-8-narwhals-core' or extra == 'group-8-narwhals-core-tests' or extra == 'group-8-narwhals-dev-core') and (extra == 'group-8-narwhals-extreme-minimum-versions' or extra == 'group-8-narwhals-extreme-not-so-old-versions' or extra == 'group-8-narwhals-extreme-pretty-old-versions') or extra == 'group-8-narwhals-extreme-minimum-versions' and (extra == 'group-8-narwhals-extreme-not-so-old-versions' or extra == 'group-8-narwhals-extreme-pretty-old-versions' or extra == 'group-8-narwhals-local-dev' or extra == 'group-8-narwhals-min-pyspark-version' or extra == 'group-8-narwhals-typing') or extra == 'group-8-narwhals-extreme-not-so-old-versions' and (extra == 'group-8-narwhals-extreme-pretty-old-versions' or extra == 'group-8-narwhals-local-dev' or extra == 'group-8-narwhals-min-pyspark-version' or extra == 'group-8-narwhals-typing') or extra == 'group-8-narwhals-extreme-pretty-old-versions' and (extra == 'group-8-narwhals-local-dev' or extra == 'group-8-narwhals-min-pyspark-version' or extra == 'group-8-narwhals-typing')" },
     { name = "pandas-stubs" },
+    { name = "pizzlies" },
     { name = "pyarrow-stubs", version = "20.0.0.20260819", source = { registry = "https://pypi.org/simple" } },
     { name = "pyrefly" },
     { name = "pyright" },
     { name = "pytest" },
     { name = "rich" },
-    { name = "test-plugin" },
     { name = "typing-extensions" },
 ]
 
@@ -2213,6 +2209,7 @@ local-dev = [
     { name = "narwhals", extras = ["duckdb", "pyarrow", "polars", "sql", "sqlframe"] },
     { name = "packaging", specifier = ">=21.3" },
     { name = "pandas", specifier = ">=1.5.0" },
+    { name = "pizzlies", editable = "packages/pizzlies" },
     { name = "prek" },
     { name = "pytest", specifier = ">=9.0.3" },
     { name = "pytest-cov" },
@@ -2220,7 +2217,6 @@ local-dev = [
     { name = "pytest-randomly" },
     { name = "pytest-xdist" },
     { name = "ruff" },
-    { name = "test-plugin", editable = "packages/test-plugin" },
     { name = "zensical", specifier = ">=0.1.0" },
 ]
 min-pyspark-version = [
@@ -2237,7 +2233,7 @@ min-pyspark-version = [
     { name = "pytest-randomly" },
     { name = "pytest-xdist" },
 ]
-plugins = [{ name = "test-plugin", editable = "packages/test-plugin" }]
+plugins = [{ name = "pizzlies", editable = "packages/pizzlies" }]
 sklearn = [{ name = "scikit-learn" }]
 tests = [
     { name = "covdefaults" },
@@ -2254,12 +2250,12 @@ typing = [
     { name = "mypy" },
     { name = "narwhals", extras = ["dask", "duckdb", "ibis", "pandas", "polars", "pyarrow", "sql", "sqlframe"] },
     { name = "pandas-stubs", specifier = ">=2.3.0.250703" },
+    { name = "pizzlies", editable = "packages/pizzlies" },
     { name = "pyarrow-stubs", specifier = ">=19.2" },
     { name = "pyrefly" },
     { name = "pyright" },
     { name = "pytest", specifier = ">=9.0.3" },
     { name = "rich", specifier = ">=12.4.4" },
-    { name = "test-plugin", editable = "packages/test-plugin" },
     { name = "typing-extensions", specifier = ">=4.15.0" },
 ]
 
@@ -3239,6 +3235,38 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/5a/82/42f767fc1c1143d6fd36efb827202a2d997a375e160a71eb2888a925aac1/pathspec-1.1.1.tar.gz", hash = "sha256:17db5ecd524104a120e173814c90367a96a98d07c45b2e10c2f3919fff91bf5a", size = 135180, upload-time = "2026-04-27T01:46:08.907Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/f1/d9/7fb5aa316bc299258e68c73ba3bddbc499654a07f151cba08f6153988714/pathspec-1.1.1-py3-none-any.whl", hash = "sha256:a00ce642f577bf7f473932318056212bc4f8bfdf53128c78bbd5af0b9b20b189", size = 57328, upload-time = "2026-04-27T01:46:07.06Z" },
+]
+
+[[package]]
+name = "pizzlies"
+version = "0.2.0"
+source = { editable = "packages/pizzlies" }
+dependencies = [
+    { name = "narwhals" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "backports-zstd", marker = "python_full_version < '3.14' and extra == 'zstd'" },
+    { name = "narwhals", editable = "." },
+]
+provides-extras = ["zstd"]
+
+[package.metadata.requires-dev]
+tests = [
+    { name = "backports-zstd", marker = "python_full_version < '3.14'" },
+    { name = "covdefaults" },
+    { name = "hypothesis", specifier = ">=6.0.0" },
+    { name = "numpy" },
+    { name = "packaging", specifier = ">=21.3" },
+    { name = "pandas" },
+    { name = "polars" },
+    { name = "pyarrow" },
+    { name = "pytest", specifier = ">=9.0.3" },
+    { name = "pytest-cov" },
+    { name = "pytest-env" },
+    { name = "pytest-randomly" },
+    { name = "pytest-xdist" },
 ]
 
 [[package]]
@@ -4750,11 +4778,6 @@ sdist = { url = "https://files.pythonhosted.org/packages/7e/e0/361c764ea58cc1a75
 wheels = [
     { url = "https://files.pythonhosted.org/packages/df/ff/2fee788e82e75be8f210c65c5d103bf44c880e3769c884652a4cd911b8ba/sqlparse-0.6.1-py3-none-any.whl", hash = "sha256:3be5a72d04c873d690d7c6dedd33d6fae2ef82759881ceec02fc2efd0cba564f", size = 51200, upload-time = "2026-11-01T18:06:47.434Z" },
 ]
-
-[[package]]
-name = "test-plugin"
-version = "0.1.0"
-source = { editable = "packages/test-plugin" }
 
 [[package]]
 name = "threadpoolctl"

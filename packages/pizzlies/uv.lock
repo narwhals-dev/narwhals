@@ -502,6 +502,7 @@ local-dev = [
     { name = "narwhals", extras = ["duckdb", "pyarrow", "polars", "sql", "sqlframe"] },
     { name = "packaging", specifier = ">=21.3" },
     { name = "pandas", specifier = ">=1.5.0" },
+    { name = "pizzlies", editable = "." },
     { name = "prek" },
     { name = "pytest", specifier = ">=9.0.3" },
     { name = "pytest-cov" },
@@ -509,7 +510,6 @@ local-dev = [
     { name = "pytest-randomly" },
     { name = "pytest-xdist" },
     { name = "ruff" },
-    { name = "test-plugin", editable = "../test-plugin" },
     { name = "zensical", specifier = ">=0.1.0" },
 ]
 min-pyspark-version = [
@@ -526,7 +526,7 @@ min-pyspark-version = [
     { name = "pytest-randomly" },
     { name = "pytest-xdist" },
 ]
-plugins = [{ name = "test-plugin", editable = "../test-plugin" }]
+plugins = [{ name = "pizzlies", editable = "." }]
 sklearn = [{ name = "scikit-learn" }]
 tests = [
     { name = "covdefaults" },
@@ -543,12 +543,12 @@ typing = [
     { name = "mypy" },
     { name = "narwhals", extras = ["dask", "duckdb", "ibis", "pandas", "polars", "pyarrow", "sql", "sqlframe"] },
     { name = "pandas-stubs", specifier = ">=2.3.0.250703" },
+    { name = "pizzlies", editable = "." },
     { name = "pyarrow-stubs", specifier = ">=19.2" },
     { name = "pyrefly" },
     { name = "pyright" },
     { name = "pytest", specifier = ">=9.0.3" },
     { name = "rich", specifier = ">=12.4.4" },
-    { name = "test-plugin", editable = "../test-plugin" },
     { name = "typing-extensions", specifier = ">=4.15.0" },
 ]
 
