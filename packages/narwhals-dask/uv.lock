@@ -6,10 +6,10 @@ resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'emscripten'",
     "python_full_version >= '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform == 'win32'",
-    "python_full_version < '3.12' and sys_platform == 'win32'",
     "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform == 'emscripten'",
-    "python_full_version < '3.12' and sys_platform == 'emscripten'",
     "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version < '3.12' and sys_platform == 'win32'",
+    "python_full_version < '3.12' and sys_platform == 'emscripten'",
     "python_full_version < '3.12' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 
@@ -358,7 +358,7 @@ wheels = [
 
 [[package]]
 name = "narwhals"
-version = "2.30.0"
+version = "2.31.0"
 source = { editable = "../../" }
 
 [package.metadata]
@@ -511,6 +511,7 @@ local-dev = [
     { name = "narwhals", extras = ["duckdb", "pyarrow", "polars", "sql", "sqlframe"] },
     { name = "packaging", specifier = ">=21.3" },
     { name = "pandas", specifier = ">=1.5.0" },
+    { name = "pizzlies", editable = "../pizzlies" },
     { name = "prek" },
     { name = "pytest", specifier = ">=9.0.3" },
     { name = "pytest-cov" },
@@ -518,7 +519,6 @@ local-dev = [
     { name = "pytest-randomly" },
     { name = "pytest-xdist" },
     { name = "ruff" },
-    { name = "test-plugin", editable = "../test-plugin" },
     { name = "zensical", specifier = ">=0.1.0" },
 ]
 min-pyspark-version = [
@@ -535,7 +535,7 @@ min-pyspark-version = [
     { name = "pytest-randomly" },
     { name = "pytest-xdist" },
 ]
-plugins = [{ name = "test-plugin", editable = "../test-plugin" }]
+plugins = [{ name = "pizzlies", editable = "../pizzlies" }]
 sklearn = [{ name = "scikit-learn" }]
 tests = [
     { name = "covdefaults" },
@@ -552,12 +552,12 @@ typing = [
     { name = "mypy" },
     { name = "narwhals", extras = ["dask", "duckdb", "ibis", "pandas", "polars", "pyarrow", "sql", "sqlframe"] },
     { name = "pandas-stubs", specifier = ">=2.3.0.250703" },
+    { name = "pizzlies", editable = "../pizzlies" },
     { name = "pyarrow-stubs", specifier = ">=19.2" },
     { name = "pyrefly" },
     { name = "pyright" },
     { name = "pytest", specifier = ">=9.0.3" },
     { name = "rich", specifier = ">=12.4.4" },
-    { name = "test-plugin", editable = "../test-plugin" },
     { name = "typing-extensions", specifier = ">=4.15.0" },
 ]
 

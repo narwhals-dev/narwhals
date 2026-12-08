@@ -16,6 +16,9 @@ if TYPE_CHECKING:
 
 OWN_API = {
     "BACKEND",
+    "NATIVE_PACKAGE",
+    "__narwhals_namespace__",
+    "is_native",
     "from_arrow",
     "from_dict",
     "from_dicts",

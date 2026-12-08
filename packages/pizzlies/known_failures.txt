@@ -1,5 +1,4 @@
 tests/dependencies/is_into_dataframe_test.py::test_is_into_dataframe[dict]
-tests/dependencies/is_into_dataframe_test.py::test_is_into_dataframe_other
 tests/dependencies/is_into_lazyframe_test.py::test_is_into_lazyframe[dict]
 tests/dependencies/is_into_series_test.py::test_is_into_series[dict]
 tests/dtypes/dtypes_test.py::test_2d_array[dict[lazy]]
