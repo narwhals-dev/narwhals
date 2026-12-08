@@ -67,12 +67,14 @@ def _var_or_std(ddof: int, *, sqrt: bool) -> dd.Aggregation:
     # can round a constant group's variance below zero, giving NaN.
     def chunk(s: PandasSeriesGroupBy) -> tuple[pd.Series[Any], ...]:
         n = s.count()
-        return n, s.mean(), s.var(ddof=0) * n
+        return n, s.mean(), s.var(ddof=0) * n, s.min(), s.max()
 
     def agg(
         n_by: PandasSeriesGroupBy,
         mean_by: PandasSeriesGroupBy,
         m2_by: PandasSeriesGroupBy,
+        min_by: PandasSeriesGroupBy,
+        max_by: PandasSeriesGroupBy,
     ) -> tuple[pd.Series[Any], ...]:
         # Chan et al.: a sum of squares minus the squared sum cancels when the values are far
         # from zero, so each part's mean and centred sum of squares are combined instead.
@@ -83,12 +85,19 @@ def _var_or_std(ddof: int, *, sqrt: bool) -> dd.Aggregation:
         mean_total = (n * mean).where(has_rows, 0).groupby(**by).sum() / n_total
         deviation = (mean - mean_total.reindex(n.index).to_numpy()).where(has_rows, 0)
         m2_total = (m2.where(has_rows, 0) + n * deviation * deviation).groupby(**by).sum()
-        return n_total, mean_total, m2_total
+        return n_total, mean_total, m2_total, min_by.min(), max_by.max()
 
     def finalize(
-        n: pd.Series[Any], _mean: pd.Series[Any], m2: pd.Series[Any]
+        n: pd.Series[Any],
+        _mean: pd.Series[Any],
+        m2: pd.Series[Any],
+        low: pd.Series[Any],
+        high: pd.Series[Any],
     ) -> pd.Series[Any]:
-        result = (m2.clip(lower=0) / (n - ddof)).where(n > ddof)
+        # The parts' means can round apart even when every value is equal, so a group
+        # whose values are all equal is set to zero rather than trusted to come out as it.
+        m2 = m2.clip(lower=0).where(low != high, 0)
+        result = (m2 / (n - ddof)).where(n > ddof)
         return result**0.5 if sqrt else result
 
     name = f"{'std' if sqrt else 'var'}_ddof{ddof}"
