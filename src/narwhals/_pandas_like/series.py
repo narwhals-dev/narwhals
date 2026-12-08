@@ -828,28 +828,33 @@ class PandasLikeSeries(EagerSeries[Any]):
         else:
             default_native = align_and_extract_native(self, default)[1]
 
-        if return_dtype is not None and not self._implementation.is_cudf():
-            # Nullable dtypes keep ints exact next to the nulls `where` may bring in
-            # (cuDF's own dtypes hold nulls).
-            new_series = namespace.Series(new, name=self.name, dtype=object)
-            new_series = new_series.convert_dtypes()
-        else:
-            new_series = namespace.Series(new, name=self.name)
+        # Take values from new_series, using index or 0 (will be masked for unmatched)
+        positions = self._array_funcs.where(was_matched, idxs, 0)
+
+        def take_and_fill(new_series: pd.Series[Any]) -> pd.Series[Any]:
+            result = new_series.iloc[positions]
+            result.index = native.index
+            return result.where(was_matched, default_native)
+
+        new_series = namespace.Series(new, name=self.name)
+        if return_dtype is None:
             if dtype_backend is not None:
                 new_series = new_series.convert_dtypes(dtype_backend=dtype_backend)
+            return self._with_native(take_and_fill(new_series))
 
-        # Take values from new_series, using index or 0 (will be masked for unmatched)
-        native_result = new_series.iloc[self._array_funcs.where(was_matched, idxs, 0)]
-        native_result.index = native.index
-        if return_dtype is None:
-            return self._with_native(native_result.where(was_matched, default_native))
-        try:
-            native_result = native_result.where(was_matched, default_native)
-        except (TypeError, ValueError):
-            # Nullable dtypes reject mixed values, like ints with a string `default`.
-            native_result = native_result.astype(object).where(
-                was_matched, default_native
-            )
+        # NumPy turns ints into inexact floats next to nulls (and 10 into "10.0" for
+        # String): when nulls come in, use nullable dtypes, which keep them exact.
+        keep_ints = not return_dtype.is_float() and not self._implementation.is_cudf()
+        native_result = (
+            None if keep_ints and default_native is None else take_and_fill(new_series)
+        )
+        if native_result is None or (keep_ints and native_result.dtype.kind == "f"):
+            new_series = namespace.Series(new, name=self.name, dtype=object)
+            try:
+                native_result = take_and_fill(new_series.convert_dtypes())
+            except (TypeError, ValueError):
+                # They reject mixed values, like ints with a float `default`.
+                native_result = take_and_fill(new_series)
         # Cast after `take` and `where`, so only the values in use must fit.
         return self._with_native(self._cast_in_use(native_result, return_dtype))
 
