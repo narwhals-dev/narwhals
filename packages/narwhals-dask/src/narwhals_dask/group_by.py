@@ -66,17 +66,29 @@ def _var_or_std(ddof: int, *, sqrt: bool) -> dd.Aggregation:
     # Dask's `GroupBy.var` gives `inf` instead of null when N < ddof, and `GroupBy.std`
     # can round a constant group's variance below zero, giving NaN.
     def chunk(s: PandasSeriesGroupBy) -> tuple[pd.Series[Any], ...]:
-        n, mean = s.count(), s.mean()
-        return n, mean * n, (s.var(ddof=0) + mean * mean) * n
+        n = s.count()
+        return n, s.mean(), s.var(ddof=0) * n
 
-    def agg(*chunks: PandasSeriesGroupBy) -> tuple[pd.Series[Any], ...]:
-        return tuple(c.sum() for c in chunks)
+    def agg(
+        n_by: PandasSeriesGroupBy,
+        mean_by: PandasSeriesGroupBy,
+        m2_by: PandasSeriesGroupBy,
+    ) -> tuple[pd.Series[Any], ...]:
+        # Chan et al.: a sum of squares minus the squared sum cancels when the values are far
+        # from zero, so each part's mean and centred sum of squares are combined instead.
+        n, mean, m2 = n_by.obj, mean_by.obj, m2_by.obj
+        by = {"level": list(range(n.index.nlevels)), "dropna": False, "observed": True}
+        has_rows = n > 0
+        n_total = n.groupby(**by).sum()
+        mean_total = (n * mean).where(has_rows, 0).groupby(**by).sum() / n_total
+        deviation = (mean - mean_total.reindex(n.index).to_numpy()).where(has_rows, 0)
+        m2_total = (m2.where(has_rows, 0) + n * deviation * deviation).groupby(**by).sum()
+        return n_total, mean_total, m2_total
 
     def finalize(
-        n: pd.Series[Any], total: pd.Series[Any], sum_squares: pd.Series[Any]
+        n: pd.Series[Any], _mean: pd.Series[Any], m2: pd.Series[Any]
     ) -> pd.Series[Any]:
-        m2 = (sum_squares - total * total / n).clip(lower=0)
-        result = (m2 / (n - ddof)).where(n > ddof)
+        result = (m2.clip(lower=0) / (n - ddof)).where(n > ddof)
         return result**0.5 if sqrt else result
 
     name = f"{'std' if sqrt else 'var'}_ddof{ddof}"

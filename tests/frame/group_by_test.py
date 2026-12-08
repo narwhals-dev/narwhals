@@ -202,6 +202,16 @@ def test_group_by_depth_1_std_var(constructor: Constructor, attr: str, ddof: int
     assert_equal_data(result, expected)
 
 
+@pytest.mark.parametrize(("attr", "expected"), [("var", 0.5), ("std", 0.5**0.5)])
+def test_group_by_std_var_far_from_zero(
+    constructor: Constructor, attr: str, expected: float
+) -> None:
+    data = {"a": [1, 1, 2, 2], "b": [1e8, 1e8 + 1, 1e8, 1e8 + 1]}
+    expr = getattr(nw.col("b"), attr)()
+    result = nw.from_native(constructor(data)).group_by("a").agg(expr).sort("a")
+    assert_equal_data(result, {"a": [1, 2], "b": [expected, expected]})
+
+
 def test_group_by_median(constructor: Constructor) -> None:
     data = {"a": [1, 1, 1, 2, 2, 2], "b": [5, 4, 6, 7, 3, 2]}
     result = (
