@@ -154,16 +154,19 @@ def test_approx_quantile_over(
         request.applymarker(pytest.mark.xfail(reason="needs narwhals-dask"))
     if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
         pytest.skip(reason="`over` requires DuckDB 1.3.0")
-    df = nw.from_native(
-        constructor({"i": [0, 1, 2], "g": [1, 1, 2], "a": [2.0, 2.0, 4.0]})
-    ).lazy()
+    data = {"i": [0, 1, 2, 3], "g": [1, 1, 1, 2], "a": [1.0, 2.0, 3.0, 4.0]}
+    df = nw.from_native(constructor(data)).lazy()
     result = (
-        df.with_columns(nw.col("a").approx_quantile(0.5).over("g").alias("q"))
-        .select("i", "q")
+        df.with_columns(
+            lo=nw.col("a").approx_quantile(0.0).over("g"),
+            hi=nw.col("a").approx_quantile(1.0).over("g"),
+        )
+        .select("i", "lo", "hi")
         .sort("i")
         .collect()
     )
-    assert_equal_data(result, {"i": [0, 1, 2], "q": [2.0, 2.0, 4.0]})
+    expected = {"i": [0, 1, 2, 3], "lo": [1.0, 1.0, 1.0, 4.0], "hi": [3.0, 3.0, 3.0, 4.0]}
+    assert_equal_data(result, expected)
 
 
 def test_approx_quantile_dask_multiple_partitions_raises(
