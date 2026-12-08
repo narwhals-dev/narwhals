@@ -1536,9 +1536,9 @@ class Expr:
         Note:
             - pandas-like backends and Polars before 2.0 compute the exact quantile with
                 linear interpolation. Ibis before 9.4 uses its exact quantile.
-            - Outside of `over`, Dask supports a single partition only, as in
-                `Expr.quantile`: its approximate method is very inaccurate across
-                partitions.
+            - Dask needs `narwhals-dask`. Outside of `over`, it supports a single
+                partition only, as in `Expr.quantile`: its approximate method is very
+                inaccurate across partitions.
             - The result dtype follows the backend: for integer input, Polars returns
                 integers and pandas returns floats, for example.
             - Polars counts NaN as a value, whereas pandas and PyArrow ignore it.
