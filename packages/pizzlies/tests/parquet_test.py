@@ -42,8 +42,11 @@ from pizzlies._plugin.parquet import (
     _ListShape,
     _read_column_chunk,
     _read_data_page_v2,
+    _read_levels,
     _read_parquet,
     _Schema,
+    _unpack_bits,
+    _unpack_bits_by_tables,
     read_parquet,
 )
 
@@ -944,3 +947,36 @@ def test_struct_leaves_disagree_on_nulls() -> None:
     assert _column_values(shape, {0: null, 1: null}, 1) == [None]
     with pytest.raises(ValueError, match="may be corrupt"):
         _column_values(shape, {0: null, 1: _LeafData([2], None, [5], 2)}, 1)
+
+
+def _bit_pack(values: list[int], bit_width: int) -> bytes:
+    """`values` bit-packed little-endian, as in groups of `_decode_rle_bitpacked`."""
+    packed = sum(value << (i * bit_width) for i, value in enumerate(values))
+    return packed.to_bytes(len(values) * bit_width // 8, "little")
+
+
+@pytest.mark.parametrize("bit_width", range(1, 65))
+def test_unpack_bits(bit_width: int) -> None:
+    rng = random.Random(bit_width)  # noqa: S311
+    for n_groups in (0, 1, 3, 100):
+        values = [rng.getrandbits(bit_width) for _ in range(8 * n_groups)]
+        # The extremes, where a value's bits reach into the last byte it touches.
+        values[:2] = [0, 2**bit_width - 1][: len(values)]
+        data = _bit_pack(values, bit_width)
+        assert _unpack_bits(data, bit_width) == values
+        assert _unpack_bits_by_tables(data, bit_width) == values
+
+
+def test_bit_packed_level_above_maximum() -> None:
+    # One bit-packed group of 8 two-bit levels, for a maximum of 2: 3 fits the bits.
+    def levels(values: list[int], count: int) -> list[int]:
+        buf = b"\x03" + _bit_pack(values, 2)
+        return _read_levels(buf, 0, len(buf), 2, count)
+
+    assert levels([0, 1, 2, 2, 1, 0, 2, 1], 8) == [0, 1, 2, 2, 1, 0, 2, 1]
+    # Values past `count` pad the group, and aren't checked.
+    assert levels([1, 2, 0, 3, 3, 3, 3, 3], 3) == [1, 2, 0]
+    with pytest.raises(ValueError, match="may be corrupt"):
+        levels([1, 2, 0, 3, 0, 0, 0, 0], 8)
+    # An empty RLE run's value isn't a level.
+    assert _read_levels(b"\x00\x07\x06\x01", 0, 4, 1, 3) == [1, 1, 1]
