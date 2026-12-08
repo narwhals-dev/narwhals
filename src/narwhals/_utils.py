@@ -1561,7 +1561,7 @@ def native_repr(compliant: Any) -> str:
 def generate_repr(header: str, native_repr: str) -> str:
     try:
         terminal_width = os.get_terminal_size().columns
-    except OSError:
+    except (AttributeError, OSError):  # Emscripten/Pyodide has no `os.get_terminal_size`
         terminal_width = int(os.getenv("COLUMNS", 80))  # noqa: PLW1508
     native_lines = native_repr.expandtabs().splitlines()
     max_native_width = max((len(line) for line in native_lines), default=0)
