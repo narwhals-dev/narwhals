@@ -313,6 +313,7 @@ BUILTIN_DASK_FROZEN = (
             [True, False],
         ),
         ({"a": [1, 2]}, {1: True}, 0, nw.Boolean, [True, False]),
+        ({"a": [1, 2]}, {1: 10}, None, nw.String, ["10", None]),
     ],
 )
 def test_replace_strict_return_dtype(

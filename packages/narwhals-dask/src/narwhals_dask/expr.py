@@ -746,7 +746,6 @@ class DaskExpr(CompliantExpr["DaskLazyFrame", "dx.Series"]):  # pyright: ignore[
                         .convert_dtypes(dtype_backend="numpy_nullable")
                         .dtype
                     )
-                if return_dtype.is_integer() or return_dtype.is_boolean():
                     cast = (
                         _cast_int_strict
                         if return_dtype.is_integer()
