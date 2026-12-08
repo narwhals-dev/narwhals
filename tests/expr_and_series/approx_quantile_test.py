@@ -84,16 +84,13 @@ def test_approx_quantile_keeps_datetime(
     if any(x in str(constructor) for x in ("pyarrow_table", "ibis", "modin_pyarrow")):
         reason = "no approximate quantile for datetimes"
         request.applymarker(pytest.mark.xfail(reason=reason))
-    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("2"):
+    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.36"):
         request.applymarker(pytest.mark.xfail(reason="exact quantile returns null"))
-    if "pyspark" in str(constructor) and "sqlframe" not in str(constructor):
-        reason = "`percentile_approx` returns a time zone aware datetime"
-        request.applymarker(pytest.mark.xfail(reason=reason))
     if "dask_lazy_p2" in str(constructor):
         request.applymarker(pytest.mark.xfail(reason="single partition only"))
     values = [datetime(2020, 1, 1), datetime(2021, 1, 1), datetime(2022, 1, 1)]
-    df = nw.from_native(constructor({"a": values})).lazy()
-    result = df.select(nw.col("a").approx_quantile(0.5)).collect()
+    df = nw.from_native(constructor({"a": values}))
+    result = df.select(nw.col("a").approx_quantile(0.5))
     assert_equal_data(result, {"a": [values[1]]})
 
 
