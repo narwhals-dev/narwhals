@@ -136,8 +136,8 @@ def test_approx_quantile_group_by_key_named_like_native_output(
 ) -> None:
     if "dask" in str(constructor):
         request.applymarker(pytest.mark.xfail(reason="no group-by quantile in Dask"))
-    data = {"a_tdigest": [1, 1, 2], "a": [2.0, 2.0, 4.0]}
-    df = nw.from_native(constructor(data)).lazy()
+    data_with_clash = {"a_tdigest": [1, 1, 2], "a": [2.0, 2.0, 4.0]}
+    df = nw.from_native(constructor(data_with_clash)).lazy()
     result = (
         df.group_by("a_tdigest")
         .agg(nw.col("a").approx_quantile(0.5))
