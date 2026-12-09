@@ -16,12 +16,15 @@ if TYPE_CHECKING:
 
 class SparkLikeExprStringNamespace(SQLExprStringNamespace["SparkLikeExpr"]):
     def split(self, by: str) -> SparkLikeExpr:
-        if self.compliant._implementation.is_sqlframe() and _sqlframe_dialect() in {
+        # SQLFrame uses literal SPLIT for BigQuery and Snowflake.
+        impl = self.compliant._implementation
+        literal_split = impl.is_sqlframe() and _sqlframe_dialect() in {
             "bigquery",
             "snowflake",
-        }:
-            return super().split(by)
-        return super().split(re.escape(by))
+        }
+        if not literal_split:
+            by = re.escape(by)
+        return super().split(by)
 
     def _strip_chars(self, characters: str, *, start: bool) -> SparkLikeExpr:
         escaped = re.escape(characters)

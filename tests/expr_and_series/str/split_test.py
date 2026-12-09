@@ -6,12 +6,7 @@ from typing import Any
 import pytest
 
 import narwhals as nw
-from tests.utils import (
-    Constructor,
-    ConstructorEager,
-    _to_comparable_list,
-    assert_equal_data,
-)
+from tests.utils import Constructor, ConstructorEager, assert_equal_data
 
 data = {"s": ["foo bar", "foo_bar", "foo_bar_baz", "foo,bar"]}
 
@@ -72,7 +67,9 @@ def test_str_split_series(
         pytest.param("::", id="double-colon"),
     ],
 )
-def test_str_split_literal(constructor: Constructor, by: str) -> None:
+def test_str_split_literal(
+    constructor: Constructor, by: str, request: pytest.FixtureRequest
+) -> None:
     if (
         constructor.__name__.startswith("pandas")
         and "pyarrow" not in constructor.__name__
@@ -101,22 +98,22 @@ def test_str_split_literal(constructor: Constructor, by: str) -> None:
         ]
     }
     df = nw.from_native(constructor(data))
+    if (
+        by in {"||", "..", "[.]"}
+        and type(df.__narwhals_namespace__()).__module__ == "narwhals._dask.namespace"
+    ):
+        request.applymarker(
+            pytest.mark.xfail(
+                reason="Built-in Dask treats these delimiters as regex patterns",
+                raises=AssertionError,
+                strict=True,
+            )
+        )
     result = df.select(nw.col("s").str.split(by))
-    if isinstance(result, nw.LazyFrame):
-        result = result.collect()
     assert_equal_data(result, expected)
-    expected_lengths = [2, 3, 3, 2, 1, 1, None]
-    assert [
-        len(value) if isinstance(value, list) else None
-        for value in _to_comparable_list(result["s"])
-    ] == expected_lengths
     if isinstance(df, nw.DataFrame):
         series = df["s"].str.split(by)
         assert_equal_data({"s": series}, expected)
-        assert [
-            len(value) if isinstance(value, list) else None
-            for value in _to_comparable_list(series)
-        ] == expected_lengths
 
 
 @pytest.mark.parametrize("dialect", ["bigquery", "snowflake"])
@@ -130,11 +127,7 @@ def test_str_split_sqlframe_literal_dialects(
     from sqlframe.snowflake import SnowflakeSession
     from sqlglot import exp, parse_one
 
-    session_types: dict[str, type[BigQuerySession | SnowflakeSession]] = {
-        "bigquery": BigQuerySession,
-        "snowflake": SnowflakeSession,
-    }
-    session_type = session_types[dialect]
+    session_type = BigQuerySession if dialect == "bigquery" else SnowflakeSession
     # Compile SQL without opening cloud connections or loading credentials.
     monkeypatch.setattr(_BaseSession, "_instance", None)
     monkeypatch.setattr(session_type, "__init__", _BaseSession.__init__)

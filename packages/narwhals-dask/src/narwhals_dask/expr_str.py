@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, cast
 
 import dask.dataframe as dd
@@ -92,7 +93,9 @@ class DaskExprStringNamespace(ExprNamespace["DaskExpr"], StringNamespace["DaskEx
         )
 
     def split(self, by: str) -> DaskExpr:
-        return self.compliant._with_callable(lambda expr: expr.str.split(pat=by))
+        # Pandas already treats single-character patterns as literal.
+        pat = by if len(by) == 1 else re.escape(by)
+        return self.compliant._with_callable(lambda expr: expr.str.split(pat=pat))
 
     def to_datetime(self, format: str | None) -> DaskExpr:
         return self.compliant._with_callable(
