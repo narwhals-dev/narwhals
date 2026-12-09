@@ -200,15 +200,27 @@ def test_ser_is_in_collection(
     assert_equal_data(result, expected)
 
 
-@pytest.mark.parametrize("nw_stable", [nw_v1, nw_v2], ids=["v1", "v2"])
-def test_stable_is_in_iterator_unchanged(
-    constructor_eager: ConstructorEager, nw_stable: Any, request: pytest.FixtureRequest
+def test_stable_v1_is_in_iterator_unchanged(
+    constructor_eager: ConstructorEager, request: pytest.FixtureRequest
 ) -> None:
-    # The stable namespaces keep passing iterators through to the backend.
+    # The stable namespaces keep accepting (and passing through) iterators.
     if "polars" in str(constructor_eager):
         reason = "Polars can't create a literal from an iterator"
         request.applymarker(pytest.mark.xfail(reason=reason, raises=TypeError))
-    df = nw_stable.from_native(constructor_eager(data), eager_only=True)
+    df = nw_v1.from_native(constructor_eager(data), eager_only=True)
     expected = {"a": [False, True, False, True]}
-    assert_equal_data(df.select(nw_stable.col("a").is_in(iter((4, 5)))), expected)
+    assert_equal_data(df.select(nw_v1.col("a").is_in(iter((4, 5)))), expected)
+    assert_equal_data({"a": df["a"].is_in(x for x in (4, 5))}, expected)
+
+
+def test_stable_v2_is_in_iterator_unchanged(
+    constructor_eager: ConstructorEager, request: pytest.FixtureRequest
+) -> None:
+    # The stable namespaces keep accepting (and passing through) iterators.
+    if "polars" in str(constructor_eager):
+        reason = "Polars can't create a literal from an iterator"
+        request.applymarker(pytest.mark.xfail(reason=reason, raises=TypeError))
+    df = nw_v2.from_native(constructor_eager(data), eager_only=True)
+    expected = {"a": [False, True, False, True]}
+    assert_equal_data(df.select(nw_v2.col("a").is_in(iter((4, 5)))), expected)
     assert_equal_data({"a": df["a"].is_in(x for x in (4, 5))}, expected)

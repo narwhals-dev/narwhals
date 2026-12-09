@@ -351,6 +351,9 @@ class Series(NwSeries[IntoSeriesT]):
             )
         )
 
+    def is_in(self, other: Any) -> Self:
+        return super().is_in(other)
+
     # Too unstable to consider including here.
     hist: Any = not_implemented()
     bin_intervals: Any = not_implemented()
@@ -387,6 +390,10 @@ class Expr(NwExpr):
     def last(self) -> Self:  # type: ignore[override]
         """Get the last value."""
         return self._append_node(ExprNode(ExprKind.ORDERABLE_AGGREGATION, "last"))
+
+    def is_in(self, other: Any) -> Self:
+        """Check if elements of this expression are present in the other iterable."""
+        return super().is_in(other)
 
 
 class Selector(NwSelector, Expr):
