@@ -2448,6 +2448,22 @@ def to_pyarrow_table(tbl: pa.Table | pa.RecordBatchReader) -> pa.Table:
     return tbl
 
 
+def validate_is_in_other(other: Any, version: Version, /) -> None:
+    """Reject a one-shot iterator passed to `is_in`, without consuming it.
+
+    Backends disagree on iterators (Polars raises, the others consume them), and an
+    expression holding one would be empty the second time it is evaluated.
+    The stable namespaces keep passing them through, see `docs/backcompat.md`.
+    """
+    if version is Version.MAIN and isinstance(other, Iterator):
+        msg = (
+            "`is_in` doesn't accept an iterator (such as a generator), as it can only "
+            f"be consumed once. Got: {type(other).__name__}.\n\n"
+            "Hint: pass a collection instead, e.g. `list(other)`."
+        )
+        raise TypeError(msg)
+
+
 def validate_str_non_negative(name: str, arg_name: str, value: int, /) -> None:
     """Reject a negative width/length for a `str` method that backends disagree on.
 

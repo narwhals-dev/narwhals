@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal, cast, overload
 
 from narwhals._expression_parsing import ExprKind, ExprNode
@@ -23,6 +23,7 @@ from narwhals._utils import (
     supports_arrow_c_array,
     supports_arrow_c_stream,
     unstable,
+    validate_is_in_other,
 )
 from narwhals.dependencies import (
     _is_pyarrow_array,
@@ -1126,11 +1127,12 @@ class Series(Generic[IntoSeriesT]):
         """
         return self._compliant_series.last()
 
-    def is_in(self, other: Any) -> Self:
-        """Check if the elements of this Series are in the other sequence.
+    def is_in(self, other: Collection[Any]) -> Self:
+        """Check if the elements of this Series are in the other collection.
 
         Arguments:
-            other: Sequence of primitive type.
+            other: Collection of values, such as a list, tuple, set or Series.
+                One-shot iterators (e.g. generators) raise a `TypeError`.
 
         Warning:
             Backends disagree on how to compare values against a Series of a
@@ -1157,6 +1159,7 @@ class Series(Generic[IntoSeriesT]):
               ]
             ]
         """
+        validate_is_in_other(other, self._version)
         return self._with_compliant(
             self._compliant_series.is_in(to_native(other, pass_through=True))
         )

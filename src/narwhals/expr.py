@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from copy import deepcopy
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -14,6 +14,7 @@ from narwhals._utils import (
     ensure_type,
     flatten,
     unstable,
+    validate_is_in_other,
 )
 from narwhals.dtypes import _validate_dtype
 from narwhals.exceptions import ComputeError, InvalidOperationError
@@ -1010,11 +1011,12 @@ class Expr:
         )
         return self._append_node(node)
 
-    def is_in(self, other: Any) -> Self:
-        """Check if elements of this expression are present in the other iterable.
+    def is_in(self, other: Collection[Any]) -> Self:
+        """Check if elements of this expression are present in the other collection.
 
         Arguments:
-            other: iterable
+            other: Collection of values, such as a list, tuple, set or Series.
+                One-shot iterators (e.g. generators) raise a `TypeError`.
 
         Notes:
             Null values are preserved, unless `self` is backed by a non-nullable pandas Series
@@ -1045,6 +1047,7 @@ class Expr:
             |   3  10  False   |
             └──────────────────┘
         """
+        validate_is_in_other(other, self._version)
         if isinstance(other, Iterable) and not isinstance(other, (str, bytes)):
             return self._append_node(
                 ExprNode(

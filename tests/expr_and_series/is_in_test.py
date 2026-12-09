@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from packaging.version import Version as PkgVersion
 
 import narwhals as nw
+import narwhals.stable.v1 as nw_v1
+import narwhals.stable.v2 as nw_v2
 from tests.conftest import (
     dask_lazy_p1_constructor,
     dask_lazy_p2_constructor,
@@ -14,6 +16,9 @@ from tests.conftest import (
     pandas_constructor,
 )
 from tests.utils import POLARS_VERSION, Constructor, ConstructorEager, assert_equal_data
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Collection, Iterator
 
 data = {"a": [1, 4, 2, 5]}
 
@@ -143,3 +148,67 @@ def test_is_in_incompatible_dtype(
     expected = {"a": [True, False, False, False]}
 
     assert_equal_data(result, expected)
+
+
+ITERATORS: list[Callable[[], Iterator[int]]] = [
+    lambda: (x for x in (4, 5)),
+    lambda: iter((4, 5)),
+]
+COLLECTIONS: list[Collection[int]] = [(4, 5), {4, 5}, frozenset({4, 5}), range(4, 6)]
+ITERATOR_MSG = "`is_in` doesn't accept an iterator"
+
+
+@pytest.mark.parametrize("make_other", ITERATORS, ids=["generator", "iter_tuple"])
+def test_expr_is_in_iterator_raises(
+    constructor: Constructor, make_other: Callable[[], Iterator[int]]
+) -> None:
+    # https://github.com/narwhals-dev/narwhals/issues/3195
+    df = nw.from_native(constructor(data))
+    other = make_other()
+    with pytest.raises(TypeError, match=ITERATOR_MSG):
+        df.select(nw.col("a").is_in(other))  # type: ignore[arg-type]
+    assert list(other) == [4, 5]
+
+
+@pytest.mark.parametrize("make_other", ITERATORS, ids=["generator", "iter_tuple"])
+def test_ser_is_in_iterator_raises(
+    constructor_eager: ConstructorEager, make_other: Callable[[], Iterator[int]]
+) -> None:
+    # https://github.com/narwhals-dev/narwhals/issues/3195
+    ser = nw.from_native(constructor_eager(data), eager_only=True)["a"]
+    other = make_other()
+    with pytest.raises(TypeError, match=ITERATOR_MSG):
+        ser.is_in(other)  # type: ignore[arg-type]
+    assert list(other) == [4, 5]
+
+
+@pytest.mark.parametrize("other", COLLECTIONS, ids=["tuple", "set", "frozenset", "range"])
+def test_expr_is_in_collection(constructor: Constructor, other: Collection[int]) -> None:
+    df = nw.from_native(constructor(data))
+    result = df.select(nw.col("a").is_in(other))
+    expected = {"a": [False, True, False, True]}
+    assert_equal_data(result, expected)
+
+
+@pytest.mark.parametrize("other", COLLECTIONS, ids=["tuple", "set", "frozenset", "range"])
+def test_ser_is_in_collection(
+    constructor_eager: ConstructorEager, other: Collection[int]
+) -> None:
+    ser = nw.from_native(constructor_eager(data), eager_only=True)["a"]
+    result = {"a": ser.is_in(other)}
+    expected = {"a": [False, True, False, True]}
+    assert_equal_data(result, expected)
+
+
+@pytest.mark.parametrize("nw_stable", [nw_v1, nw_v2], ids=["v1", "v2"])
+def test_stable_is_in_iterator_unchanged(
+    constructor_eager: ConstructorEager, nw_stable: Any, request: pytest.FixtureRequest
+) -> None:
+    # The stable namespaces keep passing iterators through to the backend.
+    if "polars" in str(constructor_eager):
+        reason = "Polars can't create a literal from an iterator"
+        request.applymarker(pytest.mark.xfail(reason=reason, raises=TypeError))
+    df = nw_stable.from_native(constructor_eager(data), eager_only=True)
+    expected = {"a": [False, True, False, True]}
+    assert_equal_data(df.select(nw_stable.col("a").is_in(iter((4, 5)))), expected)
+    assert_equal_data({"a": df["a"].is_in(x for x in (4, 5))}, expected)
