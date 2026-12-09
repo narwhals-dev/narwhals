@@ -2156,8 +2156,9 @@ class Series(Generic[IntoSeriesT]):
 
         Null values are ignored. If there are no non-null elements, the result is null.
 
-        Approximate quantiles trade accuracy for speed and memory use, so results
-        can differ between backends and between runs.
+        Approximate quantiles trade accuracy for lower memory use, so results can
+        differ between backends and between runs. On in-memory backends they are
+        not necessarily faster than `quantile`.
 
         Arguments:
             quantile: Quantile between 0.0 and 1.0.
