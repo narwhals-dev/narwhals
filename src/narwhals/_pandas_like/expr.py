@@ -12,8 +12,7 @@ from narwhals._utils import generate_temporary_column_name
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-
-    from typing_extensions import Self
+    from typing import Self
 
     from narwhals._compliant.typing import (
         AliasNames,

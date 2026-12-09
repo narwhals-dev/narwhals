@@ -7,6 +7,7 @@ import ibis
 
 from narwhals._ibis.expr_dt import IbisExprDateTimeNamespace
 from narwhals._ibis.expr_list import IbisExprListNamespace
+from narwhals._ibis.expr_map import IbisExprMapNamespace
 from narwhals._ibis.expr_str import IbisExprStringNamespace
 from narwhals._ibis.expr_struct import IbisExprStructNamespace
 from narwhals._ibis.utils import (
@@ -31,9 +32,9 @@ from narwhals._utils import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
+    from typing import Self
 
     import ibis.expr.types as ir
-    from typing_extensions import Self
 
     from narwhals._compliant import WindowInputs
     from narwhals._compliant.typing import (
@@ -227,6 +228,11 @@ class IbisExpr(SQLExpr["IbisLazyFrame", "ir.Value"]):
     def _alias_native(cls, expr: ExprT, name: str, /) -> ExprT:
         return expr.name(name)
 
+    def __xor__(self, other: Self) -> Self:
+        # The generic `(a | b) & ~(a & b)` fallback is compiled by Ibis without
+        # parentheses for integers, so use its native `^`.
+        return self._with_binary(lambda expr, other: expr.__xor__(other), other)
+
     def __invert__(self) -> Self:
         invert = cast("Callable[..., ir.Value]", operator.invert)
         return self._with_callable(invert)
@@ -417,6 +423,10 @@ class IbisExpr(SQLExpr["IbisLazyFrame", "ir.Value"]):
     @property
     def list(self) -> IbisExprListNamespace:
         return IbisExprListNamespace(self)
+
+    @property
+    def map(self) -> IbisExprMapNamespace:
+        return IbisExprMapNamespace(self)
 
     @property
     def struct(self) -> IbisExprStructNamespace:

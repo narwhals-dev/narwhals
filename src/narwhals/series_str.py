@@ -348,12 +348,11 @@ class SeriesStringNamespace(Generic[SeriesT]):
         r"""Take the last n elements of each string.
 
         Arguments:
-            n: Number of elements to take. Negative indexing is supported (see note (1.))
+            n: Number of elements to take. A negative `n` takes all but the first
+                `abs(n)` characters, so `n=-3` drops the first three.
 
         Notes:
-            1. When the `n` input is negative, `tail` returns characters starting from the n-th from the beginning of
-            the string. For example, if `n = -3`, then all characters except the first three are returned.
-            2. If the length of the string has fewer than `n` characters, the full string is returned.
+            If the string has fewer than `n` characters, the full string is returned.
 
         Examples:
             >>> import pyarrow as pa
@@ -371,7 +370,9 @@ class SeriesStringNamespace(Generic[SeriesT]):
             ]
         """
         return self._narwhals_series._with_compliant(
-            self._narwhals_series._compliant_series.str.slice(offset=-n, length=None)
+            self._narwhals_series._compliant_series.str.slice(
+                offset=-n, length=0 if n == 0 else None
+            )
         )
 
     def to_uppercase(self) -> SeriesT:

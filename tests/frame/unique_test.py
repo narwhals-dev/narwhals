@@ -7,7 +7,13 @@ from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 from narwhals.exceptions import ColumnNotFoundError, InvalidOperationError
-from tests.utils import DUCKDB_VERSION, Constructor, ConstructorEager, assert_equal_data
+from tests.utils import (
+    DUCKDB_VERSION,
+    POLARS_VERSION,
+    Constructor,
+    ConstructorEager,
+    assert_equal_data,
+)
 
 data = {"a": [1, 3, 2], "b": [4, 4, 6], "z": [7.0, 8.0, 9.0]}
 
@@ -137,6 +143,32 @@ def test_unique_full_subset(
     assert_equal_data(result, expected)
 
 
+@pytest.mark.parametrize(
+    ("k", "expected"),
+    [
+        ([None, 1.0, 1.0, 2.0], {"i": [0, 3], "k": [None, 2.0]}),
+        ([None, None, 1.0, 2.0], {"i": [2, 3], "k": [1.0, 2.0]}),
+    ],
+)
+def test_unique_keep_none_null_keys(
+    constructor: Constructor,
+    k: list[float | None],
+    expected: dict[str, list[float | None]],
+    request: pytest.FixtureRequest,
+) -> None:
+    if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
+        pytest.skip()
+    df = nw.from_native(constructor({"i": [0, 1, 2, 3], "k": k}))
+    if (
+        type(df._compliant_frame).__module__.startswith("narwhals._dask")
+        and None in expected["k"]
+    ):
+        # Built-in Dask is frozen: this is fixed in the `narwhals-dask` plugin only.
+        request.applymarker(pytest.mark.xfail)
+    result = df.unique(["k"], keep="none").sort("i")
+    assert_equal_data(result, expected)
+
+
 def test_unique_invalid_keep(constructor: Constructor) -> None:
     with pytest.raises(ValueError, match=r"(Got|got): cabbage"):
         nw.from_native(constructor(data)).unique(keep="cabbage")  # type: ignore[arg-type]
@@ -155,6 +187,30 @@ def test_unique_none(constructor: Constructor) -> None:
     if not isinstance(df, nw.LazyFrame):
         result = df.unique(maintain_order=True)
         assert_equal_data(result, data)
+
+
+@pytest.mark.parametrize(
+    ("keep", "expected"),
+    [("first", {"g": ["a", "b"], "x": [1, 2]}), ("last", {"g": ["b", "a"], "x": [2, 3]})],
+)
+def test_unique_maintain_order_4156(
+    constructor_eager: ConstructorEager,
+    keep: Literal["first", "last"],
+    expected: dict[str, list[object]],
+) -> None:
+    # https://github.com/narwhals-dev/narwhals/issues/4156
+    data = {"g": ["a", "b", "a"], "x": [1, 2, 3]}
+    df = nw.from_native(constructor_eager(data))
+    result = df.unique("g", keep=keep, maintain_order=True)
+    assert_equal_data(result, expected)
+
+
+def test_unique_maintain_order_no_columns(constructor_eager: ConstructorEager) -> None:
+    if "polars" in str(constructor_eager) and POLARS_VERSION < PkgVersion("0.20.26"):
+        reason = "Polars raises on `unique` of a zero-column frame before 0.20.26."
+        pytest.skip(reason=reason)
+    df = nw.from_native(constructor_eager({}))
+    assert df.unique(maintain_order=True).shape == (0, 0)
 
 
 def test_unique_3069(constructor: Constructor) -> None:

@@ -29,9 +29,9 @@ from narwhals.exceptions import InvalidOperationError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
+    from typing import Self
 
     import dask.dataframe.dask_expr as dx
-    from typing_extensions import Self
 
     from narwhals._compliant.typing import (
         AliasNames,
@@ -97,6 +97,7 @@ class DaskExpr(
     __le__ = simple_binary("__le__")
     __and__ = simple_binary("__and__")
     __or__ = simple_binary("__or__")
+    __xor__ = simple_binary("__xor__")
     __rsub__ = trivial_binary_right(lambda x, y: x - y)
     __rtruediv__ = trivial_binary_right(lambda x, y: x / y)
     __rpow__ = trivial_binary_right(lambda x, y: x**y)
@@ -744,9 +745,11 @@ class DaskExpr(
             use="lf.filter(nw.col('b') > 0).select('a')",
         )
     )
+    bin_intervals = not_implemented()
     first = not_implemented()
     rank = not_implemented()
     last = not_implemented()
 
     # namespaces
+    map: Any = not_implemented()
     struct: Any = not_implemented()

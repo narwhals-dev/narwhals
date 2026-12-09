@@ -11,17 +11,26 @@ from narwhals._utils import (
     Version,
     _Implementation,
     _resolve_sample_size,
+    _validate_bin_intervals,
     _validate_rolling_arguments,
     eager_namespace,
     ensure_type,
     generate_repr,
     is_compliant_series,
     is_index_selector,
+    native_repr,
     qualified_type_name,
+    supports_arrow_c_array,
     supports_arrow_c_stream,
     unstable,
 )
-from narwhals.dependencies import is_numpy_array, is_numpy_array_1d, is_numpy_scalar
+from narwhals.dependencies import (
+    _is_pyarrow_array,
+    _is_pyarrow_chunked_array,
+    is_numpy_array,
+    is_numpy_array_1d,
+    is_numpy_scalar,
+)
 from narwhals.dtypes import _validate_dtype, _validate_into_dtype
 from narwhals.exceptions import ComputeError, InvalidOperationError
 from narwhals.expr import Expr
@@ -29,6 +38,7 @@ from narwhals.functions import col
 from narwhals.series_cat import SeriesCatNamespace
 from narwhals.series_dt import SeriesDateTimeNamespace
 from narwhals.series_list import SeriesListNamespace
+from narwhals.series_map import SeriesMapNamespace
 from narwhals.series_str import SeriesStringNamespace
 from narwhals.series_struct import SeriesStructNamespace
 from narwhals.translate import to_native
@@ -36,14 +46,14 @@ from narwhals.typing import IntoSeriesT
 
 if TYPE_CHECKING:
     from types import ModuleType
-    from typing import NoReturn
+    from typing import NoReturn, Self
 
     import pandas as pd
     import polars as pl
     import pyarrow as pa
-    from typing_extensions import Self
 
     from narwhals._compliant import CompliantSeries
+    from narwhals._translate import IntoArrowSeries
     from narwhals._typing import EagerAllowed, IntoBackend, NoDefault, PluginName
     from narwhals.dataframe import DataFrame, MultiIndexSelector
     from narwhals.dtypes import DType
@@ -170,6 +180,65 @@ class Series(Generic[IntoSeriesT]):
         compliant = ns._series.from_numpy(values, context=ns).alias(name)
         if dtype:
             return cls(compliant.cast(dtype), level="full")
+        return cls(compliant, level="full")
+
+    @classmethod
+    def from_arrow(
+        cls,
+        name: str,
+        values: IntoArrowSeries,
+        *,
+        backend: IntoBackend[EagerAllowed | PluginName],
+    ) -> Series[Any]:
+        """Construct a Series from an object which supports the PyCapsule Interface.
+
+        Arguments:
+            name: Name of resulting Series.
+            values: A `pyarrow.Array` or `pyarrow.ChunkedArray`, or an object which
+                implements `__arrow_c_array__` (requires `pyarrow>=14`) or
+                `__arrow_c_stream__` (requires `pyarrow>=16`). A table-like object
+                (e.g. `pyarrow.Table`) becomes a single Struct Series.
+            backend: specifies which eager backend instantiate to.
+
+                `backend` can be specified in various ways
+
+                - As `Implementation.<BACKEND>` with `BACKEND` being `PANDAS`, `PYARROW`,
+                    `POLARS`, `MODIN` or `CUDF`.
+                - As a string: `"pandas"`, `"pyarrow"`, `"polars"`, `"modin"` or `"cudf"`.
+                - Directly as a module `pandas`, `pyarrow`, `polars`, `modin` or `cudf`.
+
+        Examples:
+            >>> import pyarrow as pa
+            >>> import polars as pl
+            >>> import narwhals as nw
+            >>>
+            >>> arr = pa.array([5, 6, 7])
+            >>> nw.Series.from_arrow("arr", arr, backend="polars")
+            ┌───────────────────┐
+            |  Narwhals Series  |
+            |-------------------|
+            |shape: (3,)        |
+            |Series: 'arr' [i64]|
+            |[                  |
+            |        5          |
+            |        6          |
+            |        7          |
+            |]                  |
+            └───────────────────┘
+        """
+        # NOTE: Native pyarrow arrays only gained the PyCapsule methods in `pyarrow>=14`
+        if not (
+            _is_pyarrow_chunked_array(values)
+            or _is_pyarrow_array(values)
+            or supports_arrow_c_stream(values)
+            or supports_arrow_c_array(values)
+        ):
+            msg = f"Given object of type {qualified_type_name(values)!r} does not support PyCapsule interface"
+            raise TypeError(msg)
+        ns = eager_namespace(
+            backend, version=cls._version, function_name="Series.from_arrow"
+        )
+        compliant = ns._series.from_arrow(values, context=ns).alias(name)
         return cls(compliant, level="full")
 
     @classmethod
@@ -344,15 +413,41 @@ class Series(Generic[IntoSeriesT]):
         try:
             pa_version = Implementation.PYARROW._backend_version()
         except ModuleNotFoundError as exc:
-            msg = f"'pyarrow>=16.0.0' is required for `Series.__arrow_c_stream__` for object of type {type(native_series)}"
+            msg = f"'pyarrow>=16.0.0' is required for `Series.__arrow_c_stream__` for object of type {qualified_type_name(native_series)!r}"
             raise ModuleNotFoundError(msg) from exc
         if pa_version < (16, 0):  # pragma: no cover
-            msg = f"'pyarrow>=16.0.0' is required for `Series.__arrow_c_stream__` for object of type {type(native_series)}"
+            msg = f"'pyarrow>=16.0.0' is required for `Series.__arrow_c_stream__` for object of type {qualified_type_name(native_series)!r}"
             raise ModuleNotFoundError(msg)
         from narwhals._arrow.utils import chunked_array
 
         ca = chunked_array(self.to_arrow())
         return ca.__arrow_c_stream__(requested_schema=requested_schema)
+
+    def __arrow_c_array__(
+        self, requested_schema: object | None = None
+    ) -> tuple[object, object]:
+        """Export a Series as a single array via the Arrow PyCapsule Interface.
+
+        Narwhals doesn't implement anything itself here: it calls `to_arrow` and then
+        defers to PyArrow's implementation.
+
+        See [PyCapsule Interface](https://arrow.apache.org/docs/dev/format/CDataInterface/PyCapsuleInterface.html)
+        for more.
+
+        Note:
+            `pyarrow>=14` is required.
+        """
+        try:
+            pa_version: tuple[int, ...] = Implementation.PYARROW._backend_version()
+        except ModuleNotFoundError:
+            pa_version = ()
+        if pa_version < (14, 0):
+            msg = f"'pyarrow>=14.0.0' is required for `Series.__arrow_c_array__` for object of type {qualified_type_name(self._compliant_series.native)!r}"
+            raise ModuleNotFoundError(msg)
+        result: tuple[object, object] = self.to_arrow().__arrow_c_array__(
+            requested_schema=requested_schema
+        )
+        return result
 
     def to_native(self) -> IntoSeriesT:
         """Convert Narwhals series to native series.
@@ -485,7 +580,7 @@ class Series(Generic[IntoSeriesT]):
         return function(self, *args, **kwargs)
 
     def __repr__(self) -> str:  # pragma: no cover
-        return generate_repr("Narwhals Series", self.to_native().__repr__())
+        return generate_repr("Narwhals Series", native_repr(self._compliant_series))
 
     def __len__(self) -> int:
         return len(self._compliant_series)
@@ -939,6 +1034,53 @@ class Series(Generic[IntoSeriesT]):
             self._compliant_series.clip(
                 lower_bound=self._extract_native(lower_bound),
                 upper_bound=self._extract_native(upper_bound),
+            )
+        )
+
+    @unstable
+    def bin_intervals(
+        self,
+        intervals: Sequence[float],
+        *,
+        labels: Sequence[str] | Literal[False],
+        right_closed: bool = False,
+    ) -> Self:
+        """Assign each integer or floating-point value to a bin.
+
+        Warning:
+            This functionality is considered **unstable**. It may be changed at any point
+            without it being considered a breaking change.
+
+        Arguments:
+            intervals: Strictly increasing, finite breakpoints. Pass `[]` for a single bin.
+            labels: One unique string per bin, or `False` for zero-based `UInt32` indices.
+            right_closed: Use right-closed bins `(a, b]` instead of left-closed `[a, b)`.
+
+        Notes:
+            - Labelled output is `Categorical` on PyArrow and `Enum` elsewhere.
+            - Nulls stay null and NaN goes in the last bin. NumPy-backed pandas treats
+              NaN as null, so `labels=False` returns `Float64` when a value is missing.
+            - The Polars backend requires Polars 0.20.8 or newer. It compares breakpoints
+              as `Float64`, so binning can lose precision beyond `2**53` in magnitude.
+
+        Examples:
+            >>> import pandas as pd
+            >>> import narwhals as nw
+            >>>
+            >>> s_native = pd.Series([0, 1, 2, 3])
+            >>> nw.from_native(s_native, series_only=True).bin_intervals(
+            ...     [1, 2], labels=False
+            ... ).to_native()
+            0    0
+            1    1
+            2    2
+            3    2
+            dtype: uint32
+        """
+        intervals, labels = _validate_bin_intervals(intervals, labels)
+        return self._with_compliant(
+            self._compliant_series.bin_intervals(
+                intervals, labels=labels, right_closed=right_closed
             )
         )
 
@@ -1787,6 +1929,16 @@ class Series(Generic[IntoSeriesT]):
     def __ror__(self, other: Any) -> Self:
         return self._with_compliant(
             self._compliant_series.__ror__(self._extract_native(other))
+        )
+
+    def __xor__(self, other: Any) -> Self:
+        return self._with_compliant(
+            self._compliant_series.__xor__(self._extract_native(other))
+        )
+
+    def __rxor__(self, other: Any) -> Self:
+        return self._with_compliant(
+            self._compliant_series.__rxor__(self._extract_native(other))
         )
 
     # unary
@@ -2751,14 +2903,19 @@ class Series(Generic[IntoSeriesT]):
     ) -> DataFrame[Any]:
         """Bin values into buckets and count their occurrences.
 
+        Null and NaN values are not counted.
+
         Warning:
             This functionality is considered **unstable**. It may be changed at any point
             without it being considered a breaking change.
 
         Arguments:
-            bins: A monotonically increasing sequence of values.
-            bin_count: If no bins provided, this will be used to determine the distance of the bins.
-            include_breakpoint: Include a column that shows the intervals as categories.
+            bins: A monotonically increasing sequence of bin edges.
+            bin_count: Number of equal-width bins spanning the data, used when `bins`
+                is not given. If every value is null or NaN, the bins span [0, 1].
+                Defaults to 10.
+            include_breakpoint: Include a `breakpoint` column with the upper edge of
+                each bin.
 
         Examples:
             >>> import pandas as pd
@@ -3005,6 +3162,10 @@ class Series(Generic[IntoSeriesT]):
     @property
     def list(self) -> SeriesListNamespace[Self]:
         return SeriesListNamespace(self)
+
+    @property
+    def map(self) -> SeriesMapNamespace[Self]:
+        return SeriesMapNamespace(self)
 
     @property
     def struct(self) -> SeriesStructNamespace[Self]:

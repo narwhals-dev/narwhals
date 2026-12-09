@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from operator import methodcaller
 from typing import Any
 
 import pytest
@@ -7,7 +8,12 @@ from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 import narwhals.selectors as ncs
-from narwhals.exceptions import ColumnNotFoundError, InvalidIntoExprError, NarwhalsError
+from narwhals.exceptions import (
+    ColumnNotFoundError,
+    InvalidIntoExprError,
+    InvalidOperationError,
+    NarwhalsError,
+)
 from tests.utils import (
     DASK_VERSION,
     DUCKDB_VERSION,
@@ -48,6 +54,38 @@ def test_empty_select(constructor_eager: ConstructorEager) -> None:
 def test_select_selector_matching_nothing(constructor_eager: ConstructorEager) -> None:
     df = nw.from_native(constructor_eager({"a": [1, 2, 3]}), eager_only=True)
     assert df.select(ncs.string()).shape == (0, 0)
+
+
+@pytest.mark.parametrize(
+    ("expr", "is_aggregation"),
+    [
+        (ncs.string(), False),
+        (ncs.string().str.len_chars(), False),
+        (ncs.string().count(), True),
+    ],
+)
+def test_select_matching_nothing_lazy(
+    constructor: Constructor,
+    expr: nw.Expr,
+    request: pytest.FixtureRequest,
+    *,
+    is_aggregation: bool,
+) -> None:
+    df = nw.from_native(constructor({"a": [1, 2, 3]})).lazy()
+    if is_aggregation and type(df._compliant_frame).__module__.startswith(
+        "narwhals._dask"
+    ):
+        request.applymarker(
+            pytest.mark.xfail(
+                reason="Fixed in the narwhals-dask plugin only, the built-in backend is frozen",
+                raises=ValueError,
+            )
+        )
+    if any(x in str(constructor) for x in ("duckdb", "sqlframe", "ibis")):
+        with pytest.raises(InvalidOperationError, match="zero columns"):
+            df.select(expr)
+    else:
+        assert df.select(expr).collect_schema().names() == []
 
 
 def test_non_string_select() -> None:
@@ -156,6 +194,24 @@ def test_missing_columns(
         maybe_collect(df.select(nw.col("fdfa")))
     with pytest.raises(ColumnNotFoundError, match=msg):
         maybe_collect(df.select(nw.col("fdfa").sum()))
+
+
+@pytest.mark.parametrize(
+    "expr",
+    [nw.col("missing").abs(), nw.col("missing") == 5, nw.col("missing") + nw.col("a")],
+)
+def test_missing_column_traceback_has_no_methodcaller(
+    constructor_eager: ConstructorEager, expr: nw.Expr
+) -> None:
+    # The GC freeing an `operator.methodcaller` from a reference cycle, such as this
+    # traceback's frames, crashes Pyodide without cpython#156762's fix.
+    df = nw.from_native(constructor_eager({"a": [1, 2]}), eager_only=True)
+    with pytest.raises(ColumnNotFoundError) as excinfo:
+        df.select(expr)
+    tb = excinfo.value.__traceback__
+    while tb is not None:
+        assert not any(isinstance(v, methodcaller) for v in tb.tb_frame.f_locals.values())
+        tb = tb.tb_next
 
 
 def test_left_to_right_broadcasting(constructor: Constructor) -> None:

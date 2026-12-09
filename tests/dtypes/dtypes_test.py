@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import enum
+import re
+import sys
 from contextlib import AbstractContextManager, nullcontext as does_not_warn
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Literal
 
 import pytest
@@ -27,7 +29,7 @@ if TYPE_CHECKING:
 
 
 @pytest.mark.parametrize("time_unit", ["us", "ns", "ms"])
-@pytest.mark.parametrize("time_zone", ["Europe/Rome", timezone.utc, None])
+@pytest.mark.parametrize("time_zone", ["Europe/Rome", UTC, None])
 def test_datetime_valid(
     time_unit: Literal["us", "ns", "ms"], time_zone: str | timezone | None
 ) -> None:
@@ -98,6 +100,31 @@ def test_array_valid() -> None:
 
     with pytest.raises(TypeError, match="invalid input for shape"):
         nw.Array(nw.Int64(), shape="invalid_type")  # type: ignore[arg-type]
+
+
+def test_map_valid() -> None:
+    dtype = nw.Map(nw.Int64, nw.String)
+    assert dtype == nw.Map(nw.Int64, nw.String)
+    assert dtype == nw.Map
+    assert dtype != nw.Map(nw.Int64, nw.Int64)
+    assert dtype != nw.Duration
+    assert repr(dtype) == "Map(Int64, String)"
+    assert_equal_hash(dtype, nw.Map(nw.Int64, nw.String))
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "match"),
+    [
+        (nw.Object, nw.Int64, "`Object` is not allowed as a `Map` key dtype."),
+        (nw.Object(), nw.Int64, "`Object` is not allowed as a `Map` key dtype."),
+        (nw.List, nw.Int64, "'nw.List' is not valid in this context."),
+        (nw.String, nw.Struct, "'nw.Struct' is not valid in this context."),
+        ("str", nw.Int64, "Expected Narwhals dtype, got: 'str'."),
+    ],
+)
+def test_map_invalid(key: Any, value: Any, match: str) -> None:
+    with pytest.raises(TypeError, match=re.escape(match)):
+        nw.Map(key, value)
 
 
 def test_struct_valid() -> None:
@@ -190,6 +217,10 @@ def test_array_inner_recursive() -> None:
         dtype = dtype.inner
 
 
+@pytest.mark.skipif(
+    sys.platform == "emscripten",
+    reason="Pyodide can overflow the WebAssembly stack before `RecursionError` (pyodide#5959)",
+)
 def test_array_inner_recursive_repr() -> None:
     dtype_1 = nw.Array(nw.Int64, 2)
     dtype_2 = nw.Array(dtype_1, 1)
@@ -232,12 +263,8 @@ def test_second_time_unit() -> None:
     PANDAS_VERSION >= PkgVersion("3"),
     reason="pandas 3.0+ disallows this kind of inplace modification",
 )
-@pytest.mark.skipif(
-    PANDAS_VERSION < PkgVersion("1.4"),
-    reason="pandas pre 1.4 doesn't change the type on inplace modification",
-)
 @pytest.mark.filterwarnings("ignore:Setting an item of incompatible")
-def test_pandas_inplace_modification_1267() -> None:
+def test_pandas_inplace_modification_1267() -> None:  # pragma: no cover
     pytest.importorskip("pandas")
     import pandas as pd
 
@@ -273,6 +300,38 @@ def test_pandas_fixed_offset_1302() -> None:
         assert result == nw.Datetime("ns", "+01:00")
     else:  # pragma: no cover
         pass
+
+
+@pytest.mark.parametrize(
+    ("native_dtype", "expected"),
+    [
+        ("datetime64[ns, Etc/GMT+5]", nw.Datetime("ns", "Etc/GMT+5")),
+        ("datetime64[us, Etc/GMT-14]", nw.Datetime("us", "Etc/GMT-14")),
+        (
+            "datetime64[ms, America/Argentina/Buenos_Aires]",
+            nw.Datetime("ms", "America/Argentina/Buenos_Aires"),
+        ),
+        (
+            "datetime64[s, America/Port-au-Prince]",
+            nw.Datetime("s", "America/Port-au-Prince"),
+        ),
+        ("datetime64[ns, EST5EDT]", nw.Datetime("ns", "EST5EDT")),
+        ("datetime64[ns, UTC-05:30]", nw.Datetime("ns", "UTC-05:30")),
+        (
+            "datetime64[ns, pytz.FixedOffset(-60)]",
+            nw.Datetime("ns", "pytz.FixedOffset(-60)"),
+        ),
+    ],
+)
+def test_pandas_datetime_time_zone_names_4220(
+    native_dtype: str, expected: nw.Datetime
+) -> None:
+    pytest.importorskip("pandas")
+    from narwhals._pandas_like.utils import native_to_narwhals_dtype
+    from narwhals._utils import Implementation, Version
+
+    result = native_to_narwhals_dtype(native_dtype, Version.MAIN, Implementation.PANDAS)
+    assert result == expected
 
 
 def test_unhashable_categorical_dtype_4089() -> None:
@@ -318,7 +377,8 @@ def test_huge_int() -> None:
     else:  # pragma: no cover
         pass
 
-    rel = duckdb.sql("""
+    conn = duckdb.connect()
+    rel = conn.sql("""
         select cast(a as int128) as a
         from df
                      """)
@@ -327,7 +387,7 @@ def test_huge_int() -> None:
         result = nw.from_native(rel).schema
     assert result["a"] == nw.Int128
 
-    rel = duckdb.sql("""
+    rel = conn.sql("""
         select cast(a as uint128) as a
         from df
                      """)
@@ -373,8 +433,6 @@ def test_float16_pandas(source_dtype: str, expected_native_dtype: str) -> None:
     pytest.importorskip("pandas")
     if "pyarrow" in source_dtype:
         pytest.importorskip("pyarrow")
-        if PANDAS_VERSION < PkgVersion("1.5"):  # pragma: no cover
-            pytest.skip("too old for pyarrow-backed dtypes")
         if PYARROW_VERSION < PkgVersion("16"):  # pragma: no cover
             pytest.skip("PyArrow added casting to/from half-float in 16.0")
 
@@ -390,7 +448,6 @@ def test_float16_pandas(source_dtype: str, expected_native_dtype: str) -> None:
     assert nw.from_native(native, series_only=True).dtype == nw.Float16
 
 
-@pytest.mark.skipif(PANDAS_VERSION < PkgVersion("1.5"), reason="too old for pyarrow")
 def test_decimal() -> None:
     pytest.importorskip("duckdb")
     pytest.importorskip("polars")
@@ -401,7 +458,8 @@ def test_decimal() -> None:
     df = pl.DataFrame({"a": [1]}, schema={"a": pl.Decimal})
     result = nw.from_native(df).schema
     assert result["a"] == nw.Decimal
-    rel = duckdb.sql("""
+    con = duckdb.connect()
+    rel = con.sql("""
         select *
         from df
                      """)
@@ -489,7 +547,8 @@ def test_huge_int_to_native() -> None:
     )
     assert df_casted.schema["a_int"] == pl.Int128
 
-    rel = duckdb.sql("""
+    con = duckdb.connect()
+    rel = con.sql("""
         select cast(a as int64) as a
         from df
                      """)
@@ -679,21 +738,22 @@ def test_datetime_w_tz_duckdb() -> None:
     pytest.importorskip("duckdb")
     import duckdb
 
-    duckdb.sql("""set timezone = 'Europe/Amsterdam'""")
-    rel = duckdb.sql("""select * from values (timestamptz '2020-01-01')df(a)""")
-    assert rel is not None
-    df = nw.from_native(rel)
+    conn = duckdb.connect()
+    conn.sql("""set timezone = 'Europe/Amsterdam'""")
+    df = nw.from_native(
+        conn.sql("""select * from values (timestamptz '2020-01-01')df(a)""")
+    )
     result = df.collect_schema()
     assert result["a"] == nw.Datetime("us", "Europe/Amsterdam")
-    duckdb.sql("""set timezone = 'Asia/Kathmandu'""")
+    conn.sql("""set timezone = 'Asia/Kathmandu'""")
     result = df.collect_schema()
     assert result["a"] == nw.Datetime("us", "Asia/Kathmandu")
 
-    rel = duckdb.sql(
-        """select * from values (timestamptz '2020-01-01', [[timestamptz '2020-01-02']])df(a,b)"""
+    df = nw.from_native(
+        conn.sql(
+            """select * from values (timestamptz '2020-01-01', [[timestamptz '2020-01-02']])df(a,b)"""
+        )
     )
-    assert rel is not None
-    df = nw.from_native(rel)
     result = df.collect_schema()
     assert result["a"] == nw.Datetime("us", "Asia/Kathmandu")
     assert result["b"] == nw.List(nw.List(nw.Datetime("us", "Asia/Kathmandu")))
@@ -711,12 +771,12 @@ def test_datetime_w_tz_pyspark() -> None:  # pragma: no cover
     session = pyspark_session()
 
     df = nw.from_native(
-        session.createDataFrame([(datetime(2020, 1, 1, tzinfo=timezone.utc),)], ["a"])
+        session.createDataFrame([(datetime(2020, 1, 1, tzinfo=UTC),)], ["a"])
     )
     result = df.collect_schema()
     assert result["a"] == nw.Datetime("us", "UTC")
     df = nw.from_native(
-        session.createDataFrame([([datetime(2020, 1, 1, tzinfo=timezone.utc)],)], ["a"])
+        session.createDataFrame([([datetime(2020, 1, 1, tzinfo=UTC)],)], ["a"])
     )
     result = df.collect_schema()
     assert result["a"] == nw.List(nw.Datetime("us", "UTC"))

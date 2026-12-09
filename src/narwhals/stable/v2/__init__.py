@@ -42,6 +42,7 @@ from narwhals.dtypes import (
     Int64,
     Int128,
     List,
+    Map,
     Object,
     String,
     Struct,
@@ -73,16 +74,20 @@ from narwhals.stable.v2.typing import (
 )
 from narwhals.translate import _from_native_impl, get_native_namespace, to_py_scalar
 
+__version__: str
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
+    from typing import Self
 
-    from typing_extensions import ParamSpec, Self, Unpack
+    from typing_extensions import ParamSpec, Unpack
 
     from narwhals._translate import (
         AllowAny,
         AllowLazy,
         AllowSeries,
         ExcludeSeries,
+        IntoArrowSeries,
         IntoArrowTable,
         OnlySeries,
         PassThroughUnknown,
@@ -115,6 +120,17 @@ if TYPE_CHECKING:
     T = TypeVar("T", default=Any)
     P = ParamSpec("P")
     R = TypeVar("R")
+
+
+if not TYPE_CHECKING:
+
+    def __getattr__(name: str) -> Any:
+        if name == "__version__":
+            return nw.__version__
+        msg = f"module {__name__!r} has no attribute {name!r}"
+        raise AttributeError(msg)
+else:
+    ...
 
 
 class DataFrame(NwDataFrame[IntoDataFrameT]):
@@ -296,6 +312,17 @@ class Series(NwSeries[IntoSeriesT]):
         return cast("Series[Any]", result)
 
     @classmethod
+    def from_arrow(
+        cls,
+        name: str,
+        values: IntoArrowSeries,
+        *,
+        backend: IntoBackend[EagerAllowed | PluginName],
+    ) -> Series[Any]:
+        result = super().from_arrow(name, values, backend=backend)
+        return cast("Series[Any]", result)
+
+    @classmethod
     def from_iterable(
         cls,
         name: str,
@@ -326,6 +353,7 @@ class Series(NwSeries[IntoSeriesT]):
 
     # Too unstable to consider including here.
     hist: Any = not_implemented()
+    bin_intervals: Any = not_implemented()
 
     def any_value(self, *, ignore_nulls: bool = False) -> PythonLiteral:
         msg = (
@@ -338,6 +366,9 @@ class Series(NwSeries[IntoSeriesT]):
 
 class Expr(NwExpr):
     _version = Version.V2
+
+    # Too unstable to consider including here.
+    bin_intervals: Any = not_implemented()
 
     def any_value(self, *, ignore_nulls: bool = False) -> Self:
         msg = (
@@ -793,7 +824,7 @@ def any_horizontal(*exprs: IntoExpr | Iterable[IntoExpr], ignore_nulls: bool) ->
 def mean_horizontal(*exprs: IntoExpr | Iterable[IntoExpr]) -> Expr:
     """Compute the mean of all values horizontally across columns.
 
-    Null values are ignored.
+    Null values are ignored. If all values in a row are null, the result is null.
 
     Arguments:
         exprs: Name(s) of the columns to use in the aggregation function. Accepts
@@ -1124,6 +1155,24 @@ def scan_csv(
     For the libraries that do not support lazy dataframes, the function reads
     a csv file eagerly and then converts the resulting dataframe to a lazyframe.
 
+    Note:
+        Spark-like backends require a `session` object to be passed in `kwargs`.
+
+        For instance:
+
+        ```py
+        import narwhals as nw
+        from sqlframe.duckdb import DuckDBSession
+
+        nw.scan_csv(source, backend="sqlframe", session=DuckDBSession())
+        ```
+
+    Note:
+        For the DuckDB backend, a `connection` object can be passed in `kwargs`
+        to read through a specific `DuckDBPyConnection` instead of the
+        process-global default connection. Reading through a per-thread connection
+        is what makes concurrent reads safe, see [thread safety](../concepts/thread_safety.md).
+
     Arguments:
         source: Path to a file, or a file-like object such as `io.StringIO` /
             `io.BytesIO`. See [`FileSource`][narwhals.typing.FileSource] for which
@@ -1177,7 +1226,7 @@ def scan_parquet(
     a parquet file eagerly and then converts the resulting dataframe to a lazyframe.
 
     Note:
-        Spark like backends require a session object to be passed in `kwargs`.
+        Spark like backends require a `session` object to be passed in `kwargs`.
 
         For instance:
 
@@ -1187,6 +1236,12 @@ def scan_parquet(
 
         nw.scan_parquet(source, backend="sqlframe", session=DuckDBSession())
         ```
+
+    Note:
+        For the DuckDB backend, a `connection` object can be passed in `kwargs`
+        to read through a specific `DuckDBPyConnection` instead of the
+        process-global default connection. Reading through a per-thread connection
+        is what makes concurrent reads safe, see [thread safety](../concepts/thread_safety.md).
 
     Arguments:
         source: Path to a file, or a file-like object such as `io.BytesIO`.
@@ -1246,6 +1301,7 @@ __all__ = [
     "Int128",
     "LazyFrame",
     "List",
+    "Map",
     "Object",
     "Schema",
     "Series",

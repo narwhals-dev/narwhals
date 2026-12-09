@@ -4,6 +4,7 @@
     handler: python
     options:
       members:
+        - __arrow_c_array__
         - __arrow_c_stream__
         - __contains__
         - __getitem__
@@ -16,6 +17,7 @@
         - arg_max
         - arg_min
         - arg_true
+        - bin_intervals
         - cast
         - ceil
         - clip
@@ -36,6 +38,7 @@
         - filter
         - first
         - floor
+        - from_arrow
         - from_iterable
         - from_numpy
         - gather_every

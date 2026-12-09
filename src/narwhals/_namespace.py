@@ -6,23 +6,8 @@ from functools import cache
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, overload
 
 from narwhals._compliant.typing import CompliantNamespaceAny, CompliantNamespaceT_co
+from narwhals._exceptions import issue_warning
 from narwhals._native import (
-    NativeAny,
-    NativeArrow,
-    NativeCuDF,
-    NativeDask,
-    NativeDuckDB,
-    NativeIbis,
-    NativeModin,
-    NativePandas,
-    NativePandasLike,
-    NativePolars,
-    NativeSparkLike,
-    NativeUnknown,
-    _CuDFDataFrame,
-    _CuDFSeries,
-    _ModinDataFrame,
-    _ModinSeries,
     is_native_arrow,
     is_native_cudf,
     is_native_dask,
@@ -39,8 +24,6 @@ from narwhals._utils import Implementation, Version, is_plugin_backend
 
 if TYPE_CHECKING:
     from typing import TypeAlias
-
-    import pandas as pd
 
     from narwhals._arrow.namespace import ArrowNamespace
     from narwhals._dask.namespace import DaskNamespace
@@ -69,6 +52,14 @@ if TYPE_CHECKING:
     EagerAllowedNamespace: TypeAlias = "Namespace[PandasLikeNamespace] | Namespace[ArrowNamespace] | Namespace[PolarsNamespace]"
 
 __all__ = ["Namespace"]
+
+DASK_PLUGIN_NAME = "narwhals-dask"
+DASK_PLUGIN_WARNING = (
+    "Dask support is moving out of Narwhals and into the separate `narwhals-dask` "
+    "package. In a future release, using Dask with Narwhals will require "
+    "`narwhals-dask` to be installed.\n\n"
+    "Hint: install it (e.g. `pip install narwhals-dask`) to silence this warning."
+)
 
 
 # NOTE: Unbounded is safe, there are at most `len(Implementation) * len(Version)` keys.
@@ -110,6 +101,17 @@ def _builtin_namespace(
         msg = "Not supported Implementation"
         raise AssertionError(msg)
     return ns
+
+
+def _dask_namespace(version: Version, /) -> CompliantNamespaceAny:
+    """Prefer `narwhals-dask` when installed, else warn and use the built-in backend."""
+    from narwhals.plugins import _find_plugin, _plugin_namespace
+
+    if (plugin := _find_plugin(DASK_PLUGIN_NAME)) is not None:
+        Implementation.DASK._backend_version()  # Raises if dask is missing or too old.
+        return _plugin_namespace(plugin, version=version)
+    issue_warning(DASK_PLUGIN_WARNING, FutureWarning)
+    return _builtin_namespace(Implementation.DASK, version)
 
 
 class Namespace(Generic[CompliantNamespaceT_co]):
@@ -199,72 +201,14 @@ class Namespace(Generic[CompliantNamespaceT_co]):
             from narwhals.plugins import _plugin_namespace, _resolve_plugin
 
             return cls(_plugin_namespace(_resolve_plugin(backend), version=cls._version))
+        if impl is Implementation.DASK:
+            return cls(_dask_namespace(cls._version))
         return cls(_builtin_namespace(impl, cls._version))
 
-    @overload
     @classmethod
     def from_native_object(
-        cls, native: NativePolars, /
-    ) -> Namespace[PolarsNamespace]: ...
-
-    @overload
-    @classmethod
-    def from_native_object(
-        cls, native: NativePandas, /
-    ) -> Namespace[PandasLikeNamespace[pd.DataFrame, pd.Series[Any]]]: ...
-
-    @overload
-    @classmethod
-    def from_native_object(cls, native: NativeArrow, /) -> Namespace[ArrowNamespace]: ...
-
-    @overload
-    @classmethod
-    def from_native_object(
-        cls, native: NativeSparkLike, /
-    ) -> Namespace[SparkLikeNamespace]: ...
-
-    @overload
-    @classmethod
-    def from_native_object(
-        cls, native: NativeDuckDB, /
-    ) -> Namespace[DuckDBNamespace]: ...
-
-    @overload
-    @classmethod
-    def from_native_object(cls, native: NativeDask, /) -> Namespace[DaskNamespace]: ...
-
-    @overload
-    @classmethod
-    def from_native_object(cls, native: NativeIbis, /) -> Namespace[IbisNamespace]: ...
-
-    @overload
-    @classmethod
-    def from_native_object(
-        cls, native: NativeModin, /
-    ) -> Namespace[PandasLikeNamespace[_ModinDataFrame, _ModinSeries]]: ...
-
-    @overload
-    @classmethod
-    def from_native_object(
-        cls, native: NativeCuDF, /
-    ) -> Namespace[PandasLikeNamespace[_CuDFDataFrame, _CuDFSeries]]: ...
-
-    @overload
-    @classmethod
-    def from_native_object(
-        cls, native: NativePandasLike, /
-    ) -> Namespace[PandasLikeNamespace[Any, Any]]: ...
-
-    @overload
-    @classmethod
-    def from_native_object(
-        cls, native: NativeUnknown, /
-    ) -> Namespace[CompliantNamespaceAny]: ...
-
-    @classmethod
-    def from_native_object(
-        cls: type[Namespace[Any]], native: NativeAny, /
-    ) -> Namespace[Any]:
+        cls: type[Namespace[Any]], native: Any, /
+    ) -> Namespace[CompliantNamespaceAny]:
         impl: Backend
         if is_native_polars(native):
             impl = Implementation.POLARS

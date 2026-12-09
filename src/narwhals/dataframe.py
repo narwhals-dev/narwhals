@@ -15,7 +15,6 @@ from typing import (
     overload,
 )
 
-from narwhals._compliant.selectors import is_compliant_selector
 from narwhals._exceptions import issue_warning
 from narwhals._expression_parsing import (
     _parse_into_expr,
@@ -23,6 +22,7 @@ from narwhals._expression_parsing import (
     is_bare_selector,
     is_scalar_like,
 )
+from narwhals._native import IntoDataFrameT, IntoLazyFrameT
 from narwhals._typing import Arrow, Pandas, _LazyAllowedImpl, _LazyFrameCollectImpl
 from narwhals._utils import (
     Implementation,
@@ -44,6 +44,7 @@ from narwhals._utils import (
     is_sequence_like,
     is_sequence_of,
     is_slice_none,
+    native_repr,
     predicates_contains_list_of_bool,
     qualified_type_name,
     supports_arrow_c_stream,
@@ -66,12 +67,12 @@ if TYPE_CHECKING:
     from io import BytesIO
     from pathlib import Path
     from types import ModuleType
-    from typing import Concatenate, TypeAlias
+    from typing import Concatenate, Self, TypeAlias
 
     import pandas as pd
     import polars as pl
     import pyarrow as pa
-    from typing_extensions import ParamSpec, Self
+    from typing_extensions import ParamSpec
 
     from narwhals._compliant import CompliantDataFrame, CompliantLazyFrame
     from narwhals._compliant.typing import CompliantExprAny
@@ -87,11 +88,9 @@ if TYPE_CHECKING:
     from narwhals.group_by import GroupBy, LazyGroupBy
     from narwhals.typing import (
         AsofJoinStrategy,
-        IntoDataFrame,
         IntoDType,
         IntoExpr,
         IntoFrame,
-        IntoLazyFrame,
         IntoSchema,
         JoinStrategy,
         MultiColSelector as _MultiColSelector,
@@ -108,8 +107,6 @@ if TYPE_CHECKING:
     Incomplete: TypeAlias = Any
 
 _FrameT = TypeVar("_FrameT", bound="IntoFrame")
-LazyFrameT = TypeVar("LazyFrameT", bound="IntoLazyFrame")
-DataFrameT = TypeVar("DataFrameT", bound="IntoDataFrame")
 R = TypeVar("R")
 
 MultiColSelector: TypeAlias = "_MultiColSelector[Series[Any]]"
@@ -203,6 +200,8 @@ class BaseFrame(Generic[_FrameT]):
 
     def drop_nulls(self, subset: str | list[str] | None) -> Self:
         subset = [subset] if isinstance(subset, str) else subset
+        if subset is not None and not subset:
+            return self
         return self._with_compliant(self._compliant_frame.drop_nulls(subset=subset))
 
     @property
@@ -224,6 +223,8 @@ class BaseFrame(Generic[_FrameT]):
     def select(
         self, *exprs: IntoExpr | Iterable[IntoExpr], **named_exprs: IntoExpr
     ) -> Self:
+        from narwhals._compliant.selectors import is_compliant_selector
+
         flat_exprs = tuple(flatten(exprs))
         if flat_exprs and all(isinstance(x, str) for x in flat_exprs) and not named_exprs:
             # fast path!
@@ -475,17 +476,31 @@ class BaseFrame(Generic[_FrameT]):
         )
         raise NotImplementedError(msg)
 
-    def explode(self, columns: str | Sequence[str], *more_columns: str) -> Self:
+    def explode(
+        self,
+        columns: str | Sequence[str],
+        *more_columns: str,
+        empty_as_null: bool = True,
+        keep_nulls: bool = True,
+    ) -> Self:
         to_explode = (
             [columns, *more_columns]
             if isinstance(columns, str)
             else [*columns, *more_columns]
         )
 
-        return self._with_compliant(self._compliant_frame.explode(columns=to_explode))
+        compliant = self._compliant_frame
+        if empty_as_null and keep_nulls:
+            # Plugins written before these flags existed implement `explode(columns)`.
+            return self._with_compliant(compliant.explode(columns=to_explode))
+        return self._with_compliant(
+            compliant.explode(
+                columns=to_explode, empty_as_null=empty_as_null, keep_nulls=keep_nulls
+            )
+        )
 
 
-class DataFrame(BaseFrame[DataFrameT]):
+class DataFrame(BaseFrame[IntoDataFrameT]):
     """Narwhals DataFrame, backed by a native eager dataframe.
 
     Warning:
@@ -513,7 +528,7 @@ class DataFrame(BaseFrame[DataFrameT]):
     _version: ClassVar[Version] = Version.MAIN
 
     @property
-    def _compliant(self) -> CompliantDataFrame[Any, Any, DataFrameT, Self]:
+    def _compliant(self) -> CompliantDataFrame[Any, Any, IntoDataFrameT, Self]:
         return self._compliant_frame
 
     @property
@@ -530,7 +545,7 @@ class DataFrame(BaseFrame[DataFrameT]):
 
     def __init__(self, df: Any, *, level: Literal["full", "lazy", "interchange"]) -> None:
         self._level: Literal["full", "lazy", "interchange"] = level
-        self._compliant_frame: CompliantDataFrame[Any, Any, DataFrameT, Self]
+        self._compliant_frame: CompliantDataFrame[Any, Any, IntoDataFrameT, Self]
         if is_compliant_dataframe(df):
             self._compliant_frame = df.__narwhals_dataframe__()
         else:  # pragma: no cover
@@ -579,7 +594,7 @@ class DataFrame(BaseFrame[DataFrameT]):
             └──────────────────┘
         """
         if not (supports_arrow_c_stream(native_frame) or is_pyarrow_table(native_frame)):
-            msg = f"Given object of type {type(native_frame)} does not support PyCapsule interface"
+            msg = f"Given object of type {qualified_type_name(native_frame)!r} does not support PyCapsule interface"
             raise TypeError(msg)
         ns = eager_namespace(
             backend, version=cls._version, function_name="DataFrame.from_arrow"
@@ -654,12 +669,12 @@ class DataFrame(BaseFrame[DataFrameT]):
         """Instantiate DataFrame from a sequence of dictionaries representing rows.
 
         Notes:
-            Keys missing from some (or all) rows are filled with null.
+            For columns in the schema (passed or inferred), missing keys are filled
+            with null.
 
             For pandas-like dataframes, conversion to schema is applied after dataframe
-            creation. A `schema` requesting a dtype which cannot hold null values (e.g.
-            `Int64` or `Boolean` with the default numpy dtypes) will therefore coerce or
-            raise on those missing values.
+            creation. This conversion can coerce missing values or raise. For example,
+            `Int64` and `Boolean` with the default NumPy dtypes cannot hold nulls.
 
         Arguments:
             data: Sequence with dictionaries mapping column name to value.
@@ -684,6 +699,9 @@ class DataFrame(BaseFrame[DataFrameT]):
             - pandas uses all rows
             - polars uses the first 100 rows
             - pyarrow uses only the first row
+
+            See [schema inference from row dictionaries](../concepts/schema_inference.md)
+            for an example of a key that first appears in a later row.
 
         Examples:
             >>> import polars as pl
@@ -790,7 +808,7 @@ class DataFrame(BaseFrame[DataFrameT]):
         return self._compliant_frame.__array__(dtype, copy=copy)
 
     def __repr__(self) -> str:  # pragma: no cover
-        return generate_repr("Narwhals DataFrame", self.to_native().__repr__())
+        return generate_repr("Narwhals DataFrame", native_repr(self._compliant_frame))
 
     def __arrow_c_stream__(self, requested_schema: object | None = None) -> object:
         """Export a DataFrame via the Arrow PyCapsule Interface.
@@ -807,10 +825,10 @@ class DataFrame(BaseFrame[DataFrameT]):
         try:
             pa_version = Implementation.PYARROW._backend_version()
         except ModuleNotFoundError as exc:
-            msg = f"'pyarrow>=14.0.0' is required for `DataFrame.__arrow_c_stream__` for object of type {type(native_frame)}"
+            msg = f"'pyarrow>=14.0.0' is required for `DataFrame.__arrow_c_stream__` for object of type {qualified_type_name(native_frame)!r}"
             raise ModuleNotFoundError(msg) from exc
         if pa_version < (14, 0):  # pragma: no cover
-            msg = f"'pyarrow>=14.0.0' is required for `DataFrame.__arrow_c_stream__` for object of type {type(native_frame)}"
+            msg = f"'pyarrow>=14.0.0' is required for `DataFrame.__arrow_c_stream__` for object of type {qualified_type_name(native_frame)!r}"
             raise ModuleNotFoundError(msg) from None
         pa_table = self.to_arrow()
         return pa_table.__arrow_c_stream__(requested_schema=requested_schema)  # type: ignore[no-untyped-call]
@@ -898,7 +916,7 @@ class DataFrame(BaseFrame[DataFrameT]):
         msg = f"Not-supported backend.\n\nExpected one of {get_args(_LazyAllowedImpl)} or `None`, got {lazy_backend}"
         raise ValueError(msg)
 
-    def to_native(self) -> DataFrameT:
+    def to_native(self) -> IntoDataFrameT:
         """Convert Narwhals DataFrame to native one.
 
         Examples:
@@ -2380,7 +2398,13 @@ class DataFrame(BaseFrame[DataFrameT]):
             on=on, index=index, variable_name=variable_name, value_name=value_name
         )
 
-    def explode(self, columns: str | Sequence[str], *more_columns: str) -> Self:
+    def explode(
+        self,
+        columns: str | Sequence[str],
+        *more_columns: str,
+        empty_as_null: bool = True,
+        keep_nulls: bool = True,
+    ) -> Self:
         """Explode the dataframe to long format by exploding the given columns.
 
         Notes:
@@ -2390,6 +2414,10 @@ class DataFrame(BaseFrame[DataFrameT]):
         Arguments:
             columns: Column names. The underlying columns being exploded must be of the `List` data type.
             *more_columns: Additional names of columns to explode, specified as positional arguments.
+            empty_as_null: How to explode an empty list. If `True`, an empty list explodes
+                into a single null row; if `False`, it produces no rows.
+            keep_nulls: How to explode a null list. If `True`, a null list explodes into a
+                single null row; if `False`, it produces no rows.
 
         Examples:
             >>> import polars as pl
@@ -2408,10 +2436,12 @@ class DataFrame(BaseFrame[DataFrameT]):
             │ y   ┆ 3   │
             └─────┴─────┘
         """
-        return super().explode(columns, *more_columns)
+        return super().explode(
+            columns, *more_columns, empty_as_null=empty_as_null, keep_nulls=keep_nulls
+        )
 
 
-class LazyFrame(BaseFrame[LazyFrameT]):
+class LazyFrame(BaseFrame[IntoLazyFrameT]):
     """Narwhals LazyFrame, backed by a native lazyframe.
 
     Warning:
@@ -2427,7 +2457,7 @@ class LazyFrame(BaseFrame[LazyFrameT]):
     _version: ClassVar[Version] = Version.MAIN
 
     @property
-    def _compliant(self) -> CompliantLazyFrame[Any, LazyFrameT, Self]:
+    def _compliant(self) -> CompliantLazyFrame[Any, IntoLazyFrameT, Self]:
         return self._compliant_frame
 
     @property
@@ -2460,7 +2490,7 @@ class LazyFrame(BaseFrame[LazyFrameT]):
 
     def __init__(self, df: Any, *, level: Literal["full", "lazy", "interchange"]) -> None:
         self._level = level
-        self._compliant_frame: CompliantLazyFrame[Any, LazyFrameT, Self]
+        self._compliant_frame: CompliantLazyFrame[Any, IntoLazyFrameT, Self]
         if is_compliant_lazyframe(df):
             self._compliant_frame = df.__narwhals_lazyframe__()
         else:  # pragma: no cover
@@ -2468,7 +2498,7 @@ class LazyFrame(BaseFrame[LazyFrameT]):
             raise AssertionError(msg)
 
     def __repr__(self) -> str:  # pragma: no cover
-        return generate_repr("Narwhals LazyFrame", self.to_native().__repr__())
+        return generate_repr("Narwhals LazyFrame", native_repr(self._compliant_frame))
 
     def __getitem__(self, item: str | slice) -> NoReturn:
         msg = "Slicing is not supported on LazyFrame"
@@ -2543,7 +2573,7 @@ class LazyFrame(BaseFrame[LazyFrameT]):
         msg = f"Unsupported `backend` value.\nExpected one of {get_args(_LazyFrameCollectImpl)} or None, got: {eager_backend}."
         raise ValueError(msg)
 
-    def to_native(self) -> LazyFrameT:
+    def to_native(self) -> IntoLazyFrameT:
         """Convert Narwhals LazyFrame to native one.
 
         Examples:
@@ -2774,6 +2804,12 @@ class LazyFrame(BaseFrame[LazyFrameT]):
             if you're working with pandas) then you should explicitly use `nw.col` instead
             of just passing the column name. For example, to select a column named
             `0` use `df.select(nw.col(0))`, not `df.select(0)`.
+
+        Warning:
+            If the expressions resolve to zero columns, DuckDB, Ibis, and SQLFrame
+            raise `InvalidOperationError`. Other backends return a frame with no
+            columns, except the built-in Dask backend, which raises `ValueError` when
+            aggregating an empty selection (for example with `.count()`).
 
         Examples:
             >>> import duckdb
@@ -3414,7 +3450,13 @@ class LazyFrame(BaseFrame[LazyFrameT]):
             on=on, index=index, variable_name=variable_name, value_name=value_name
         )
 
-    def explode(self, columns: str | Sequence[str], *more_columns: str) -> Self:
+    def explode(
+        self,
+        columns: str | Sequence[str],
+        *more_columns: str,
+        empty_as_null: bool = True,
+        keep_nulls: bool = True,
+    ) -> Self:
         """Explode the dataframe to long format by exploding the given columns.
 
         Notes:
@@ -3424,6 +3466,10 @@ class LazyFrame(BaseFrame[LazyFrameT]):
         Arguments:
             columns: Column names. The underlying columns being exploded must be of the `List` data type.
             *more_columns: Additional names of columns to explode, specified as positional arguments.
+            empty_as_null: How to explode an empty list. If `True`, an empty list explodes
+                into a single null row; if `False`, it produces no rows.
+            keep_nulls: How to explode a null list. If `True`, a null list explodes into a
+                single null row; if `False`, it produces no rows.
 
         Examples:
             >>> import duckdb
@@ -3446,4 +3492,6 @@ class LazyFrame(BaseFrame[LazyFrameT]):
             └─────────┴───────┘
             <BLANKLINE>
         """
-        return super().explode(columns, *more_columns)
+        return super().explode(
+            columns, *more_columns, empty_as_null=empty_as_null, keep_nulls=keep_nulls
+        )
