@@ -17,6 +17,7 @@ from narwhals._utils import generate_temporary_column_name, requires
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping, Sequence
+    from typing import TypeAlias
 
     from narwhals._arrow.dataframe import ArrowDataFrame
     from narwhals._arrow.expr import ArrowExpr
@@ -24,10 +25,10 @@ if TYPE_CHECKING:
     from narwhals._compliant.typing import NarwhalsAggregation
     from narwhals.typing import UniqueKeepStrategy
 
+    ColumnAgg: TypeAlias = tuple[str, Aggregation, AggregateOptions | None]
 
-def _unnest_tdigest(
-    table: pa.Table, aggs: Sequence[tuple[str, Aggregation, AggregateOptions | None]]
-) -> pa.Table:
+
+def _unnest_tdigest(table: pa.Table, aggs: Sequence[ColumnAgg]) -> pa.Table:
     """Unwrap `tdigest` output: one list per group, with one value per `q`."""
     names = {f"{name}_tdigest" for name, agg, _ in aggs if agg == "tdigest"}
     if not names:
@@ -114,9 +115,9 @@ class ArrowGroupBy(EagerGroupBy["ArrowDataFrame", "ArrowExpr", "Aggregation"]):
             option = pc.TDigestOptions(q=kwargs["quantile"])
         return self._remap_expr_name(function_name), option
 
-    def _resolve_agg(
+    def _column_agg(
         self, name: str, function_name: Aggregation, option: AggregateOptions | None
-    ) -> tuple[str, Aggregation, AggregateOptions | None]:
+    ) -> ColumnAgg:
         # `tdigest` has no kernel for the null type, and `mean` also gives null.
         if function_name == "tdigest" and pa.types.is_null(
             self.compliant.native.schema.field(name).type
@@ -160,7 +161,7 @@ class ArrowGroupBy(EagerGroupBy["ArrowDataFrame", "ArrowExpr", "Aggregation"]):
         self._ensure_all_simple(exprs)
         grouped = self._configure_grouped(*exprs)
 
-        aggs: list[tuple[str, Aggregation, AggregateOptions | None]] = []
+        aggs: list[ColumnAgg] = []
         expected_pyarrow_column_names: list[str] = self._keys.copy()
         new_column_names: list[str] = self._keys.copy()
         exclude = (*self._keys, *self._output_key_names)
@@ -183,11 +184,13 @@ class ArrowGroupBy(EagerGroupBy["ArrowDataFrame", "ArrowExpr", "Aggregation"]):
 
             function_name, option = self._configure_agg(expr)
             new_column_names.extend(aliases)
-            resolved = [
-                self._resolve_agg(name, function_name, option) for name in output_names
+            column_aggs = [
+                self._column_agg(name, function_name, option) for name in output_names
             ]
-            expected_pyarrow_column_names.extend(f"{n}_{fn}" for n, fn, _ in resolved)
-            aggs.extend(resolved)
+            expected_pyarrow_column_names.extend(
+                f"{name}_{agg_name}" for name, agg_name, _ in column_aggs
+            )
+            aggs.extend(column_aggs)
 
         result_simple = grouped.aggregate(aggs)
         result_simple = _unnest_tdigest(result_simple, aggs)
