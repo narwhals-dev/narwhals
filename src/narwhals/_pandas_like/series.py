@@ -697,9 +697,19 @@ class PandasLikeSeries(EagerSeries[Any]):
             )
             if value is not None:
                 _, native_value = align_and_extract_native(self, value)
-                res_ser = self._with_native(
-                    ser.fillna(value=native_value, **kwargs), preserve_broadcast=True
-                )
+                if (
+                    self._implementation is Implementation.PANDAS
+                    and ser.dtype.kind in "iu"
+                ):
+                    if not isinstance(native_value, type(ser)):
+                        native_value = ser.__class__(native_value, index=ser.index)
+                    res_ser = self._with_native(
+                        ser.combine_first(native_value), preserve_broadcast=True
+                    )
+                else:
+                    res_ser = self._with_native(
+                        ser.fillna(value=native_value, **kwargs), preserve_broadcast=True
+                    )
             else:
                 res_ser = self._with_native(
                     ser.ffill(limit=limit, **kwargs)

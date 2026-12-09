@@ -749,7 +749,15 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         native = self.native
         if value is not None:
             _, native_value = extract_native(self, value)
-            series: ArrayOrScalar = pc.if_else(pc.is_null(native), native_value, native)
+            if pa.types.is_integer(native.type):
+                if pa.types.is_integer(native_value.type):
+                    native_value = pc.cast(native_value, native.type, safe=True)
+                elif pa.types.is_floating(native_value.type):
+                    native = pc.cast(native, pa.float64(), safe=False)
+                    native_value = pc.cast(native_value, pa.float64(), safe=False)
+
+            series: ArrayOrScalar = pc.fill_null(native, native_value)
+
         elif limit is None:
             series = (
                 pc.fill_null_forward(native)
