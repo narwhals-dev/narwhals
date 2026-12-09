@@ -38,6 +38,26 @@ def test_fill_null(constructor: Constructor) -> None:
     assert_equal_data(result, expected)
 
 
+def test_fill_null_integer_with_float(constructor: Constructor) -> None:
+    data = {"a": [1, None, 2]}
+    df = nw.from_native(constructor(data))
+
+    result = df.with_columns(nw.col("a").fill_null(1.5))
+
+    expected = {"a": [1.0, 1.5, 2.0]}
+    assert_equal_data(result, expected)
+
+
+def test_fill_null_integer_with_float_column(constructor: Constructor) -> None:
+    data = {"a": [None, 2, None], "b": [1.5, 2.0, 3.25]}
+    df = nw.from_native(constructor(data))
+
+    result = df.with_columns(nw.col("a").fill_null(nw.col("b")))
+
+    expected = {"a": [1.5, 2.0, 3.25], "b": [1.5, 2.0, 3.25]}
+    assert_equal_data(result, expected)
+
+
 def test_fill_null_scalar_receiver(
     constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:
