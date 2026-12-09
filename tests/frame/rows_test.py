@@ -43,6 +43,7 @@ def test_iter_rows(
     result = list(df.iter_rows(named=named))
     assert result == expected
     assert list(df.iter_rows(named=named, buffer_size=2)) == expected
+    assert list(df.iter_rows(named=named, buffer_size=0)) == expected
 
 
 @pytest.mark.filterwarnings(
@@ -191,7 +192,10 @@ def test_rows_temporal(
     if "cudf" in str(constructor_eager):
         # cudf intentionally doesn't support itertuples / iter_rows
         request.applymarker(pytest.mark.xfail)
-    data = {"date": [datetime(2026, 1, 1)], "duration": [timedelta(days=1)]}
+    data: dict[str, list[Any]] = {
+        "date": [datetime(2026, 1, 1)],
+        "duration": [timedelta(days=1)],
+    }
     df = nw.from_native(constructor_eager(data), eager_only=True)
     unnamed = [*df.rows(named=False), *df.iter_rows(named=False)]
     named = [*df.rows(named=True), *df.iter_rows(named=True)]

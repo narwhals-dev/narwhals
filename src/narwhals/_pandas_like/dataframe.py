@@ -431,8 +431,9 @@ class PandasLikeDataFrame(
     ) -> Iterator[tuple[Any, ...]] | Iterator[dict[str, Any]]:
         native = self.native
         col_names = self.columns
-        for offset in range(0, len(native), buffer_size):
-            rows = self._row_tuples(native.iloc[offset : offset + buffer_size])
+        step = max(buffer_size, 1)
+        for offset in range(0, len(native), step):
+            rows = self._row_tuples(native.iloc[offset : offset + step])
             if named:
                 yield from (dict(zip(col_names, row, strict=True)) for row in rows)
             else:
