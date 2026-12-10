@@ -175,8 +175,8 @@ upstream:
 
   - name: pandas
     homepage: https://pandas.pydata.org/
-    logo_light: https://raw.githubusercontent.com/pandas-dev/pandas/refs/heads/main/doc/source/static/img/pandas_mark.svg
-    logo_dark: https://raw.githubusercontent.com/pandas-dev/pandas/refs/heads/main/doc/source/static/img/pandas_mark_white.svg
+    logo_light: https://raw.githubusercontent.com/pandas-dev/pandas/refs/heads/main/doc/source/_static/img/pandas_mark.svg
+    logo_dark: https://raw.githubusercontent.com/pandas-dev/pandas/refs/heads/main/doc/source/_static/img/pandas_mark_white.svg
 
   - name: Polars
     homepage: https://docs.pola.rs/
