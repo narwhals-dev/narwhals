@@ -5,6 +5,7 @@ import re
 from collections import deque
 from contextlib import nullcontext as does_not_raise
 from datetime import datetime, timedelta
+from functools import partial
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
@@ -45,9 +46,7 @@ from tests.utils import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
-    from typing import TypeVar
-
-    from typing_extensions import assert_type
+    from typing import TypeVar, assert_type
 
     from narwhals.dtypes import DType
     from narwhals.stable.v1.typing import (
@@ -152,7 +151,7 @@ def test_constructors() -> None:
     if PANDAS_VERSION < PkgVersion("2.2"):
         pytest.skip()
     assert nw_v1.new_series("a", [1, 2, 3], backend="pandas").to_list() == [1, 2, 3]
-    arr: np.ndarray[tuple[int, int], Any] = np.array([[1, 2], [3, 4]])  # pyright: ignore[reportAssignmentType]
+    arr: np.ndarray[tuple[int, int], Any] = np.array([[1, 2], [3, 4]])
     result = nw_v1.from_numpy(arr, schema=["a", "b"], backend="pandas")
     assert_equal_data(result, {"a": [1, 3], "b": [2, 4]})
     assert isinstance(result, nw_v1.DataFrame)
@@ -405,8 +404,8 @@ def test_v1_enum_duckdb_2550() -> None:
     pytest.importorskip("duckdb")
     import duckdb
 
-    rel = duckdb.sql("select 'a'::enum('a', 'b', 'c') as a")
-    assert rel is not None
+    con = duckdb.connect()
+    rel = con.sql("select 'a'::enum('a', 'b', 'c') as a")
     result_v1 = nw_v1.from_native(rel).collect_schema()
     assert result_v1 == {"a": nw_v1.Enum()}
     result = nw.from_native(rel).collect_schema()
@@ -514,15 +513,14 @@ def test_with_row_index(constructor: Constructor) -> None:
     data = {"abc": ["foo", "bars"], "xyz": [100, 200], "const": [42, 42]}
 
     frame = nw_v1.from_native(constructor(data))
-
     msg = "Must pass `order_by`"
     context = (
-        pytest.raises(TypeError, match=msg)
+        partial(pytest.raises, TypeError, match=msg)
         if any(x in str(constructor) for x in ("duckdb", "pyspark", "ibis"))
-        else does_not_raise()
+        else does_not_raise
     )
 
-    with context:
+    with context():
         result = frame.with_row_index()
 
         expected = {"index": [0, 1], **data}
@@ -608,8 +606,8 @@ def test_dtypes() -> None:
 @pytest.mark.parametrize(
     ("strict", "context"),
     [
-        (True, pytest.raises(TypeError, match="Unsupported dataframe type")),
-        (False, does_not_raise()),
+        (True, partial(pytest.raises, TypeError, match="Unsupported dataframe type")),
+        (False, does_not_raise),
     ],
 )
 def test_strict(strict: Any, context: Any) -> None:
@@ -618,7 +616,7 @@ def test_strict(strict: Any, context: Any) -> None:
 
     arr = np.array([1, 2, 3])
 
-    with context:
+    with context():
         res = nw_v1.from_native(arr, strict=strict)
         assert isinstance(res, np.ndarray)
 
@@ -1272,6 +1270,25 @@ def test_any_value_series(constructor_eager: ConstructorEager) -> None:
 
     with pytest.warns(NarwhalsUnstableWarning):
         df["a"].any_value()
+
+
+def test_approx_quantile_warns(constructor_eager: ConstructorEager) -> None:
+    df = nw_v1.from_native(constructor_eager({"a": [1.0, 2.0]}), eager_only=True)
+
+    with pytest.warns(NarwhalsUnstableWarning, match="approx_quantile"):
+        expr = nw_v1.col("a").approx_quantile(0.5)
+    assert isinstance(expr, nw_v1.Expr)
+    with pytest.warns(NarwhalsUnstableWarning, match="approx_quantile"):
+        df["a"].approx_quantile(0.5)
+
+
+def test_bin_intervals_not_in_stable() -> None:
+    with pytest.raises(NotImplementedError, match="'bin_intervals' is not implemented"):
+        nw_v1.col("a").bin_intervals([0], labels=False)
+    pa = pytest.importorskip("pyarrow")
+    series = nw_v1.from_native(pa.chunked_array([[1.0]]), series_only=True)
+    with pytest.raises(NotImplementedError, match="'bin_intervals' is not implemented"):
+        series.bin_intervals([0], labels=False)
 
 
 def test_schema_from_generator() -> None:

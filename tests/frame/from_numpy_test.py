@@ -55,7 +55,7 @@ def test_from_numpy_non_eager() -> None:
 
 def test_from_numpy_not2d(eager_backend: EagerAllowed) -> None:
     with pytest.raises(ValueError, match="`from_numpy` only accepts 2D numpy arrays"):
-        nw.DataFrame.from_numpy(np.array([0]), backend=eager_backend)  # pyright: ignore[reportArgumentType]
+        nw.DataFrame.from_numpy(np.array([0]), backend=eager_backend)
 
 
 @pytest.mark.parametrize("schema", [None, ["x", "y", "z"]])

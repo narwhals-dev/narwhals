@@ -4,22 +4,20 @@ build-backend = "uv_build"
 
 [project]
 name = "pizzlies"
-version = "0.1.0"
+version = "0.3.0"
 description = "Pure-Python eager dataframes on dicts of lists, with the Narwhals API"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-requires-python = ">=3.10"
-# Raise to the first Narwhals release with `native_repr` before tagging pizzlies: the
-# publish workflow runs the tests against this floor, and the repr tests need it.
-dependencies = ["narwhals>=2.29.0"]
+requires-python = ">=3.11"
+dependencies = ["narwhals>=2.30.0"]
 
 [project.optional-dependencies]
 # Zstd-compressed Parquet (Polars' default) on Python < 3.14, which lacks `compression.zstd`.
 zstd = ["backports.zstd; python_version < '3.14'"]
 
 [project.urls]
-Homepage = "https://github.com/narwhals-dev/narwhals"
+Homepage = "https://github.com/narwhals-dev/narwhals/tree/main/packages/pizzlies"
 Repository = "https://github.com/narwhals-dev/narwhals"
 
 [project.entry-points.'narwhals.plugins']

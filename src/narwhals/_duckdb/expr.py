@@ -26,9 +26,9 @@ from narwhals._utils import NO_DEFAULT, Implementation, Version, extend_bool, fl
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
+    from typing import Self
 
     from duckdb import Expression
-    from typing_extensions import Self
 
     from narwhals._compliant import WindowInputs
     from narwhals._compliant.typing import (
@@ -221,6 +221,12 @@ class DuckDBExpr(SQLExpr["DuckDBLazyFrame", "Expression"]):
 
     def kurtosis(self) -> Self:
         return self._with_callable(lambda expr: F("kurtosis_pop", expr))
+
+    def approx_quantile(self, quantile: float) -> Self:
+        # DuckDB only accepts `FLOAT` for the quantile.
+        return self._with_callable(
+            lambda expr: F("approx_quantile", expr, lit(quantile).cast("float"))
+        )
 
     def quantile(
         self, quantile: float, interpolation: RollingInterpolationMethod

@@ -20,7 +20,9 @@ def native_repr(
 
 def test_frame_repr(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(repr_module, "available_width", lambda: 200)
-    monkeypatch.setattr(os, "get_terminal_size", lambda: os.terminal_size((200, 24)))
+    monkeypatch.setattr(
+        os, "get_terminal_size", lambda: os.terminal_size((200, 24)), raising=False
+    )
     df = pz.from_dict(
         {
             "a": [1, 2, None],
@@ -28,7 +30,7 @@ def test_frame_repr(monkeypatch: pytest.MonkeyPatch) -> None:
             "c": [True, False, None],
             "d": [[1, 2], [], None],
             "e": [{"x": 1.5}, None, None],
-            "f": [dt.datetime(2020, 1, 1, tzinfo=dt.timezone.utc), None, None],
+            "f": [dt.datetime(2020, 1, 1, tzinfo=dt.UTC), None, None],
             "g": [dt.timedelta(seconds=1), None, None],
         }
     )
@@ -64,8 +66,19 @@ def test_frame_repr_empty() -> None:
     assert frame_repr({}, {}) == "shape: (0, 0)\n┌┐\n└┘"
 
 
+def test_available_width_without_get_terminal_size(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Emscripten (Pyodide) has no `os.get_terminal_size`.
+    monkeypatch.delattr(os, "get_terminal_size", raising=False)
+    monkeypatch.setenv("COLUMNS", "10")
+    assert repr_module.available_width() == 8
+
+
 def test_series_repr(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(os, "get_terminal_size", lambda: os.terminal_size((200, 24)))
+    monkeypatch.setattr(
+        os, "get_terminal_size", lambda: os.terminal_size((200, 24)), raising=False
+    )
     s = pz.new_series("a", [1.5, None, 3.0])
     expected = "shape: (3,)\nSeries: 'a' [f64]\n[\n\t1.5\n\tnull\n\t3.0\n]"
     assert native_repr(s) == expected

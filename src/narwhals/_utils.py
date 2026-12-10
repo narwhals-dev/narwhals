@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+from bisect import bisect_left
 from collections.abc import (
     Callable,
     Collection,
@@ -17,13 +18,18 @@ from enum import Enum, auto
 from functools import cache, lru_cache, wraps
 from importlib.util import find_spec
 from io import IOBase
-from operator import attrgetter
+from itertools import pairwise
+from math import ceil, floor, inf, isfinite, nextafter
+from numbers import Integral
+from operator import attrgetter, gt, lt
+from types import NoneType
 from typing import (
     TYPE_CHECKING,
     Any,
     Final,
     Generic,
     Literal,
+    NamedTuple,
     Protocol,
     TypeVar,
     cast,
@@ -47,6 +53,7 @@ from narwhals.dependencies import (
 )
 from narwhals.exceptions import (
     ColumnNotFoundError,
+    ComputeError,
     DuplicateError,
     InvalidOperationError,
     PluginError,
@@ -56,12 +63,12 @@ from narwhals.exceptions import (
 if TYPE_CHECKING:
     from collections.abc import Set  # noqa: PYI025
     from types import ModuleType
-    from typing import IO, Concatenate, TypeAlias, TypeGuard
+    from typing import IO, Concatenate, LiteralString, Self, TypeAlias, TypeGuard
 
     import pandas as pd
     import polars as pl
     import pyarrow as pa
-    from typing_extensions import LiteralString, ParamSpec, Self, TypeIs
+    from typing_extensions import ParamSpec, TypeIs
 
     from narwhals._compliant import CompliantExprT, CompliantSeriesT, NativeSeriesT_co
     from narwhals._compliant.any_namespace import NamespaceAccessor
@@ -123,6 +130,7 @@ if TYPE_CHECKING:
         CompliantSeries,
         DTypes,
         FileSource,
+        IntoDType,
         IntoSeriesT,
         MultiIndexSelector,
         NestedLiteral,
@@ -618,7 +626,7 @@ def is_pyspark_pre_4(implementation: Implementation) -> bool:
 
 
 MIN_VERSIONS: Mapping[Implementation, tuple[int, ...]] = {
-    Implementation.PANDAS: (1, 3, 4),
+    Implementation.PANDAS: (1, 5, 0),
     Implementation.MODIN: (0, 22, 0),
     Implementation.CUDF: (24, 10),
     Implementation.PYARROW: (13,),
@@ -997,9 +1005,15 @@ def maybe_set_index(
         keys = column_names
 
     if is_pandas_like_dataframe(native_obj):
-        return df_any._with_compliant(
-            df_any._compliant_frame._with_native(native_obj.set_index(keys))
-        )
+        from narwhals._pandas_like.utils import set_index
+
+        if index is None:
+            native_obj = native_obj.set_index(keys)
+        else:
+            native_obj = set_index(
+                native_obj, keys, implementation=df_any._compliant_frame._implementation
+            )
+        return df_any._with_compliant(df_any._compliant_frame._with_native(native_obj))
     if is_pandas_like_series(native_obj):
         from narwhals._pandas_like.utils import set_index
 
@@ -1438,6 +1452,47 @@ def deprecate_native_namespace(
     return decorate
 
 
+def validate_quantile(quantile: float, /) -> None:
+    if not 0 <= quantile <= 1:
+        msg = f"`quantile` must be between 0.0 and 1.0, got: {quantile}"
+        raise ValueError(msg)
+
+
+def _validate_bin_intervals(
+    intervals: Sequence[float], labels: Sequence[str] | Literal[False]
+) -> tuple[list[float], list[str] | Literal[False]]:
+    if not isinstance(intervals, Sequence) or isinstance(intervals, (str, bytes)):
+        msg = "intervals must be a sequence of numeric breakpoints"
+        raise TypeError(msg)
+    # Rounding NumPy integers with math.ceil or math.floor can lose precision.
+    breaks: list[float] = [
+        int(value) if isinstance(value, Integral) else value for value in intervals
+    ]
+    if not all(isinstance(value, int) or isfinite(value) for value in breaks):
+        msg = "intervals must not contain NaN or infinity"
+        raise ComputeError(msg)
+    if any(left >= right for left, right in pairwise(breaks)):
+        msg = "intervals must be strictly increasing"
+        raise ComputeError(msg)
+    if labels is False:
+        return breaks, False
+    if (
+        not isinstance(labels, Sequence)
+        or isinstance(labels, str)
+        or not all(isinstance(label, str) for label in labels)
+    ):
+        msg = "labels must be a sequence of strings or False"
+        raise TypeError(msg)
+    n_bins = len(breaks) + 1
+    if len(labels) != n_bins:
+        msg = f"expected {n_bins} labels (len(intervals) + 1), got {len(labels)}"
+        raise ShapeError(msg)
+    if len(set(labels)) != len(labels):
+        msg = "labels are not unique"
+        raise DuplicateError(msg)
+    return breaks, list(labels)
+
+
 def _validate_rolling_arguments(
     window_size: int, min_samples: int | None
 ) -> tuple[int, int]:
@@ -1506,7 +1561,7 @@ def native_repr(compliant: Any) -> str:
 def generate_repr(header: str, native_repr: str) -> str:
     try:
         terminal_width = os.get_terminal_size().columns
-    except OSError:
+    except (AttributeError, OSError):  # Emscripten/Pyodide has no `os.get_terminal_size`
         terminal_width = int(os.getenv("COLUMNS", 80))  # noqa: PLW1508
     native_lines = native_repr.expandtabs().splitlines()
     max_native_width = max((len(line) for line in native_lines), default=0)
@@ -2150,6 +2205,52 @@ def floor_mod(expr: _SupportsFloorModT, other: _SupportsFloorModT) -> _SupportsF
     return ((expr % other) + other) % other
 
 
+class BinSearchEdges(NamedTuple):
+    """Breakpoints prepared for a sorted search.
+
+    Attributes:
+        edges: Breakpoints representable in the comparison dtype.
+        offset: Number of breakpoints below the dtype's range, added to each bin index.
+        dtype: Dtype used to compare the values and breakpoints.
+    """
+
+    edges: Sequence[float]
+    offset: int
+    dtype: IntoDType
+
+
+def bin_search_edges(
+    dtype: DType, version: Version, intervals: Sequence[float], *, right_closed: bool
+) -> BinSearchEdges:
+    """Round each breakpoint up for left-closed bins and down for right-closed bins."""
+    dtypes = version.dtypes
+    if dtype.is_float():
+        direction = -inf if right_closed else inf
+        needs_adjustment = gt if right_closed else lt
+        float_bounds = []
+        for edge in intervals:
+            try:
+                rounded = float(edge)
+            except OverflowError:
+                rounded = inf if edge > 0 else -inf
+            # A wide integer can round to a Float64 on the wrong side of the edge.
+            if needs_adjustment(rounded, edge):
+                rounded = nextafter(rounded, direction)
+            float_bounds.append(rounded)
+        return BinSearchEdges(float_bounds, 0, dtypes.Float64)
+    if not dtype.is_integer():
+        msg = f"`bin_intervals` operation not supported for dtype `{dtype}`"
+        raise InvalidOperationError(msg)
+    round_edge = floor if right_closed else ceil
+    bounds = [round_edge(edge) for edge in intervals]
+    unsigned = dtype.is_unsigned_integer()
+    comparison_dtype = dtypes.UInt64 if unsigned else dtypes.Int64
+    lower = 0 if unsigned else -(2**63)
+    start = bisect_left(bounds, lower)
+    stop = bisect_left(bounds, lower + 2**64)
+    return BinSearchEdges(bounds[start:stop], start, comparison_dtype)
+
+
 def inherit_doc(
     tp_parent: Callable[P, R1], /
 ) -> Callable[[_Constructor[_T, P, R2]], _Constructor[_T, P, R2]]:
@@ -2488,6 +2589,3 @@ so plugins can compare against it with `default is NO_DEFAULT`.
 """
 # keep this for tubular https://github.com/azukds/tubular/issues/725
 no_default = NO_DEFAULT
-
-# Can be imported from types in Python 3.10
-NoneType = type(None)

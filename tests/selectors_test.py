@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Literal
 
 import pytest
@@ -9,6 +9,7 @@ from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 import narwhals.selectors as ncs
+from narwhals.exceptions import InvalidOperationError
 from tests.utils import (
     PANDAS_VERSION,
     POLARS_VERSION,
@@ -253,7 +254,7 @@ def test_datetime(constructor: Constructor, request: pytest.FixtureRequest) -> N
     assert df.with_columns(
         nw.col("ts_ms").dt.replace_time_zone("UTC").alias("ts_utc")
     ).select(
-        ncs.datetime(time_unit=["ms", "us"], time_zone=[None, timezone.utc])
+        ncs.datetime(time_unit=["ms", "us"], time_zone=[None, UTC])
     ).collect_schema().names() == ["ts_ms", "ts_us", "ts_utc"]
 
 
@@ -292,18 +293,17 @@ def test_datetime_no_tz(constructor: Constructor) -> None:
     ],
 )
 def test_set_ops(
-    constructor: Constructor,
-    selector: nw.selectors.Selector,
-    expected: list[str],
-    request: pytest.FixtureRequest,
+    constructor: Constructor, selector: nw.selectors.Selector, expected: list[str]
 ) -> None:
-    if (
-        any(x in str(constructor) for x in ("duckdb", "sqlframe", "ibis"))
-        and not expected
-    ):
-        # https://github.com/narwhals-dev/narwhals/issues/2469
-        request.applymarker(pytest.mark.xfail)
     df = nw.from_native(constructor(data))
+    if not expected and df.implementation in {
+        nw.Implementation.DUCKDB,
+        nw.Implementation.IBIS,
+        nw.Implementation.SQLFRAME,
+    }:
+        with pytest.raises(InvalidOperationError, match="zero columns"):
+            df.select(selector)
+        return
     result = df.select(selector).collect_schema().names()
     assert result == expected
 

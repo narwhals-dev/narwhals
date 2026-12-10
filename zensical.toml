@@ -24,6 +24,8 @@ nav = [
         "concepts/column_names.md",
         "concepts/boolean.md",
         "concepts/null_handling.md",
+        "concepts/schema_inference.md",
+        "concepts/thread_safety.md",
     ]},
     {"Overhead" = "overhead.md"},
     {"Perfect backwards compatibility policy" = "backcompat.md"},
@@ -92,6 +94,7 @@ nav = [
 
 extra_css = [
     "css/extra.css",
+    "css/cards.css",
     "https://unpkg.com/katex@0/dist/katex.min.css",
 ]
 extra_javascript = [
@@ -162,3 +165,6 @@ emoji_generator = "zensical.extensions.emoji.to_svg"
 
 [project.markdown_extensions.pymdownx.arithmatex]
 generic = true
+
+[project.markdown_extensions.zensical.extensions]
+macros = { include_dir = "docs/includes", include_yaml = { projects = "docs/data/projects.yml" } }

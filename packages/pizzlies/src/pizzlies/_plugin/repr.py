@@ -59,7 +59,7 @@ def available_width() -> int:
     """The width a repr can use inside Narwhals' box, before it gives up on showing it."""
     try:
         width = os.get_terminal_size().columns
-    except OSError:
+    except (AttributeError, OSError):  # Emscripten/Pyodide has no `os.get_terminal_size`
         width = int(os.getenv("COLUMNS", "80"))
     return width - 2
 

@@ -24,8 +24,7 @@ from narwhals._utils import NO_DEFAULT, Implementation, floor_mod, requires
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
-
-    from typing_extensions import Self
+    from typing import Literal, Self
 
     from narwhals._compliant.typing import Accessor
     from narwhals._expression_parsing import ExprMetadata
@@ -105,6 +104,14 @@ class PolarsExpr:
     def _renamed_min_periods(self, min_samples: int, /) -> dict[str, Any]:
         name = "min_periods" if self._backend_version < (1, 21, 0) else "min_samples"
         return {name: min_samples}
+
+    def approx_quantile(self, quantile: float) -> Self:
+        result = (
+            self.native.quantile(quantile, "linear")
+            if BACKEND_VERSION < (2,)
+            else self.native.approx_quantile(quantile)
+        )
+        return self._with_native(result)
 
     def cast(self, dtype: IntoDType) -> Self:
         dtype_pl = narwhals_to_native_dtype(dtype, self._version)
@@ -238,6 +245,33 @@ class PolarsExpr:
         )
         kwargs = {} if pl_version < (0, 20, 31) else {"returns_scalar": returns_scalar}
         native = self.native.map_batches(function, return_dtype_pl, **kwargs)
+        return self._with_native(native)
+
+    @requires.backend_version((0, 20, 8))
+    def bin_intervals(
+        self,
+        intervals: Sequence[float],
+        *,
+        labels: Sequence[str] | Literal[False],
+        right_closed: bool,
+    ) -> Self:
+        if BACKEND_VERSION < (2,):
+            bin_labels = (
+                [str(i) for i in range(len(intervals) + 1)] if labels is False else labels
+            )
+            # Polars cut maps NaN to null. Positive infinity belongs to the last bin.
+            native = (
+                self.native.fill_nan(float("inf"))
+                .cut(intervals, labels=bin_labels, left_closed=not right_closed)
+                .cast(pl.Enum(bin_labels))
+            )
+            if labels is False:
+                native = native.to_physical().cast(pl.UInt32)
+        else:
+            breaks = pl.Series(intervals, dtype=pl.Float64)
+            native = self.native.bin_intervals(
+                breaks, labels=labels, right_closed=right_closed
+            )
         return self._with_native(native)
 
     @requires.backend_version((1,))

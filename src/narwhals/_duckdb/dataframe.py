@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import suppress
 from functools import reduce
 from operator import and_
 from typing import TYPE_CHECKING, Any, Literal
@@ -8,6 +9,8 @@ import duckdb
 from duckdb import StarExpression
 
 from narwhals._duckdb.utils import (
+    BACKEND_VERSION,
+    DEFAULT_CONNECTION_LOCK,
     DeferredTimeZone,
     F,
     catch_duckdb_exception,
@@ -38,11 +41,12 @@ if TYPE_CHECKING:
     from io import BytesIO
     from pathlib import Path
     from types import ModuleType
+    from typing import Self
 
     import pandas as pd
     import pyarrow as pa
     from duckdb import Expression
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals._compliant.typing import CompliantDataFrameAny
     from narwhals._duckdb.expr import DuckDBExpr
@@ -181,15 +185,19 @@ class DuckDBLazyFrame(
         selection = [
             val.alias(name) for name, val in evaluate_exprs_and_aliases(self, *exprs)
         ]
+        if error := self._check_empty_selection_supported(selection):
+            raise error
         try:
             return self._with_native(self.native.aggregate(selection))
         except Exception as e:  # noqa: BLE001
             raise catch_duckdb_exception(e, self) from None
 
     def select(self, *exprs: DuckDBExpr) -> Self:
-        selection = (
+        selection = [
             val.alias(name) for name, val in evaluate_exprs_and_aliases(self, *exprs)
-        )
+        ]
+        if error := self._check_empty_selection_supported(selection):
+            raise error
         try:
             return self._with_native(self.native.select(*selection))
         except Exception as e:  # noqa: BLE001
@@ -410,12 +418,15 @@ class DuckDBLazyFrame(
                 ON {condition}
                 """  # noqa: S608
 
-        try:
-            joined = duckdb.sql(query("_narwhals_asof_lhs"))
-        except duckdb.InvalidInputException:
-            # Not on the default connection. `rel.query` runs on the relation's own,
-            # at the cost of a view, see `temporary_view_name`. Unavoidable until the
-            # relational API gains ASOF LEFT JOIN support.
+        joined = None
+        if BACKEND_VERSION < (2,):
+            # `rel.query`'s view would outlive the frame on the default connection.
+            with DEFAULT_CONNECTION_LOCK, suppress(duckdb.InvalidInputException):
+                joined = duckdb.sql(query("_narwhals_asof_lhs"))
+        if joined is None:  # pragma: no branch  # only False on duckdb<2
+            # `rel.query` runs on the relation's own connection, at the cost of a view,
+            # see `temporary_view_name`. Unavoidable until the relational API gains
+            # ASOF LEFT JOIN support.
             view = temporary_view_name(lhs)
             joined = lhs.query(view, query(view))
         assert joined is not None  # noqa: S101
@@ -578,11 +589,14 @@ class DuckDBLazyFrame(
                     value {col(value_name)}
                 """
 
-        try:
-            unpivoted = duckdb.sql(query("_rel"))
-        except duckdb.InvalidInputException:
-            # Not on the default connection. `rel.query` runs on the relation's own,
-            # at the cost of a view, see `temporary_view_name`.
+        unpivoted = None
+        if BACKEND_VERSION < (2,):
+            # `rel.query`'s view would outlive the frame on the default connection.
+            with DEFAULT_CONNECTION_LOCK, suppress(duckdb.InvalidInputException):
+                unpivoted = duckdb.sql(query("_rel"))
+        if unpivoted is None:  # pragma: no branch  # only False on duckdb<2
+            # `rel.query` runs on the relation's own connection, at the cost of a view,
+            # see `temporary_view_name`.
             view = temporary_view_name(_rel)
             unpivoted = _rel.query(view, query(view))
         assert unpivoted is not None  # noqa: S101

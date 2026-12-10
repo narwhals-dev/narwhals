@@ -29,9 +29,9 @@ from narwhals.exceptions import InvalidOperationError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
+    from typing import Self
 
     import dask.dataframe.dask_expr as dx
-    from typing_extensions import Self
 
     from narwhals._compliant.typing import (
         AliasNames,
@@ -739,12 +739,14 @@ class DaskExpr(
         return DaskExprListNamespace(self)
 
     any_value = not_implemented()
+    approx_quantile = not_implemented()
     filter = not_implemented(
         hint=length_changing_hint(
             instead_of="lf.select(nw.col('a').filter(nw.col('b') > 0))",
             use="lf.filter(nw.col('b') > 0).select('a')",
         )
     )
+    bin_intervals = not_implemented()
     first = not_implemented()
     rank = not_implemented()
     last = not_implemented()

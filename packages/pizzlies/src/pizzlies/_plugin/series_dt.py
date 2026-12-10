@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from calendar import monthrange
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from narwhals.compliant import DateTimeNamespace
 from pizzlies._plugin._vendored import Interval, SeriesNamespace
+from pizzlies._plugin.series import apply_dtype_rules
 from pizzlies._plugin.utils import (
     EPOCH_NAIVE,
     MICROSECONDS_PER_UNIT,
@@ -85,7 +86,7 @@ class DictSeriesDateTimeNamespace(
 
         def fn(value: datetime) -> datetime:
             if value.tzinfo is None:
-                value = value.replace(tzinfo=timezone.utc)
+                value = value.replace(tzinfo=UTC)
             return value.astimezone(tzinfo)
 
         return self._unary(fn)
@@ -184,7 +185,13 @@ class DictSeriesDateTimeNamespace(
                     year=1970 + floored // 12, month=floored % 12 + 1, day=1
                 )
                 if isinstance(start, datetime):
-                    return start.replace(hour=0, minute=0, second=0, microsecond=0)
+                    # NOTE: The input's `fold` says nothing about the period start, so reset it.
+                    start = start.replace(
+                        hour=0, minute=0, second=0, microsecond=0, fold=0
+                    )
+                    if start.tzinfo is not None:
+                        # A local midnight in a DST gap moves to the next valid wall time.
+                        return start.astimezone(UTC).astimezone(start.tzinfo)
                 return start
 
             return self._unary(fn)
@@ -234,3 +241,6 @@ class DictSeriesDateTimeNamespace(
             delta = Interval(multiple, unit).to_timedelta()
 
         return self._unary(lambda value: value + delta)
+
+
+apply_dtype_rules(DictSeriesDateTimeNamespace, "dt")

@@ -11,6 +11,7 @@ from narwhals._utils import (
     Version,
     _Implementation,
     _resolve_sample_size,
+    _validate_bin_intervals,
     _validate_rolling_arguments,
     eager_namespace,
     ensure_type,
@@ -22,6 +23,7 @@ from narwhals._utils import (
     supports_arrow_c_array,
     supports_arrow_c_stream,
     unstable,
+    validate_quantile,
 )
 from narwhals.dependencies import (
     _is_pyarrow_array,
@@ -45,12 +47,11 @@ from narwhals.typing import IntoSeriesT
 
 if TYPE_CHECKING:
     from types import ModuleType
-    from typing import NoReturn
+    from typing import NoReturn, Self
 
     import pandas as pd
     import polars as pl
     import pyarrow as pa
-    from typing_extensions import Self
 
     from narwhals._compliant import CompliantSeries
     from narwhals._translate import IntoArrowSeries
@@ -1034,6 +1035,53 @@ class Series(Generic[IntoSeriesT]):
             self._compliant_series.clip(
                 lower_bound=self._extract_native(lower_bound),
                 upper_bound=self._extract_native(upper_bound),
+            )
+        )
+
+    @unstable
+    def bin_intervals(
+        self,
+        intervals: Sequence[float],
+        *,
+        labels: Sequence[str] | Literal[False],
+        right_closed: bool = False,
+    ) -> Self:
+        """Assign each integer or floating-point value to a bin.
+
+        Warning:
+            This functionality is considered **unstable**. It may be changed at any point
+            without it being considered a breaking change.
+
+        Arguments:
+            intervals: Strictly increasing, finite breakpoints. Pass `[]` for a single bin.
+            labels: One unique string per bin, or `False` for zero-based `UInt32` indices.
+            right_closed: Use right-closed bins `(a, b]` instead of left-closed `[a, b)`.
+
+        Notes:
+            - Labelled output is `Categorical` on PyArrow and `Enum` elsewhere.
+            - Nulls stay null and NaN goes in the last bin. NumPy-backed pandas treats
+              NaN as null, so `labels=False` returns `Float64` when a value is missing.
+            - The Polars backend requires Polars 0.20.8 or newer. It compares breakpoints
+              as `Float64`, so binning can lose precision beyond `2**53` in magnitude.
+
+        Examples:
+            >>> import pandas as pd
+            >>> import narwhals as nw
+            >>>
+            >>> s_native = pd.Series([0, 1, 2, 3])
+            >>> nw.from_native(s_native, series_only=True).bin_intervals(
+            ...     [1, 2], labels=False
+            ... ).to_native()
+            0    0
+            1    1
+            2    2
+            3    2
+            dtype: uint32
+        """
+        intervals, labels = _validate_bin_intervals(intervals, labels)
+        return self._with_compliant(
+            self._compliant_series.bin_intervals(
+                intervals, labels=labels, right_closed=right_closed
             )
         )
 
@@ -2098,6 +2146,42 @@ class Series(Generic[IntoSeriesT]):
             level=self._level,
         )
 
+    @unstable
+    def approx_quantile(self, quantile: float) -> float:
+        """Get an approximate quantile value of the series.
+
+        Warning:
+            This functionality is considered **unstable**, as it is in Polars.
+            It may be changed at any point without it being considered a breaking change.
+
+        Null values are ignored. If there are no non-null elements, the result is null.
+
+        Approximate quantiles trade accuracy for lower memory use, so results can
+        differ between backends and between runs. On in-memory backends they are
+        not necessarily faster than `quantile`.
+
+        Arguments:
+            quantile: Quantile between 0.0 and 1.0.
+
+        Note:
+            - pandas-like backends and Polars before 2.0 compute the exact quantile with
+                linear interpolation.
+            - The result type follows the backend: for integer input, Polars returns
+                an integer, whereas pandas and PyArrow return a float.
+            - Polars counts NaN as a value, whereas pandas and PyArrow ignore it.
+
+        Examples:
+            >>> import polars as pl
+            >>> import narwhals as nw
+            >>>
+            >>> s_native = pl.Series([1.0, 2.0, 3.0])
+            >>> s_nw = nw.from_native(s_native, series_only=True)
+            >>> s_nw.approx_quantile(0.5)
+            2.0
+        """
+        validate_quantile(quantile)
+        return self._compliant_series.approx_quantile(quantile=quantile)
+
     def quantile(
         self, quantile: float, interpolation: RollingInterpolationMethod
     ) -> float:
@@ -2856,14 +2940,19 @@ class Series(Generic[IntoSeriesT]):
     ) -> DataFrame[Any]:
         """Bin values into buckets and count their occurrences.
 
+        Null and NaN values are not counted.
+
         Warning:
             This functionality is considered **unstable**. It may be changed at any point
             without it being considered a breaking change.
 
         Arguments:
-            bins: A monotonically increasing sequence of values.
-            bin_count: If no bins provided, this will be used to determine the distance of the bins.
-            include_breakpoint: Include a column that shows the intervals as categories.
+            bins: A monotonically increasing sequence of bin edges.
+            bin_count: Number of equal-width bins spanning the data, used when `bins`
+                is not given. If every value is null or NaN, the bins span [0, 1].
+                Defaults to 10.
+            include_breakpoint: Include a `breakpoint` column with the upper edge of
+                each bin.
 
         Examples:
             >>> import pandas as pd
