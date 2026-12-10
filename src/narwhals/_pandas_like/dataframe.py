@@ -506,7 +506,8 @@ class PandasLikeDataFrame(
         return self.select(row_index, plx.all())
 
     def row(self, index: int) -> tuple[Any, ...]:
-        return tuple(x for x in self.native.iloc[index])
+        # `iloc[[index]]` keeps each column's dtype; `iloc[index]` upcasts across them.
+        return next(self._row_tuples(self.native.iloc[[index]]), ())
 
     def filter(self, predicate: PandasLikeExpr) -> Self:
         mask = self._evaluate_single_output_expr(predicate)
