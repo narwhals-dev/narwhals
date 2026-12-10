@@ -264,15 +264,16 @@ class ArrowDataFrame(
     ) -> Iterator[tuple[Any, ...]] | Iterator[dict[str, Any]]:
         df = self.native
         num_rows = df.num_rows
-        step = max(buffer_size, 1)
+        chunk_size = max(buffer_size, 1)
+        it = range(0, num_rows, chunk_size)
 
         if not named:
-            for i in range(0, num_rows, step):
-                rows = df[i : i + step].to_pydict().values()
+            for offset in it:
+                rows = df[offset : offset + chunk_size].to_pydict().values()
                 yield from zip(*rows, strict=True)
         else:
-            for i in range(0, num_rows, step):
-                yield from df[i : i + step].to_pylist()
+            for offset in it:
+                yield from df[offset : offset + chunk_size].to_pylist()
 
     def get_column(self, name: str) -> ArrowSeries:
         if not isinstance(name, str):

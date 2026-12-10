@@ -417,26 +417,25 @@ class PandasLikeDataFrame(
 
     @staticmethod
     def _row_tuples(native: Any) -> Iterator[tuple[Any, ...]]:
-        # Not `itertuples` (NumPy scalars for nullable dtypes), and not `tolist` for
-        # those dtypes either: it also returns NumPy scalars on pandas<2.
-        columns = (
-            s.to_numpy(dtype=object).tolist()
-            if is_dtype_numpy_nullable(s.dtype)
-            else s.tolist()
-            for _, s in native.items()  # noqa: PERF102
+        # `itertuples`, and `tolist` on pandas<2, return NumPy scalars for masked dtypes.
+        column_values = (
+            series.to_numpy(dtype=object).tolist()
+            if is_dtype_numpy_nullable(series.dtype)
+            else series.tolist()
+            for _, series in native.items()  # noqa: PERF102
         )
-        return zip(*columns, strict=True)
+        return zip(*column_values, strict=True)
 
     def iter_rows(
         self, *, named: bool, buffer_size: int
     ) -> Iterator[tuple[Any, ...]] | Iterator[dict[str, Any]]:
         native = self.native
-        col_names = self.columns
-        step = max(buffer_size, 1)
-        for offset in range(0, len(native), step):
-            rows = self._row_tuples(native.iloc[offset : offset + step])
+        columns = self.columns
+        chunk_size = max(buffer_size, 1)
+        for offset in range(0, len(native), chunk_size):
+            rows = self._row_tuples(native.iloc[offset : offset + chunk_size])
             if named:
-                yield from (dict(zip(col_names, row, strict=True)) for row in rows)
+                yield from (dict(zip(columns, row, strict=True)) for row in rows)
             else:
                 yield from rows
 
