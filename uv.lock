@@ -2270,7 +2270,7 @@ typing = [
 
 [[package]]
 name = "narwhals-tpch"
-version = "0.1.0"
+version = "0.0.1"
 source = { editable = "packages/narwhals-tpch" }
 dependencies = [
     { name = "narwhals", extra = ["duckdb", "polars"] },
