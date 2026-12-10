@@ -242,13 +242,15 @@ conflicts = [
   ],
 ]
 
+# Members share this lock, the root environment, and its `requires-python` and `conflicts`.
+# A package joins only if all of that holds: installing it changes no narwhals behaviour,
+# its dependencies resolve alongside every root group, and its tests need no isolated env.
+# Packages under `packages/` that are not listed here are standalone, with their own
+# environment and lock file: installing `narwhals-dask` replaces the built-in Dask backend
+# and its `dask` requirement conflicts with the `extreme-*` groups, and `pizzlies` runs the
+# test suite in a minimal environment (the `plugins` group installs it from source below).
 [tool.uv.workspace]
-members = ["packages/*"]
-# NOTE: the standalone plugins have their own environment and lock file. Installing
-# `narwhals-dask` replaces the built-in Dask backend, and its `dask` requirement conflicts
-# with the `extreme-*` groups. `pizzlies` is released on its own; the `plugins` group
-# installs it from source below.
-exclude = ["packages/narwhals-dask", "packages/pizzlies"]
+members = ["packages/narwhals-tpch"]
 
 [tool.uv.sources]
 pizzlies = { path = "packages/pizzlies", editable = true }
@@ -561,7 +563,7 @@ ignore = [
   "../../../**/Lib",      # stdlib
   "../../../**/typeshed*" # typeshed-fallback
 ]
-extraPaths = ["packages/narwhals-dask/src"]
+extraPaths = ["packages/narwhals-dask/src", "packages/narwhals-tpch/src"]
 
 [tool.pyrefly]
 search-path = ["src", ".", "packages/narwhals-dask/src"]

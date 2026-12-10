@@ -16,6 +16,9 @@ repos:
   rev: "0.13.10"
   hooks:
     - id: uv-lock
+      # The root lock records the metadata of local packages (workspace members and path
+      # sources), so their `pyproject.toml` changes need a relock too.
+      files: ^(uv\.lock|uv\.toml|(packages/[^/]+/)?pyproject\.toml)$
 - repo: https://github.com/codespell-project/codespell
   rev: 'v2.4.3'
   hooks:

@@ -32,7 +32,8 @@ uv run --group core-tests --group tpch --extra dask --extra pandas \
 * A given query for all the backends:
 
     ```bash
-    uv run pytest packages/narwhals-tpch/tests -k "q1-"
+    uv run --group core-tests --group tpch --extra dask --extra pandas \
+        pytest packages/narwhals-tpch/tests -k "q1-"
     ```
 
     Why the extra dash? That's not a typo! `-k q1` would also match `q11`, `q12`, and
@@ -41,5 +42,8 @@ uv run --group core-tests --group tpch --extra dask --extra pandas \
 * A given query for a single backend:
 
     ```bash
-    uv run pytest packages/narwhals-tpch/tests -k "q1-pandas[pyarrow]"
+    uv run --group core-tests --group tpch --extra dask --extra pandas \
+        pytest packages/narwhals-tpch/tests -k "q1-pandas[pyarrow]"
     ```
+
+[uv workspace]: https://docs.astral.sh/uv/concepts/projects/workspaces/
