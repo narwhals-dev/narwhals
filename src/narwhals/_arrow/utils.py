@@ -585,10 +585,9 @@ def map_get(array: ChunkedArrayAny, key: NonNestedLiteral) -> ChunkedArrayAny:
 
 
 def map_len(array: ChunkedArrayAny) -> ChunkedArrayAny:
-    """Return each map's entry count as `uint32`, with nulls for null maps."""
     map_type = cast("pa.MapType[Any, Any]", array.type)
     entries = pa.struct([map_type.key_field, map_type.item_field])
-    # `list_value_length` has no Map kernel. Sliced maps can allocate new offsets.
+    # `list_value_length` has no Map kernel; a Map array has the layout of this list type.
     as_list: ChunkedArrayAny = array.cast(pa.list_(entries))
     lengths = pc.list_value_length(as_list).cast(pa.uint32())
     return cast("ChunkedArrayAny", lengths)

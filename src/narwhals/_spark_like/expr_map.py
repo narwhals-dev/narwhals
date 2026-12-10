@@ -25,7 +25,7 @@ class SparkLikeExprMapNamespace(
     def len(self) -> SparkLikeExpr:
         def func(expr: Column) -> Column:
             F = self.compliant._F
-            # SQLFrame 3.22.0 does not expose map_keys in its DuckDB functions module.
+            # Not `F.map_keys`: SQLFrame 3.22 doesn't have it.
             return F.array_size(F.call_function("map_keys", expr)).cast("int")
 
         return self.compliant._with_elementwise(func)

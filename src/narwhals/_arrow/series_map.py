@@ -11,8 +11,8 @@ if TYPE_CHECKING:
 
 
 class ArrowSeriesMapNamespace(ArrowSeriesNamespace, MapNamespace["ArrowSeries"]):
-    def len(self) -> ArrowSeries:
-        return self.with_native(map_len(self.native))
-
     def get(self, key: NonNestedLiteral) -> ArrowSeries:
         return self.with_native(map_get(self.native, key))
+
+    def len(self) -> ArrowSeries:
+        return self.with_native(map_len(self.native))
