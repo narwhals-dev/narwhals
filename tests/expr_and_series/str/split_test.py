@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from importlib.util import find_spec
+from typing import Any, Literal
 
 import pytest
 
@@ -55,3 +56,87 @@ def test_str_split_series(
     df = nw.from_native(constructor_eager(data), eager_only=True)
     result_series = df["s"].str.split(by=by)
     assert_equal_data({"s": result_series}, expected)
+
+
+@pytest.mark.parametrize(
+    "by",
+    [
+        pytest.param("||", id="double-pipe"),
+        pytest.param("..", id="double-dot"),
+        pytest.param("[.]", id="brackets"),
+        pytest.param("\\", id="backslash"),
+        pytest.param(".", id="dot"),
+    ],
+)
+def test_str_split_literal(
+    constructor: Constructor, by: str, request: pytest.FixtureRequest
+) -> None:
+    if (
+        constructor.__name__.startswith("pandas")
+        and "pyarrow" not in constructor.__name__
+    ):
+        pytest.skip("String splitting requires pyarrow-backed pandas columns")
+    data = {
+        "s": [
+            f"left{by}right",
+            f"{by}left{by}",
+            f"left{by}{by}right",
+            f"左{by}右",
+            "unchanged",
+            "",
+            None,
+        ]
+    }
+    expected = {
+        "s": [
+            ["left", "right"],
+            ["", "left", ""],
+            ["left", "", "right"],
+            ["左", "右"],
+            ["unchanged"],
+            [""],
+            None,
+        ]
+    }
+    if (
+        "dask" in str(constructor)
+        and find_spec("narwhals_dask") is None
+        and by in {"||", "..", "[.]"}
+    ):
+        request.applymarker(
+            pytest.mark.xfail(
+                reason="Built-in Dask splits multi-character delimiters as regex",
+                raises=AssertionError,
+                strict=True,
+            )
+        )
+    df = nw.from_native(constructor(data))
+    result = df.select(nw.col("s").str.split(by))
+    assert_equal_data(result, expected)
+    if isinstance(df, nw.DataFrame):
+        series = df["s"].str.split(by)
+        assert_equal_data({"s": series}, expected)
+
+
+@pytest.mark.parametrize("dialect", ["bigquery", "snowflake"])
+@pytest.mark.parametrize("by", ["||", "[.]", "\\", " ", "-"])
+def test_str_split_sqlframe_literal_dialects(
+    dialect: Literal["bigquery", "snowflake"], by: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("sqlframe")
+    from sqlframe.base.session import _BaseSession
+    from sqlframe.bigquery import BigQuerySession
+    from sqlframe.snowflake import SnowflakeSession
+    from sqlglot import exp, parse_one
+
+    session_type = BigQuerySession if dialect == "bigquery" else SnowflakeSession
+    # Compile SQL without opening cloud connections or loading credentials.
+    monkeypatch.setattr(_BaseSession, "_instance", None)
+    monkeypatch.setattr(session_type, "__init__", _BaseSession.__init__)
+    session = session_type.Builder().getOrCreate()
+    native = session.createDataFrame([(f"left{by}right",)], schema=["s"])
+    result = nw.from_native(native).select(nw.col("s").str.split(by))
+    query = result.to_native().sql(dialect=dialect, pretty=False)
+    split_node = parse_one(query, read=dialect).find(exp.Split)
+    assert split_node is not None
+    assert split_node.expression == exp.Literal.string(by)
