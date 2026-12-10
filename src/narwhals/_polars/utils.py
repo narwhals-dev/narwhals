@@ -76,6 +76,12 @@ FROM_DICTS_ACCEPTS_MAPPINGS: Final[bool] = BACKEND_VERSION >= (1, 30, 0)
 HAS_UINT_128: Final[bool] = BACKEND_VERSION >= (1, 34, 0)
 """https://github.com/pola-rs/polars/pull/24346"""
 
+HAS_FLOAT_16: Final[bool] = BACKEND_VERSION >= (1, 36, 0)
+"""https://github.com/pola-rs/polars/pull/25185"""
+
+HAS_MAP: Final[bool] = BACKEND_VERSION >= (2, 0, 0)
+"""https://github.com/pola-rs/polars/pull/28984"""
+
 BINARY_ADD_UPCASTS_DECIMAL_TO_FLOAT: Final[bool] = BACKEND_VERSION >= (1, 34, 0)
 """Polars >= 1.34 upcasts `Decimal + float` to `Float64` (matching `int`/`Float32` promotion).
 
@@ -108,7 +114,7 @@ def extract_args_kwargs(
     return it_args, {k: extract_native(v) for k, v in kwds.items()}
 
 
-@lru_cache(maxsize=16)
+@lru_cache(maxsize=128)
 def native_to_narwhals_dtype(  # noqa: C901, PLR0912
     dtype: pl.DataType, version: Version
 ) -> DType:
@@ -117,6 +123,8 @@ def native_to_narwhals_dtype(  # noqa: C901, PLR0912
         return dtypes.Float64()
     if dtype == pl.Float32:
         return dtypes.Float32()
+    if HAS_FLOAT_16 and dtype == pl.Float16:
+        return dtypes.Float16()
     if HAS_INT_128 and dtype == pl.Int128:
         return dtypes.Int128()
     if dtype == pl.Int64:
@@ -143,7 +151,7 @@ def native_to_narwhals_dtype(  # noqa: C901, PLR0912
         return dtypes.Boolean()
     if dtype == pl.Object:
         return dtypes.Object()
-    if dtype == pl.Categorical:
+    if isinstance(dtype, pl.Categorical):
         return dtypes.Categorical()
     if isinstance(dtype, pl.Enum):
         if version is Version.V1:
@@ -165,7 +173,7 @@ def native_to_narwhals_dtype(  # noqa: C901, PLR0912
     if isinstance(dtype, pl.List):
         return dtypes.List(native_to_narwhals_dtype(dtype.inner, version))
     if isinstance(dtype, pl.Array):
-        outer_shape = dtype.width if BACKEND_VERSION < (0, 20, 30) else dtype.size
+        outer_shape = dtype.width if BACKEND_VERSION < (0, 20, 30) else dtype.size  # type: ignore[attr-defined]
         return dtypes.Array(native_to_narwhals_dtype(dtype.inner, version), outer_shape)
     if isinstance(dtype, pl.Decimal):
         return dtypes.Decimal(dtype.precision, dtype.scale)
@@ -173,6 +181,11 @@ def native_to_narwhals_dtype(  # noqa: C901, PLR0912
         return dtypes.Time()
     if dtype == pl.Binary:
         return dtypes.Binary()
+    if HAS_MAP and isinstance(dtype, pl.Map):
+        return dtypes.Map(
+            native_to_narwhals_dtype(dtype.key, version),
+            native_to_narwhals_dtype(dtype.value, version),
+        )
     return dtypes.Unknown()
 
 
@@ -183,7 +196,8 @@ def _version_dependent_dtypes() -> dict[type[DType], pl.DataType]:
     if not HAS_INT_128:  # pragma: no cover
         return {}
     nw_to_pl: dict[type[DType], pl.DataType] = {dtypes.Int128: pl.Int128()}
-    return nw_to_pl | {dtypes.UInt128: pl.UInt128()} if HAS_UINT_128 else nw_to_pl
+    nw_to_pl = nw_to_pl | {dtypes.UInt128: pl.UInt128()} if HAS_UINT_128 else nw_to_pl
+    return nw_to_pl | {dtypes.Float16: pl.Float16()} if HAS_FLOAT_16 else nw_to_pl
 
 
 NW_TO_PL_DTYPES: Mapping[type[DType], pl.DataType] = {
@@ -242,6 +256,14 @@ def narwhals_to_native_dtype(  # noqa: C901
         return pl.Array(narwhals_to_native_dtype(dtype.inner, version), **kwargs)
     if isinstance_or_issubclass(dtype, dtypes.Decimal):
         return pl.Decimal(dtype.precision, dtype.scale)
+    if isinstance_or_issubclass(dtype, dtypes.Map):
+        if not HAS_MAP:  # pragma: no cover
+            msg = f"`Map` dtype is only supported for 'polars>=2.0', found version {BACKEND_VERSION}."
+            raise NotImplementedError(msg)
+        return pl.Map(
+            narwhals_to_native_dtype(dtype.key, version),
+            narwhals_to_native_dtype(dtype.value, version),
+        )
     return pl.Unknown()  # pragma: no cover
 
 
@@ -337,14 +359,18 @@ class PolarsStringNamespace(PolarsAnyNamespace[CompliantT, NativeT_co]):
     @abc.abstractmethod
     def zfill(self, width: int) -> CompliantT: ...
 
+    @abc.abstractmethod
+    def slice(self, offset: int, length: int | None) -> CompliantT: ...
+
     len_chars: Method[CompliantT]
     replace: Method[CompliantT]
     replace_all: Method[CompliantT]
     strip_chars: Method[CompliantT]
+    strip_chars_start: Method[CompliantT]
+    strip_chars_end: Method[CompliantT]
     starts_with: Method[CompliantT]
     ends_with: Method[CompliantT]
     contains: Method[CompliantT]
-    slice: Method[CompliantT]
     split: Method[CompliantT]
     to_date: Method[CompliantT]
     to_datetime: Method[CompliantT]
@@ -355,9 +381,24 @@ class PolarsStringNamespace(PolarsAnyNamespace[CompliantT, NativeT_co]):
     pad_end: Method[CompliantT]
 
 
+def native_get_categories(native: pl.Series) -> pl.Series:
+    # NOTE: Polars deprecated `cat.get_categories` in v1.44 and removed it
+    # in v2.0, so we use the workaround they suggest.
+    # See https://github.com/narwhals-dev/narwhals/issues/3895.
+    #
+    # For `Enum`, the declared categories are already unique, ordered, and
+    # null-free, so we can return `dtype.categories` directly.
+    dtype = native.dtype
+    if isinstance(dtype, pl.Enum):
+        return dtype.categories
+    return native.drop_nulls().unique(maintain_order=True).cast(pl.String)
+
+
 class PolarsCatNamespace(PolarsAnyNamespace[CompliantT, NativeT_co]):
     _accessor: ClassVar[Accessor] = "cat"
-    get_categories: Method[CompliantT]
+
+    @abc.abstractmethod
+    def get_categories(self) -> CompliantT: ...
 
 
 class PolarsListNamespace(PolarsAnyNamespace[CompliantT, NativeT_co]):
@@ -381,6 +422,19 @@ class PolarsListNamespace(PolarsAnyNamespace[CompliantT, NativeT_co]):
     sort: Method[CompliantT]
 
     sum: Method[CompliantT]
+
+
+class PolarsMapNamespace(PolarsAnyNamespace[CompliantT, NativeT_co]):
+    _accessor: ClassVar[Accessor] = "map"
+
+    get: Method[CompliantT]
+    len: Method[CompliantT]
+
+    def __getattr__(self, attr: str) -> Callable[..., Any]:
+        if not HAS_MAP:  # pragma: no cover
+            msg = f"`Map` dtype is only supported for 'polars>=2.0', found version {BACKEND_VERSION}."
+            raise NotImplementedError(msg)
+        return super().__getattr__(attr)
 
 
 class PolarsStructNamespace(PolarsAnyNamespace[CompliantT, NativeT_co]):

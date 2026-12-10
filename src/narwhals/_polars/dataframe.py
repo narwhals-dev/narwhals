@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence, Sized
-from typing import TYPE_CHECKING, Any, Final, Generic, Literal, TypeVar, cast, overload
+from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar, cast, overload
 
 import polars as pl
 
@@ -36,11 +36,11 @@ from narwhals.exceptions import ColumnNotFoundError
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
     from types import ModuleType
-    from typing import TypeAlias
+    from typing import Self, TypeAlias
 
     import pandas as pd
     import pyarrow as pa
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals._compliant.typing import CompliantDataFrameAny, CompliantLazyFrameAny
     from narwhals._polars.expr import PolarsExpr
@@ -52,7 +52,7 @@ if TYPE_CHECKING:
     from narwhals.dataframe import DataFrame, LazyFrame
     from narwhals.dtypes import DType
     from narwhals.typing import (
-        IntoSchema,
+        IntoDType,
         JoinStrategy,
         MultiColSelector,
         MultiIndexSelector,
@@ -64,8 +64,6 @@ if TYPE_CHECKING:
 
     T = TypeVar("T")
     R = TypeVar("R")
-
-MYPY: Final = False
 
 Method: TypeAlias = "Callable[..., R]"
 """Generic alias representing all methods implemented via `__getattr__`.
@@ -79,7 +77,6 @@ INHERITED_METHODS = frozenset(
         "clone",
         "drop_nulls",
         "estimated_size",
-        "explode",
         "filter",
         "gather_every",
         "head",
@@ -108,7 +105,6 @@ NativePolarsFrame = TypeVar("NativePolarsFrame", pl.DataFrame, pl.LazyFrame)
 
 class PolarsBaseFrame(Generic[NativePolarsFrame]):
     drop_nulls: Method[Self]
-    explode: Method[Self]
     filter: Method[Self]
     gather_every: Method[Self]
     head: Method[Self]
@@ -167,6 +163,19 @@ class PolarsBaseFrame(Generic[NativePolarsFrame]):
 
     def _with_native(self, df: NativePolarsFrame) -> Self:
         return self.__class__(df, version=self._version)
+
+    def cast(self, dtypes: Mapping[str, IntoDType]) -> Self:
+        try:
+            return self._with_native(
+                self.native.cast(
+                    {
+                        name: narwhals_to_native_dtype(dtype, self._version)
+                        for name, dtype in dtypes.items()
+                    }
+                )
+            )
+        except Exception as e:  # noqa: BLE001
+            raise catch_polars_exception(e) from None
 
     def _with_version(self, version: Version) -> Self:
         return self.__class__(self.native, version=version)
@@ -229,7 +238,7 @@ class PolarsBaseFrame(Generic[NativePolarsFrame]):
         return self._with_native(
             self.native.join(
                 other=other_native,
-                how=how_native,
+                how=how_native,  # type: ignore[arg-type]
                 left_on=left_on,
                 right_on=right_on,
                 suffix=suffix,
@@ -258,7 +267,7 @@ class PolarsBaseFrame(Generic[NativePolarsFrame]):
     ) -> Self:
         if self._backend_version < (1, 0, 0):
             return self._with_native(
-                self.native.melt(
+                self.native.melt(  # type: ignore[attr-defined]
                     id_vars=index,
                     value_vars=on,
                     variable_name=variable_name,
@@ -281,12 +290,64 @@ class PolarsBaseFrame(Generic[NativePolarsFrame]):
 
     def with_row_index(self, name: str, order_by: Sequence[str] | None) -> Self:
         frame = self.native
-        if order_by is None:
-            result = frame.with_row_index(name)
-        else:
-            result = frame.select(
-                pl.int_range(pl.len()).over(order_by=order_by).alias(name), pl.all()
-            )
+        if order_by is not None and self._backend_version < (1, 10):
+            msg = "Cannot pass `order_by` to `with_row_index` for Polars<1.10"
+            raise NotImplementedError(msg)
+        try:
+            if order_by is None:
+                result = frame.with_row_index(name)
+            else:
+                result = frame.select(
+                    pl.int_range(pl.len()).over(order_by=order_by).alias(name), pl.all()
+                )
+        except Exception as e:  # noqa: BLE001
+            raise catch_polars_exception(e) from None
+        return self._with_native(result)
+
+    def explode(
+        self,
+        columns: Sequence[str],
+        *,
+        empty_as_null: bool = True,
+        keep_nulls: bool = True,
+    ) -> Self:
+        try:
+            if self._backend_version < (1, 36):
+                # On old versions the native explode behaves as `empty_as_null=True,
+                # keep_nulls=True`, so backport the flags by dropping rows that no
+                # exploded column keeps. Polars>=1.36 raises on a row that some columns
+                # keep and others drop (e.g. `null` next to `[]` under mixed flags), so
+                # give two of its cells different lengths for the native check to fail.
+                frame = self.native
+                if not (empty_as_null and keep_nulls):
+                    keep = [
+                        pl.all_horizontal(
+                            (col.list.len() != 0) | col.is_null() | empty_as_null,
+                            col.is_not_null() | keep_nulls,
+                        )
+                        for col in map(pl.col, columns)
+                    ]
+                    frame = frame.filter(pl.any_horizontal(keep))
+                    if len(columns) > 1:
+                        mixed = ~pl.all_horizontal(keep)
+                        first, second = map(pl.col, columns[:2])
+                        frame = frame.with_columns(
+                            pl.when(mixed)
+                            .then(first.list.head(0))
+                            .otherwise(first)
+                            .alias(columns[0]),
+                            pl.when(mixed)
+                            .then(second.list.first().repeat_by(1))
+                            .otherwise(second)
+                            .alias(columns[1]),
+                        )
+                result = frame.explode(columns)
+            else:
+                result = self.native.explode(
+                    columns, empty_as_null=empty_as_null, keep_nulls=keep_nulls
+                )
+        except Exception as e:  # noqa: BLE001
+            raise catch_polars_exception(e) from None
 
         return self._with_native(result)
 
@@ -323,7 +384,7 @@ class PolarsDataFrame(PolarsBaseFrame[pl.DataFrame]):
         /,
         *,
         context: _LimitedContext,
-        schema: IntoSchema | Mapping[str, DType | None] | None,
+        schema: Mapping[str, IntoDType | None] | None,
     ) -> Self:
         pl_schema = (
             {
@@ -344,7 +405,7 @@ class PolarsDataFrame(PolarsBaseFrame[pl.DataFrame]):
         /,
         *,
         context: _LimitedContext,
-        schema: IntoSchema | Mapping[str, DType | None] | None,
+        schema: Mapping[str, IntoDType | None] | None,
     ) -> Self:
         pl_schema = (
             {
@@ -379,7 +440,7 @@ class PolarsDataFrame(PolarsBaseFrame[pl.DataFrame]):
         /,
         *,
         context: _LimitedContext,  # NOTE: Maybe only `Implementation`?
-        schema: IntoSchema | Sequence[str] | None,
+        schema: Mapping[str, IntoDType] | Sequence[str] | None,
     ) -> Self:
         from narwhals.schema import Schema
 
@@ -388,7 +449,8 @@ class PolarsDataFrame(PolarsBaseFrame[pl.DataFrame]):
             if isinstance(schema, (Mapping, Schema))
             else schema
         )
-        return cls.from_native(pl.from_numpy(data, pl_schema), context=context)
+        native = pl.from_numpy(data, pl_schema, orient="row")
+        return cls.from_native(native, context=context)
 
     def to_narwhals(self) -> DataFrame[pl.DataFrame]:
         return self._version.dataframe(self, level="full")
@@ -502,10 +564,8 @@ class PolarsDataFrame(PolarsBaseFrame[pl.DataFrame]):
                     else:
                         native = native[:, columns]
                 elif isinstance(columns, slice):
-                    if MYPY:
-                        int_slice = convert_str_slice_to_int_slice(columns, self.columns)  # type: ignore[arg-type]
-                    else:
-                        int_slice = convert_str_slice_to_int_slice(columns, self.columns)
+                    # https://github.com/python/mypy/issues/21508
+                    int_slice = convert_str_slice_to_int_slice(columns, self.columns)  # type: ignore[arg-type]
                     native = native.select(self.columns[slice(*int_slice)])
                 elif is_compliant_series(columns):
                     native = native.select(columns.native.to_list())
@@ -557,13 +617,9 @@ class PolarsDataFrame(PolarsBaseFrame[pl.DataFrame]):
         if backend is Implementation.DASK:
             import dask.dataframe as dd  # ignore-banned-import
 
-            from narwhals._dask.dataframe import DaskLazyFrame
-
-            return DaskLazyFrame(
-                dd.from_pandas(self.native.to_pandas()),
-                validate_backend_version=True,
-                version=self._version,
-            )
+            native_dask = dd.from_pandas(self.native.to_pandas())
+            dask_ns = self._version.namespace.from_backend(Implementation.DASK)
+            return dask_ns.compliant.from_native(native_dask)
         if backend is Implementation.IBIS:
             import ibis  # ignore-banned-import
 
@@ -713,6 +769,16 @@ class PolarsLazyFrame(PolarsBaseFrame[pl.LazyFrame]):
                 raise ColumnNotFoundError(str(e)) from e
 
         return func
+
+    @property
+    def columns(self) -> list[str]:
+        # NOTE: `pl.LazyFrame.columns` emits a `PerformanceWarning` since Polars 1.0.
+        native = self.native
+        return (
+            native.columns
+            if self._backend_version < (1,)
+            else native.collect_schema().names()
+        )
 
     def _iter_columns(self) -> Iterator[PolarsSeries]:  # pragma: no cover
         yield from self.collect(Implementation.POLARS).iter_columns()

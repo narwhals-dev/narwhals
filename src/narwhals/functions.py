@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-import platform
 import sys
 from collections.abc import Iterable, Mapping, Sequence
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Concatenate, Literal, overload
 
 from narwhals._expression_parsing import (
     ExprKind,
@@ -16,11 +15,14 @@ from narwhals._utils import (
     Implementation,
     Version,
     deprecate_native_namespace,
+    eager_namespace,
     flatten,
     is_eager_allowed,
     is_nested_literal,
-    is_sequence_but_not_str,
-    normalize_path,
+    is_plugin_backend,
+    is_sequence_of,
+    normalize_source,
+    qualified_type_name,
     supports_arrow_c_stream,
     validate_laziness,
 )
@@ -32,19 +34,27 @@ from narwhals.dependencies import (
 )
 from narwhals.exceptions import InvalidOperationError
 from narwhals.expr import Expr
-from narwhals.translate import from_native, to_native
+from narwhals.plugins import _ensure_io_method, _plugin_display_name
+from narwhals.schema import Schema
+from narwhals.translate import to_native
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from types import ModuleType
-    from typing import TypeAlias
+    from typing import Self, TypeAlias
 
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
-    from narwhals._native import NativeDataFrame, NativeLazyFrame, NativeSeries
+    from narwhals._compliant.typing import CompliantDataFrameAny, CompliantFrameAny
     from narwhals._translate import IntoArrowTable
-    from narwhals._typing import Backend, EagerAllowed, IntoBackend
+    from narwhals._typing import (
+        Backend,
+        EagerAllowed,
+        IntoBackend,
+        IOMethodName,
+        PluginName,
+    )
     from narwhals.dataframe import DataFrame, LazyFrame
-    from narwhals.dtypes import DType
     from narwhals.series import Series
     from narwhals.typing import (
         ConcatMethod,
@@ -55,6 +65,7 @@ if TYPE_CHECKING:
         IntoExpr,
         IntoSchema,
         NonNestedLiteral,
+        NormalizedSource,
         PythonLiteral,
         _2DArray,
     )
@@ -169,7 +180,7 @@ def new_series(
     values: Any,
     dtype: IntoDType | None = None,
     *,
-    backend: IntoBackend[EagerAllowed],
+    backend: IntoBackend[EagerAllowed | PluginName],
 ) -> Series[Any]:
     """Instantiate Narwhals Series from iterable (e.g. list or array).
 
@@ -211,43 +222,25 @@ def _new_series_impl(
     values: Any,
     dtype: IntoDType | None = None,
     *,
-    backend: IntoBackend[EagerAllowed],
+    backend: IntoBackend[EagerAllowed | PluginName],
 ) -> Series[Any]:
-    implementation = Implementation.from_backend(backend)
-    if is_eager_allowed(implementation):
-        ns = Version.MAIN.namespace.from_backend(implementation).compliant
-        series = ns._series.from_iterable(values, name=name, context=ns, dtype=dtype)
-        return series.to_narwhals()
-    if implementation is Implementation.UNKNOWN:  # pragma: no cover
-        _native_namespace = implementation.to_native_namespace()
-        try:
-            native_series: NativeSeries = _native_namespace.new_series(
-                name, values, dtype
-            )
-            return from_native(native_series, series_only=True).alias(name)
-        except AttributeError as e:
-            msg = "Unknown namespace is expected to implement `new_series` constructor."
-            raise AttributeError(msg) from e
-    msg = (
-        f"{implementation} support in Narwhals is lazy-only, but `new_series` is an eager-only function.\n\n"
-        "Hint: you may want to use an eager backend and then call `.lazy`, e.g.:\n\n"
-        f"    nw.new_series('a', [1,2,3], backend='pyarrow').to_frame().lazy('{implementation}')"
-    )
-    raise ValueError(msg)
+    ns = eager_namespace(backend, version=Version.MAIN, function_name="new_series")
+    series = ns._series.from_iterable(values, name=name, context=ns, dtype=dtype)
+    return series.to_narwhals()
 
 
 @deprecate_native_namespace(warn_version="1.26.0")
 def from_dict(
     data: Mapping[str, Any],
-    schema: IntoSchema | Mapping[str, DType | None] | None = None,
+    schema: IntoSchema | Mapping[str, IntoDType | None] | None = None,
     *,
-    backend: IntoBackend[EagerAllowed] | None = None,
+    backend: IntoBackend[EagerAllowed | PluginName] | None = None,
     native_namespace: ModuleType | None = None,  # noqa: ARG001
 ) -> DataFrame[Any]:
     """Instantiate DataFrame from dictionary.
 
     Indexes (if present, for pandas-like backends) are aligned following
-    the [left-hand-rule](../concepts/pandas_index.md/).
+    the [left-hand-rule](../concepts/pandas_index.md).
 
     Notes:
         For pandas-like dataframes, conversion to schema is applied after dataframe
@@ -255,10 +248,11 @@ def from_dict(
 
     Arguments:
         data: Dictionary to create DataFrame from.
-        schema: The DataFrame schema as Schema or dict of {name: type}. If not
-            specified, the schema will be inferred by the native library. If
-            any `dtype` is `None`, the data type for that column will be inferred
-            by the native library.
+        schema: The DataFrame schema as Schema, dict of {name: type}, or a
+            iterable of (name, type) tuples.
+            If not specified, the schema will be inferred by the native library.
+            If any `dtype` is `None`, the data type for that column will be
+            inferred by the native library.
         backend: specifies which eager backend instantiate to. Only
             necessary if inputs are not Narwhals Series.
 
@@ -285,31 +279,12 @@ def from_dict(
     """
     if backend is None:
         data, backend = _from_dict_no_backend(data)
+    schema = dict(schema) if schema is not None else None
     if schema and data and (diff := set(schema.keys()).symmetric_difference(data.keys())):
         msg = f"Keys in `schema` and `data` are expected to match, found unmatched keys: {diff}"
         raise InvalidOperationError(msg)
-    implementation = Implementation.from_backend(backend)
-    if is_eager_allowed(implementation):
-        ns = Version.MAIN.namespace.from_backend(implementation).compliant
-        return ns._dataframe.from_dict(data, schema=schema, context=ns).to_narwhals()
-    if implementation is Implementation.UNKNOWN:  # pragma: no cover
-        _native_namespace = implementation.to_native_namespace()
-        try:
-            # implementation is UNKNOWN, Narwhals extension using this feature should
-            # implement `from_dict` function in the top-level namespace.
-            native_frame: NativeDataFrame = _native_namespace.from_dict(
-                data, schema=schema
-            )
-        except AttributeError as e:
-            msg = "Unknown namespace is expected to implement `from_dict` function."
-            raise AttributeError(msg) from e
-        return from_native(native_frame, eager_only=True)
-    msg = (
-        f"{implementation} support in Narwhals is lazy-only, but `from_dict` is an eager-only function.\n\n"
-        "Hint: you may want to use an eager backend and then call `.lazy`, e.g.:\n\n"
-        f"    nw.from_dict({{'a': [1, 2]}}, backend='pyarrow').lazy('{implementation}')"
-    )
-    raise ValueError(msg)
+    ns = eager_namespace(backend, version=Version.MAIN, function_name="from_dict")
+    return ns._dataframe.from_dict(data, schema=schema, context=ns).to_narwhals()
 
 
 def _from_dict_no_backend(
@@ -328,22 +303,27 @@ def _from_dict_no_backend(
 
 def from_dicts(
     data: Sequence[Mapping[str, Any]],
-    schema: IntoSchema | Mapping[str, DType | None] | None = None,
+    schema: IntoSchema | Mapping[str, IntoDType | None] | None = None,
     *,
-    backend: IntoBackend[EagerAllowed],
+    backend: IntoBackend[EagerAllowed | PluginName],
 ) -> DataFrame[Any]:
     """Instantiate DataFrame from a sequence of dictionaries representing rows.
 
     Notes:
+        For columns in the schema (passed or inferred), missing keys are filled
+        with null.
+
         For pandas-like dataframes, conversion to schema is applied after dataframe
-        creation.
+        creation. This conversion can coerce missing values or raise. For example,
+        `Int64` and `Boolean` with the default NumPy dtypes cannot hold nulls.
 
     Arguments:
         data: Sequence with dictionaries mapping column name to value.
-        schema: The DataFrame schema as Schema or dict of {name: type}. If not
-            specified, the schema will be inferred by the native library. If
-            any `dtype` is `None`, the data type for that column will be inferred
-            by the native library.
+        schema: The DataFrame schema as Schema, dict of {name: type}, or a
+            iterable of (name, type) tuples.
+            If not specified, the schema will be inferred by the native library.
+            If any `dtype` is `None`, the data type for that column will be
+            inferred by the native library.
         backend: Specifies which eager backend instantiate to.
 
             `backend` can be specified in various ways
@@ -360,6 +340,9 @@ def from_dicts(
         - pandas uses all rows
         - polars uses the first 100 rows
         - pyarrow uses only the first row
+
+        See [schema inference from row dictionaries](../concepts/schema_inference.md)
+        for an example of a key that first appears in a later row.
 
     Examples:
         >>> import polars as pl
@@ -390,7 +373,7 @@ def from_numpy(
     data: _2DArray,
     schema: IntoSchema | Sequence[str] | None = None,
     *,
-    backend: IntoBackend[EagerAllowed],
+    backend: IntoBackend[EagerAllowed | PluginName],
 ) -> DataFrame[Any]:
     """Construct a DataFrame from a NumPy ndarray.
 
@@ -402,7 +385,8 @@ def from_numpy(
 
     Arguments:
         data: Two-dimensional data represented as a NumPy ndarray.
-        schema: The DataFrame schema as Schema, dict of {name: type}, or a sequence of str.
+        schema: The DataFrame schema as Schema, dict of {name: type}, an iterable
+            of (name, type) tuples, or a sequence of str.
         backend: specifies which eager backend instantiate to.
 
             `backend` can be specified in various ways
@@ -439,44 +423,26 @@ def from_numpy(
     if not _is_into_schema(schema):
         msg = (
             "`schema` is expected to be one of the following types: "
-            "IntoSchema | Sequence[str]. "
+            "Schema | Mapping[str, IntoDType] | Iterable[tuple[str, IntoDType]] | Sequence[str].\n"
             f"Got {type(schema)}."
         )
         raise TypeError(msg)
-    implementation = Implementation.from_backend(backend)
-    if is_eager_allowed(implementation):
-        ns = Version.MAIN.namespace.from_backend(implementation).compliant
-        return ns.from_numpy(data, schema).to_narwhals()
-    if implementation is Implementation.UNKNOWN:  # pragma: no cover
-        _native_namespace = implementation.to_native_namespace()
-        try:
-            # implementation is UNKNOWN, Narwhals extension using this feature should
-            # implement `from_numpy` function in the top-level namespace.
-            native_frame: NativeDataFrame = _native_namespace.from_numpy(
-                data, schema=schema
-            )
-        except AttributeError as e:
-            msg = "Unknown namespace is expected to implement `from_numpy` function."
-            raise AttributeError(msg) from e
-        return from_native(native_frame, eager_only=True)
-    msg = (
-        f"{implementation} support in Narwhals is lazy-only, but `from_numpy` is an eager-only function.\n\n"
-        "Hint: you may want to use an eager backend and then call `.lazy`, e.g.:\n\n"
-        f"    nw.from_numpy(arr, backend='pyarrow').lazy('{implementation}')"
-    )
-    raise ValueError(msg)
+    if not (schema is None or is_sequence_of(schema, str)):
+        schema = Schema(schema)
+    ns = eager_namespace(backend, version=Version.MAIN, function_name="from_numpy")
+    return ns._dataframe.from_numpy(data, schema=schema, context=ns).to_narwhals()
 
 
 def _is_into_schema(obj: Any) -> TypeIs[_IntoSchema]:
-    from narwhals.schema import Schema
-
     return (
-        obj is None or isinstance(obj, (Mapping, Schema)) or is_sequence_but_not_str(obj)
+        obj is None
+        or isinstance(obj, (Mapping, Schema))
+        or (isinstance(obj, Iterable) and not isinstance(obj, str))
     )
 
 
 def from_arrow(
-    native_frame: IntoArrowTable, *, backend: IntoBackend[EagerAllowed]
+    native_frame: IntoArrowTable, *, backend: IntoBackend[EagerAllowed | PluginName]
 ) -> DataFrame[Any]:  # pragma: no cover
     """Construct a DataFrame from an object which supports the PyCapsule Interface.
 
@@ -513,28 +479,10 @@ def from_arrow(
         └──────────────────┘
     """
     if not (supports_arrow_c_stream(native_frame) or is_pyarrow_table(native_frame)):
-        msg = f"Given object of type {type(native_frame)} does not support PyCapsule interface"
+        msg = f"Given object of type {qualified_type_name(native_frame)!r} does not support PyCapsule interface"
         raise TypeError(msg)
-    implementation = Implementation.from_backend(backend)
-    if is_eager_allowed(implementation):
-        ns = Version.MAIN.namespace.from_backend(implementation).compliant
-        return ns._dataframe.from_arrow(native_frame, context=ns).to_narwhals()
-    if implementation is Implementation.UNKNOWN:  # pragma: no cover
-        _native_namespace = implementation.to_native_namespace()
-        try:
-            # implementation is UNKNOWN, Narwhals extension using this feature should
-            # implement PyCapsule support
-            native: NativeDataFrame = _native_namespace.DataFrame(native_frame)
-        except AttributeError as e:
-            msg = "Unknown namespace is expected to implement `DataFrame` class which accepts object which supports PyCapsule Interface."
-            raise AttributeError(msg) from e
-        return from_native(native, eager_only=True)
-    msg = (
-        f"{implementation} support in Narwhals is lazy-only, but `from_arrow` is an eager-only function.\n\n"
-        "Hint: you may want to use an eager backend and then call `.lazy`, e.g.:\n\n"
-        f"    nw.from_arrow(df, backend='pyarrow').lazy('{implementation}')"
-    )
-    raise ValueError(msg)
+    ns = eager_namespace(backend, version=Version.MAIN, function_name="from_arrow")
+    return ns._dataframe.from_arrow(native_frame, context=ns).to_narwhals()
 
 
 def _get_sys_info() -> dict[str, str]:
@@ -547,6 +495,8 @@ def _get_sys_info() -> dict[str, str]:
     Returns:
         Dictionary with system info.
     """
+    import platform
+
     python = sys.version.replace("\n", " ")
 
     blob = (
@@ -616,44 +566,57 @@ def show_versions() -> None:
         print(f"{k:>13}: {stat}")  # noqa: T201
 
 
-def _validate_separators(
-    separator: str, native_separators: tuple[str, ...], **kwargs: Any
-) -> None:
-    for native_separator in native_separators:
-        if native_separator in kwargs and kwargs[native_separator] != separator:
-            msg = (
-                f"`separator` and `{native_separator}` do not match: "
-                f"`separator`={separator} and `{native_separator}`={kwargs[native_separator]}."
-            )
-            raise TypeError(msg)
+@overload
+def _io_method(
+    backend: IntoBackend[Backend | PluginName],
+    method_name: Literal["read_csv", "read_parquet"],
+    /,
+    *,
+    version: Version,
+) -> Callable[Concatenate[NormalizedSource, ...], CompliantDataFrameAny]: ...
 
 
-def _validate_separator_pyarrow(separator: str, **kwargs: Any) -> Any:
-    if "parse_options" in kwargs:
-        parse_options = kwargs.pop("parse_options")
-        if parse_options.delimiter != separator:
-            msg = (
-                "`separator` and `parse_options.delimiter` do not match: "
-                f"`separator`={separator} and `delimiter`={parse_options.delimiter}."
-            )
-            raise TypeError(msg)
-        return kwargs
-    from pyarrow import csv  # ignore-banned-import
+@overload
+def _io_method(
+    backend: IntoBackend[Backend | PluginName],
+    method_name: Literal["scan_csv", "scan_parquet"],
+    /,
+    *,
+    version: Version,
+) -> Callable[Concatenate[NormalizedSource, ...], CompliantFrameAny]: ...
 
-    return {"parse_options": csv.ParseOptions(delimiter=separator)}
+
+def _io_method(
+    backend: IntoBackend[Backend | PluginName],
+    method_name: IOMethodName,
+    /,
+    *,
+    version: Version,
+) -> Callable[Concatenate[NormalizedSource, ...], CompliantFrameAny]:
+    """Bind `method_name` on `backend`'s compliant namespace; only a plugin may lack it."""
+    impl = Implementation.from_backend(backend)
+    namespace = version.namespace.from_backend(backend).compliant
+    if is_plugin_backend(backend, impl):
+        _ensure_io_method(
+            namespace, method_name, plugin_name=_plugin_display_name(backend)
+        )
+    method: Callable[..., CompliantFrameAny] = getattr(namespace, method_name)
+    return method
 
 
 def read_csv(
     source: FileSource,
     *,
-    backend: IntoBackend[EagerAllowed],
+    backend: IntoBackend[EagerAllowed | PluginName],
     separator: str = ",",
     **kwargs: Any,
 ) -> DataFrame[Any]:
     """Read a CSV file into a DataFrame.
 
     Arguments:
-        source: Path to a file.
+        source: Path to a file, or a file-like object such as `io.StringIO` /
+            `io.BytesIO`. See [`FileSource`][narwhals.typing.FileSource] for which
+            backends accept a file-like object.
         backend: The eager backend for DataFrame creation.
             `backend` can be specified in various ways
 
@@ -678,50 +641,22 @@ def read_csv(
         └──────────────────┘
     """
     impl = Implementation.from_backend(backend)
-    native_namespace = impl.to_native_namespace()
-    native_frame: NativeDataFrame
-    if impl in {Implementation.PANDAS, Implementation.MODIN, Implementation.CUDF}:
-        _validate_separators(separator, ("sep",), **kwargs)
-        native_frame = native_namespace.read_csv(
-            normalize_path(source), sep=separator, **kwargs
-        )
-    elif impl is Implementation.POLARS:
-        native_frame = native_namespace.read_csv(
-            normalize_path(source), separator=separator, **kwargs
-        )
-    elif impl is Implementation.PYARROW:
-        kwargs = _validate_separator_pyarrow(separator, **kwargs)
-        from pyarrow import csv  # ignore-banned-import
-
-        native_frame = csv.read_csv(source, **kwargs)
-    elif impl in {
-        Implementation.PYSPARK,
-        Implementation.DASK,
-        Implementation.DUCKDB,
-        Implementation.IBIS,
-        Implementation.SQLFRAME,
-        Implementation.PYSPARK_CONNECT,
-    }:
+    if not is_eager_allowed(impl) and impl is not Implementation.UNKNOWN:
         msg = (
             f"Expected eager backend, found {impl}.\n\n"
             f"Hint: use nw.scan_csv(source={source}, backend={backend})"
         )
         raise ValueError(msg)
-    else:  # pragma: no cover
-        try:
-            # implementation is UNKNOWN, Narwhals extension using this feature should
-            # implement `read_csv` function in the top-level namespace.
-            native_frame = native_namespace.read_csv(source=source, **kwargs)
-        except AttributeError as e:
-            msg = "Unknown namespace is expected to implement `read_csv` function."
-            raise AttributeError(msg) from e
-    return from_native(native_frame, eager_only=True)
+    read = _io_method(backend, "read_csv", version=Version.MAIN)
+    frame = read(normalize_source(source), separator=separator, **kwargs)
+    result: DataFrame[Any] = frame.to_narwhals()
+    return result
 
 
 def scan_csv(
     source: FileSource,
     *,
-    backend: IntoBackend[Backend],
+    backend: IntoBackend[Backend | PluginName],
     separator: str = ",",
     **kwargs: Any,
 ) -> LazyFrame[Any]:
@@ -730,8 +665,28 @@ def scan_csv(
     For the libraries that do not support lazy dataframes, the function reads
     a csv file eagerly and then converts the resulting dataframe to a lazyframe.
 
+    Note:
+        Spark-like backends require a `session` object to be passed in `kwargs`.
+
+        For instance:
+
+        ```py
+        import narwhals as nw
+        from sqlframe.duckdb import DuckDBSession
+
+        nw.scan_csv(source, backend="sqlframe", session=DuckDBSession())
+        ```
+
+    Note:
+        For the DuckDB backend, a `connection` object can be passed in `kwargs`
+        to read through a specific `DuckDBPyConnection` instead of the
+        process-global default connection. Reading through a per-thread connection
+        is what makes concurrent reads safe, see [thread safety](../concepts/thread_safety.md).
+
     Arguments:
-        source: Path to a file.
+        source: Path to a file, or a file-like object such as `io.StringIO` /
+            `io.BytesIO`. See [`FileSource`][narwhals.typing.FileSource] for which
+            backends accept a file-like object.
         backend: The eager backend for DataFrame creation.
             `backend` can be specified in various ways
 
@@ -758,61 +713,21 @@ def scan_csv(
         │ z       │     3 │
         └─────────┴───────┘
     """
-    implementation = Implementation.from_backend(backend)
-    native_namespace = implementation.to_native_namespace()
-    native_frame: NativeDataFrame | NativeLazyFrame
-    source = normalize_path(source)
-    if implementation is Implementation.POLARS:
-        native_frame = native_namespace.scan_csv(source, separator=separator, **kwargs)
-    elif implementation in {
-        Implementation.PANDAS,
-        Implementation.MODIN,
-        Implementation.CUDF,
-        Implementation.DASK,
-        Implementation.IBIS,
-    }:
-        _validate_separators(separator, ("sep",), **kwargs)
-        native_frame = native_namespace.read_csv(source, sep=separator, **kwargs)
-    elif implementation is Implementation.DUCKDB:
-        _validate_separators(separator, ("delimiter", "delim", "sep"), **kwargs)
-        native_frame = native_namespace.read_csv(source, delimiter=separator, **kwargs)
-    elif implementation is Implementation.PYARROW:
-        kwargs = _validate_separator_pyarrow(separator, **kwargs)
-        from pyarrow import csv  # ignore-banned-import
-
-        native_frame = csv.read_csv(source, **kwargs)
-    elif implementation.is_spark_like():
-        _validate_separators(separator, ("sep", "delimiter"), **kwargs)
-        if (session := kwargs.pop("session", None)) is None:
-            msg = "Spark like backends require a session object to be passed in `kwargs`."
-            raise ValueError(msg)
-        csv_reader = session.read.format("csv")
-        native_frame = (
-            csv_reader.load(source, sep=separator)
-            if (
-                implementation is Implementation.SQLFRAME
-                and implementation._backend_version() < (3, 27, 0)
-            )
-            else csv_reader.options(sep=separator, **kwargs).load(source)
-        )
-    else:  # pragma: no cover
-        try:
-            # implementation is UNKNOWN, Narwhals extension using this feature should
-            # implement `scan_csv` function in the top-level namespace.
-            native_frame = native_namespace.scan_csv(source=source, **kwargs)
-        except AttributeError as e:
-            msg = "Unknown namespace is expected to implement `scan_csv` function."
-            raise AttributeError(msg) from e
-    return from_native(native_frame).lazy()
+    scan = _io_method(backend, "scan_csv", version=Version.MAIN)
+    frame = scan(normalize_source(source), separator=separator, **kwargs)
+    result: LazyFrame[Any] = frame.to_narwhals().lazy()
+    return result
 
 
 def read_parquet(
-    source: FileSource, *, backend: IntoBackend[EagerAllowed], **kwargs: Any
+    source: FileSource, *, backend: IntoBackend[EagerAllowed | PluginName], **kwargs: Any
 ) -> DataFrame[Any]:
     """Read into a DataFrame from a parquet file.
 
     Arguments:
-        source: Path to a file.
+        source: Path to a file, or a file-like object such as `io.BytesIO`.
+            See [`FileSource`][narwhals.typing.FileSource] for which backends
+            accept a file-like object.
         backend: The eager backend for DataFrame creation.
             `backend` can be specified in various ways
 
@@ -841,46 +756,20 @@ def read_parquet(
         └──────────────────┘
     """
     impl = Implementation.from_backend(backend)
-    native_namespace = impl.to_native_namespace()
-    native_frame: NativeDataFrame
-    if impl in {
-        Implementation.POLARS,
-        Implementation.PANDAS,
-        Implementation.MODIN,
-        Implementation.CUDF,
-    }:
-        source = normalize_path(source)
-        native_frame = native_namespace.read_parquet(source, **kwargs)
-    elif impl is Implementation.PYARROW:
-        import pyarrow.parquet as pq  # ignore-banned-import
-
-        native_frame = pq.read_table(source, **kwargs)  # type: ignore[arg-type]
-    elif impl in {
-        Implementation.PYSPARK,
-        Implementation.DASK,
-        Implementation.DUCKDB,
-        Implementation.IBIS,
-        Implementation.SQLFRAME,
-        Implementation.PYSPARK_CONNECT,
-    }:
+    if not is_eager_allowed(impl) and impl is not Implementation.UNKNOWN:
         msg = (
             f"Expected eager backend, found {impl}.\n\n"
             f"Hint: use nw.scan_parquet(source={source}, backend={backend})"
         )
         raise ValueError(msg)
-    else:  # pragma: no cover
-        try:
-            # implementation is UNKNOWN, Narwhals extension using this feature should
-            # implement `read_parquet` function in the top-level namespace.
-            native_frame = native_namespace.read_parquet(source=source, **kwargs)
-        except AttributeError as e:
-            msg = "Unknown namespace is expected to implement `read_parquet` function."
-            raise AttributeError(msg) from e
-    return from_native(native_frame, eager_only=True)
+    read = _io_method(backend, "read_parquet", version=Version.MAIN)
+    frame = read(normalize_source(source), **kwargs)
+    result: DataFrame[Any] = frame.to_narwhals()
+    return result
 
 
 def scan_parquet(
-    source: FileSource, *, backend: IntoBackend[Backend], **kwargs: Any
+    source: FileSource, *, backend: IntoBackend[Backend | PluginName], **kwargs: Any
 ) -> LazyFrame[Any]:
     """Lazily read from a parquet file.
 
@@ -888,7 +777,7 @@ def scan_parquet(
     a parquet file eagerly and then converts the resulting dataframe to a lazyframe.
 
     Note:
-        Spark like backends require a session object to be passed in `kwargs`.
+        Spark like backends require a `session` object to be passed in `kwargs`.
 
         For instance:
 
@@ -899,8 +788,16 @@ def scan_parquet(
         nw.scan_parquet(source, backend="sqlframe", session=DuckDBSession())
         ```
 
+    Note:
+        For the DuckDB backend, a `connection` object can be passed in `kwargs`
+        to read through a specific `DuckDBPyConnection` instead of the
+        process-global default connection. Reading through a per-thread connection
+        is what makes concurrent reads safe, see [thread safety](../concepts/thread_safety.md).
+
     Arguments:
-        source: Path to a file.
+        source: Path to a file, or a file-like object such as `io.BytesIO`.
+            See [`FileSource`][narwhals.typing.FileSource] for which backends
+            accept a file-like object.
         backend: The eager backend for DataFrame creation.
             `backend` can be specified in various ways
 
@@ -941,48 +838,10 @@ def scan_parquet(
         |  b: [[4,5]]      |
         └──────────────────┘
     """
-    implementation = Implementation.from_backend(backend)
-    native_namespace = implementation.to_native_namespace()
-    native_frame: NativeDataFrame | NativeLazyFrame
-    source = normalize_path(source)
-    if implementation is Implementation.POLARS:
-        native_frame = native_namespace.scan_parquet(source, **kwargs)
-    elif implementation in {
-        Implementation.PANDAS,
-        Implementation.MODIN,
-        Implementation.CUDF,
-        Implementation.DASK,
-        Implementation.DUCKDB,
-        Implementation.IBIS,
-    }:
-        native_frame = native_namespace.read_parquet(source, **kwargs)
-    elif implementation is Implementation.PYARROW:
-        import pyarrow.parquet as pq  # ignore-banned-import
-
-        native_frame = pq.read_table(source, **kwargs)
-    elif implementation.is_spark_like():
-        if (session := kwargs.pop("session", None)) is None:
-            msg = "Spark like backends require a session object to be passed in `kwargs`."
-            raise ValueError(msg)
-        pq_reader = session.read.format("parquet")
-        native_frame = (
-            pq_reader.load(source)
-            if (
-                implementation is Implementation.SQLFRAME
-                and implementation._backend_version() < (3, 27, 0)
-            )
-            else pq_reader.options(**kwargs).load(source)
-        )
-
-    else:  # pragma: no cover
-        try:
-            # implementation is UNKNOWN, Narwhals extension using this feature should
-            # implement `scan_parquet` function in the top-level namespace.
-            native_frame = native_namespace.scan_parquet(source=source, **kwargs)
-        except AttributeError as e:
-            msg = "Unknown namespace is expected to implement `scan_parquet` function."
-            raise AttributeError(msg) from e
-    return from_native(native_frame).lazy()
+    scan = _io_method(backend, "scan_parquet", version=Version.MAIN)
+    frame = scan(normalize_source(source), **kwargs)
+    result: LazyFrame[Any] = frame.to_narwhals().lazy()
+    return result
 
 
 def col(*names: str | Iterable[str]) -> Expr:
@@ -1343,6 +1202,8 @@ def cov(a: IntoExpr, b: IntoExpr, *, ddof: int = 1) -> Expr:
 def sum_horizontal(*exprs: IntoExpr | Iterable[IntoExpr]) -> Expr:
     """Sum all values horizontally across columns.
 
+    Null values are ignored. If a row has no non-null elements, the result is zero.
+
     Warning:
         Unlike Polars, we support horizontal sum over numeric columns only.
 
@@ -1377,6 +1238,8 @@ def sum_horizontal(*exprs: IntoExpr | Iterable[IntoExpr]) -> Expr:
 def min_horizontal(*exprs: IntoExpr | Iterable[IntoExpr]) -> Expr:
     """Get the minimum value horizontally across columns.
 
+    Null values are ignored. If a row has no non-null elements, the result is null.
+
     Notes:
         We support `min_horizontal` over numeric columns only.
 
@@ -1408,6 +1271,8 @@ def min_horizontal(*exprs: IntoExpr | Iterable[IntoExpr]) -> Expr:
 
 def max_horizontal(*exprs: IntoExpr | Iterable[IntoExpr]) -> Expr:
     """Get the maximum value horizontally across columns.
+
+    Null values are ignored. If a row has no non-null elements, the result is null.
 
     Notes:
         We support `max_horizontal` over numeric columns only.
@@ -1726,6 +1591,8 @@ def any_horizontal(*exprs: IntoExpr | Iterable[IntoExpr], ignore_nulls: bool) ->
 def mean_horizontal(*exprs: IntoExpr | Iterable[IntoExpr]) -> Expr:
     """Compute the mean of all values horizontally across columns.
 
+    Null values are ignored. If all values in a row are null, the result is null.
+
     Arguments:
         exprs: Name(s) of the columns to use in the aggregation function. Accepts
             expression input.
@@ -1974,4 +1841,44 @@ def struct(*exprs: IntoExpr | Sequence[IntoExpr], **named_exprs: IntoExpr) -> Ex
         ExprNode(
             ExprKind.ELEMENTWISE, "struct", exprs=flat_exprs, allow_multi_output=True
         )
+    )
+
+
+def list_(*exprs: IntoExpr | Sequence[IntoExpr]) -> Expr:
+    """Collect columns into a list column.
+
+    Arguments:
+        *exprs: Column(s) to collect into a list column, specified as
+            positional arguments. Accepts only expression input. Strings are parsed
+            as column names, other non-expression inputs are not allowed.
+
+    Examples:
+        >>> import polars as pl
+        >>> import narwhals as nw
+        >>>
+        >>> data = {"a": [1, 2, 3], "b": [4, 5, 6]}
+        >>> df = nw.from_native(pl.DataFrame(data))
+        >>> df.with_columns(nw.list("a", "b").alias("a_b"))
+        ┌─────────────────────────┐
+        |   Narwhals DataFrame    |
+        |-------------------------|
+        |shape: (3, 3)            |
+        |┌─────┬─────┬───────────┐|
+        |│ a   ┆ b   ┆ a_b       │|
+        |│ --- ┆ --- ┆ ---       │|
+        |│ i64 ┆ i64 ┆ list[i64] │|
+        |╞═════╪═════╪═══════════╡|
+        |│ 1   ┆ 4   ┆ [1, 4]    │|
+        |│ 2   ┆ 5   ┆ [2, 5]    │|
+        |│ 3   ┆ 6   ┆ [3, 6]    │|
+        |└─────┴─────┴───────────┘|
+        └─────────────────────────┘
+    """
+    flat_exprs = [_parse_into_expr(e) for e in flatten(exprs)]
+    if not flat_exprs:
+        msg = "expected at least 1 expression in 'list'"
+        raise ValueError(msg)
+
+    return Expr(
+        ExprNode(ExprKind.ELEMENTWISE, "list", exprs=flat_exprs, allow_multi_output=True)
     )

@@ -17,16 +17,18 @@ if TYPE_CHECKING:
 
     import sqlframe.base.types as sqlframe_types
     from sqlframe.base.column import Column
+    from sqlframe.base.readerwriter import _BaseDataFrameReader
     from sqlframe.base.session import _BaseSession as Session
 
     from narwhals._compliant.typing import CompliantLazyFrameAny
-    from narwhals._spark_like.dataframe import SparkLikeLazyFrame
+    from narwhals._spark_like.dataframe import SparkLikeLazyFrame, SQLFrameDataFrame
     from narwhals._spark_like.expr import SparkLikeExpr
     from narwhals.dtypes import DType
     from narwhals.typing import IntoDType
 
     _NativeDType: TypeAlias = sqlframe_types.DataType
     SparkSession = Session[Any, Any, Any, Any, Any, Any, Any]
+    SparkReader = _BaseDataFrameReader[SparkSession, SQLFrameDataFrame, Any]
 
 UNITS_DICT = {
     "y": "year",
@@ -115,6 +117,11 @@ def native_to_narwhals_dtype(  # noqa: C901, PLR0912
                 for field in dtype
             ]
         )
+    if isinstance(dtype, native.MapType):
+        return dtypes.Map(
+            native_to_narwhals_dtype(dtype.keyType, version, spark_types, session),
+            native_to_narwhals_dtype(dtype.valueType, version, spark_types, session),
+        )
     if isinstance(dtype, native.BinaryType):
         return dtypes.Binary()
     return dtypes.Unknown()  # pragma: no cover
@@ -125,8 +132,8 @@ def fetch_session_time_zone(session: SparkSession) -> str:
     # Timezone can't be changed in PySpark session, so this can be cached.
     try:
         return session.conf.get("spark.sql.session.timeZone")  # type: ignore[attr-defined]
-    except Exception:  # noqa: BLE001
-        # https://github.com/eakmanrq/sqlframe/issues/406
+    except Exception:  # noqa: BLE001  # pragma: no cover
+        # sqlframe<4.7: https://github.com/eakmanrq/sqlframe/issues/406
         return "<unknown>"
 
 
@@ -152,6 +159,7 @@ UNSUPPORTED_DTYPES = (
     dtypes.Enum,
     dtypes.Categorical,
     dtypes.Time,
+    dtypes.Float16,
 )
 
 
@@ -192,6 +200,11 @@ def narwhals_to_native_dtype(  # noqa: C901
                 for field in dtype.fields
             ]
         )
+    if isinstance_or_issubclass(dtype, dtypes.Map):
+        return native.MapType(
+            keyType=narwhals_to_native_dtype(dtype.key, version, native, session),
+            valueType=narwhals_to_native_dtype(dtype.value, version, native, session),
+        )
     if isinstance_or_issubclass(dtype, dtypes.Decimal):  # pragma: no cover
         return native.DecimalType(precision=dtype.precision, scale=dtype.scale)
 
@@ -220,6 +233,17 @@ def evaluate_exprs(
     return native_results
 
 
+@lru_cache(maxsize=18)
+def _import_sqlframe_module(dialect: str, submodule: str, /) -> ModuleType:
+    return import_module(f"sqlframe.{dialect}.{submodule}")
+
+
+def _sqlframe_dialect() -> str:
+    from sqlframe.base.session import _BaseSession
+
+    return _BaseSession().execution_dialect_name
+
+
 def import_functions(implementation: Implementation, /) -> ModuleType:
     if implementation is Implementation.PYSPARK:
         from pyspark.sql import functions
@@ -229,9 +253,7 @@ def import_functions(implementation: Implementation, /) -> ModuleType:
         from pyspark.sql.connect import functions
 
         return functions
-    from sqlframe.base.session import _BaseSession
-
-    return import_module(f"sqlframe.{_BaseSession().execution_dialect_name}.functions")
+    return _import_sqlframe_module(_sqlframe_dialect(), "functions")
 
 
 def import_native_dtypes(implementation: Implementation, /) -> ModuleType:
@@ -243,9 +265,7 @@ def import_native_dtypes(implementation: Implementation, /) -> ModuleType:
         from pyspark.sql.connect import types
 
         return types
-    from sqlframe.base.session import _BaseSession
-
-    return import_module(f"sqlframe.{_BaseSession().execution_dialect_name}.types")
+    return _import_sqlframe_module(_sqlframe_dialect(), "types")
 
 
 def import_window(implementation: Implementation, /) -> type[Any]:
@@ -258,11 +278,7 @@ def import_window(implementation: Implementation, /) -> type[Any]:
         from pyspark.sql.connect.window import Window
 
         return Window
-    from sqlframe.base.session import _BaseSession
-
-    return import_module(
-        f"sqlframe.{_BaseSession().execution_dialect_name}.window"
-    ).Window
+    return _import_sqlframe_module(_sqlframe_dialect(), "window").Window
 
 
 @overload

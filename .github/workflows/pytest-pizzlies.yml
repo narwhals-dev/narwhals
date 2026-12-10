@@ -1,0 +1,98 @@
+name: PyTest pizzlies
+
+on:
+  pull_request:
+    paths:
+      - src/narwhals/**
+      - tests/**
+      - packages/pizzlies/**
+      - .github/workflows/pytest-pizzlies.yml
+      - pyproject.toml
+  workflow_call:
+
+env:
+  PY_COLORS: 1
+  PYTEST_ADDOPTS: "--numprocesses=logical"
+  UV_LOCKED: 1
+
+permissions:
+  contents: read
+
+jobs:
+  pytest-pizzlies:
+    if: github.head_ref != 'bump-version'
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.14"]
+        os: [ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          enable-cache: "true"
+          cache-suffix: pizzlies-${{ matrix.python-version }}
+          cache-dependency-glob: "packages/pizzlies/pyproject.toml"
+      - name: Check out apache/parquet-testing, for pizzlies' Parquet reader tests
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: apache/parquet-testing
+          ref: 0e00127a431f83388d38eebb22cf644d06e86a15
+          path: parquet-testing
+          persist-credentials: false
+      # Runs every test, known failures included: a new failure makes `--update` exit
+      # non-zero, and a fixed one makes the regenerated list differ from the committed one.
+      - name: Run Narwhals' test suite against pizzlies
+        env:
+          PARQUET_TESTING_DIR: ${{ github.workspace }}/parquet-testing
+        run: python packages/pizzlies/run_tests.py --update
+      - name: Check known_failures.txt is up to date
+        run: git diff --exit-code packages/pizzlies/known_failures.txt
+
+  pytest-pizzlies-pyodide:
+    # Not on `workflow_call` from `publish_pizzlies.yml`: Pyodide does not gate releases.
+    if: github.event_name == 'pull_request' && github.head_ref != 'bump-version'
+    runs-on: ubuntu-latest
+    env:
+      PYODIDE_VERSION: "314.0.8"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          # pyodide-build needs the Pyodide release's Python version on the host.
+          python-version: "3.14"
+          enable-cache: false
+      - name: Check out apache/parquet-testing, for pizzlies' Parquet reader tests
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: apache/parquet-testing
+          ref: 0e00127a431f83388d38eebb22cf644d06e86a15
+          path: parquet-testing
+          persist-credentials: false
+      - name: Create a Pyodide venv
+        run: |
+          uv venv host
+          uv pip install --python host "pyodide-build==0.39.4"
+          source host/bin/activate
+          pyodide xbuildenv install "$PYODIDE_VERSION"
+          pyodide venv wasm
+          uv build --wheel --out-dir dist .
+          uv build --wheel --out-dir dist packages/pizzlies
+          # Compiled packages are pinned: they decide `known_failures_pyodide.txt`.
+          # PyArrow imports `unix_timezones`, which only Pyodide's CDN serves.
+          wasm/bin/pip install dist/*.whl pytest pytest-env hypothesis packaging \
+            numpy==2.4.6 pandas==3.0.2 pyarrow==22.0.0 \
+            "https://cdn.jsdelivr.net/pyodide/v${PYODIDE_VERSION}/full/pyodide_unix_timezones-1.0.0-py3-none-any.whl"
+      - name: Run Narwhals' test suite against pizzlies under Pyodide
+        env:
+          PARQUET_TESTING_DIR: ${{ github.workspace }}/parquet-testing
+        run: python packages/pizzlies/run_tests.py --update --pyodide=wasm/bin/python
+      - name: Check known_failures_pyodide.txt is up to date
+        run: git diff --exit-code packages/pizzlies/known_failures_pyodide.txt

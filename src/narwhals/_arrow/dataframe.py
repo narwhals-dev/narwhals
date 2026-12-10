@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Iterator, Mapping, Sequence
-from typing import TYPE_CHECKING, Any, Final, Literal, cast, overload
+from typing import TYPE_CHECKING, Any, Literal, cast, overload
 
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -9,20 +9,23 @@ import pyarrow.compute as pc
 from narwhals._arrow.series import ArrowSeries
 from narwhals._arrow.utils import (
     arange,
+    chunked_array,
     concat_tables,
     narwhals_to_native_dtype,
     native_to_narwhals_dtype,
     repeat,
+    sort_indices,
+    sortable_table,
 )
 from narwhals._compliant import EagerDataFrame
 from narwhals._utils import (
     Implementation,
-    Version,
     check_column_names_are_unique,
     convert_str_slice_to_int_slice,
     generate_temporary_column_name,
     not_implemented,
     parse_columns_to_drop,
+    qualified_type_name,
     scale_bytes,
     supports_arrow_c_stream,
 )
@@ -34,19 +37,16 @@ if TYPE_CHECKING:
     from io import BytesIO
     from pathlib import Path
     from types import ModuleType
-    from typing import TypeAlias
+    from typing import Self, TypeAlias
 
     import pandas as pd
     import polars as pl
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals._arrow.expr import ArrowExpr
     from narwhals._arrow.group_by import ArrowGroupBy
     from narwhals._arrow.namespace import ArrowNamespace
-    from narwhals._arrow.typing import (  # type: ignore[attr-defined]
-        ChunkedArrayAny,
-        Order,
-    )
+    from narwhals._arrow.typing import ChunkedArrayAny, NullPlacement, Order  # type: ignore[attr-defined]
     from narwhals._compliant.typing import CompliantDataFrameAny, CompliantLazyFrameAny
     from narwhals._spark_like.utils import SparkSession
     from narwhals._translate import IntoArrowTable
@@ -54,6 +54,7 @@ if TYPE_CHECKING:
     from narwhals._utils import Version, _LimitedContext
     from narwhals.dtypes import DType
     from narwhals.typing import (
+        IntoDType,
         IntoSchema,
         JoinStrategy,
         SizedMultiIndexSelector,
@@ -76,8 +77,6 @@ if TYPE_CHECKING:
         "right outer",
         "full outer",
     ]
-
-MYPY: Final = False
 
 
 class ArrowDataFrame(
@@ -108,10 +107,10 @@ class ArrowDataFrame(
         elif backend_version >= (14,) or isinstance(data, Collection):
             native = pa.table(data)
         elif supports_arrow_c_stream(data):  # pragma: no cover
-            msg = f"'pyarrow>=14.0.0' is required for `from_arrow` for object of type {type(data).__name__!r}."
+            msg = f"'pyarrow>=14.0.0' is required for `from_arrow` for object of type {qualified_type_name(data)!r}."
             raise ModuleNotFoundError(msg)
         else:  # pragma: no cover
-            msg = f"`from_arrow` is not supported for object of type {type(data).__name__!r}."
+            msg = f"`from_arrow` is not supported for object of type {qualified_type_name(data)!r}."
             raise TypeError(msg)
         return cls.from_native(native, context=context)
 
@@ -122,12 +121,12 @@ class ArrowDataFrame(
         /,
         *,
         context: _LimitedContext,
-        schema: IntoSchema | Mapping[str, DType | None] | None,
+        schema: Mapping[str, IntoDType | None] | None,
     ) -> Self:
         if not schema and not data:
             return cls.from_native(pa.table({}), context=context)
         if not schema:
-            return cls.from_native(pa.table(data), context=context)  # type: ignore[arg-type]
+            return cls.from_native(pa.table(data), context=context)
         if not any(dtype is None for dtype in schema.values()):
             from narwhals.schema import Schema
 
@@ -140,18 +139,18 @@ class ArrowDataFrame(
         if context._implementation._backend_version() < (14,):
             msg = "Passing `None` dtype in `from_dict` requires PyArrow>=14"
             raise NotImplementedError(msg)
-        res = pa.table(
-            {
-                name: pa.chunked_array(  # type: ignore[misc]
-                    [data[name] if data else []],
-                    type=narwhals_to_native_dtype(nw_dtype, version=context._version)
-                    if nw_dtype is not None
-                    else None,
-                )
-                for name, nw_dtype in schema.items()
-            }
-        )
-        return cls.from_native(pa.table(res), context=context)
+        version = context._version
+        # NOTE: stubs don't allow `ChunkedArray` values, but `pa.table` accepts them
+        arrays: Mapping[str, Any] = {
+            name: chunked_array(
+                [data[name] if data else []],
+                narwhals_to_native_dtype(nw_dtype, version=version)
+                if nw_dtype is not None
+                else None,
+            )
+            for name, nw_dtype in schema.items()
+        }
+        return cls.from_native(pa.table(arrays), context=context)
 
     @classmethod
     def from_dicts(
@@ -160,7 +159,7 @@ class ArrowDataFrame(
         /,
         *,
         context: _LimitedContext,
-        schema: IntoSchema | Mapping[str, DType | None] | None,
+        schema: Mapping[str, IntoDType | None] | None,
     ) -> Self:
         from narwhals.schema import Schema
 
@@ -193,7 +192,7 @@ class ArrowDataFrame(
         /,
         *,
         context: _LimitedContext,
-        schema: IntoSchema | Sequence[str] | None,
+        schema: Mapping[str, IntoDType] | Sequence[str] | None,
     ) -> Self:
         from narwhals.schema import Schema
 
@@ -265,14 +264,16 @@ class ArrowDataFrame(
     ) -> Iterator[tuple[Any, ...]] | Iterator[dict[str, Any]]:
         df = self.native
         num_rows = df.num_rows
+        chunk_size = max(buffer_size, 1)
+        it = range(0, num_rows, chunk_size)
 
         if not named:
-            for i in range(0, num_rows, buffer_size):
-                rows = df[i : i + buffer_size].to_pydict().values()
+            for offset in it:
+                rows = df[offset : offset + chunk_size].to_pydict().values()
                 yield from zip(*rows, strict=True)
         else:
-            for i in range(0, num_rows, buffer_size):
-                yield from df[i : i + buffer_size].to_pylist()
+            for offset in it:
+                yield from df[offset : offset + chunk_size].to_pylist()
 
     def get_column(self, name: str) -> ArrowSeries:
         if not isinstance(name, str):
@@ -322,10 +323,8 @@ class ArrowDataFrame(
         # **Doesn't accept `ndarray`**
         elif is_numpy_array_1d(columns):
             selector = columns.tolist()
-        elif MYPY:
-            selector = columns  # type: ignore[assignment]
         else:
-            selector = columns
+            selector = columns  # type: ignore[assignment]
         return self._with_native(self.native.select(selector))
 
     def _select_multi_name(
@@ -338,7 +337,7 @@ class ArrowDataFrame(
         else:
             selector = columns
         # NOTE: Fixed in https://github.com/zen-xu/pyarrow-stubs/pull/221
-        return self._with_native(self.native.select(selector))  # pyright: ignore[reportArgumentType]
+        return self._with_native(self.native.select(selector))
 
     @property
     def schema(self) -> dict[str, DType]:
@@ -486,12 +485,11 @@ class ArrowDataFrame(
                 for key, is_descending in zip(by, descending, strict=True)
             ]
 
-        null_placement = "at_end" if nulls_last else "at_start"
-
-        return self._with_native(
-            self.native.sort_by(sorting, null_placement=null_placement),
-            validate_column_names=False,
-        )
+        null_placement: NullPlacement = "at_end" if nulls_last else "at_start"
+        # NOTE: sort on `sortable_table`, take from the original, so that
+        # dictionary-encoded (categorical) keys keep their encoding in the output.
+        indices = sort_indices(sortable_table(self.native, by), sorting, null_placement)
+        return self._with_native(self.native.take(indices), validate_column_names=False)
 
     def top_k(self, k: int, *, by: Iterable[str], reverse: bool | Sequence[bool]) -> Self:
         if isinstance(reverse, bool):
@@ -502,10 +500,10 @@ class ArrowDataFrame(
                 (key, "ascending" if is_ascending else "descending")
                 for key, is_ascending in zip(by, reverse, strict=True)
             ]
-        return self._with_native(
-            self.native.take(pc.select_k_unstable(self.native, k, sorting)),  # type: ignore[call-overload]
-            validate_column_names=False,
-        )
+        keys = [name for name, _ in sorting]
+        table = sortable_table(self.native, keys)
+        indices = pc.select_k_unstable(table, k, sorting)  # type: ignore[call-overload]
+        return self._with_native(self.native.take(indices), validate_column_names=False)
 
     def to_pandas(self) -> pd.DataFrame:
         return self.native.to_pandas()
@@ -543,7 +541,8 @@ class ArrowDataFrame(
                 plx._series.from_iterable(data, context=self, name=name)
             )
             return self.select(row_index, plx.all())
-        indices = pc.sort_indices(self.native, [(by, "ascending") for by in order_by])
+        sorting: list[tuple[str, Order]] = [(name, "ascending") for name in order_by]
+        indices = sort_indices(sortable_table(self.native, order_by), sorting, "at_start")
         if self._backend_version < (20,):
             new_col = data.take(pc.sort_indices(indices))
         else:
@@ -604,13 +603,9 @@ class ArrowDataFrame(
         if backend is Implementation.DASK:
             import dask.dataframe as dd  # ignore-banned-import
 
-            from narwhals._dask.dataframe import DaskLazyFrame
-
-            return DaskLazyFrame(
-                dd.from_pandas(self.native.to_pandas()),
-                validate_backend_version=True,
-                version=self._version,
-            )
+            native_dask = dd.from_pandas(self.native.to_pandas())
+            dask_ns = self._version.namespace.from_backend(Implementation.DASK)
+            return dask_ns.compliant.from_native(native_dask)
         if backend is Implementation.IBIS:
             import ibis  # ignore-banned-import
 
@@ -639,8 +634,6 @@ class ArrowDataFrame(
         self, backend: _EagerAllowedImpl | None, **kwargs: Any
     ) -> CompliantDataFrameAny:
         if backend is Implementation.PYARROW or backend is None:
-            from narwhals._arrow.dataframe import ArrowDataFrame
-
             return ArrowDataFrame(
                 self.native, version=self._version, validate_column_names=False
             )
@@ -700,6 +693,24 @@ class ArrowDataFrame(
             names = [mapping.get(c, c) for c in self.columns]
         return self._with_native(self.native.rename_columns(names))
 
+    def cast(self, dtypes: Mapping[str, IntoDType]) -> Self:
+        # NOTE: Not `pa.Table.cast`, which re-validates every field and raises on
+        # unrelated non-nullable ones holding nulls, nor `set_column` per column, which
+        # is O(n_cast * n_columns). Field metadata is dropped on cast columns as it can
+        # be type-specific (e.g. polars' Enum categories).
+        native = self.native
+        schema = native.schema
+        fields, columns = list(schema), list(native.columns)
+        for name, dtype in dtypes.items():
+            index = schema.get_field_index(name)
+            target_dtype = narwhals_to_native_dtype(dtype, self._version)
+            fields[index] = pa.field(name, target_dtype, nullable=fields[index].nullable)
+            columns[index] = pc.cast(columns[index], target_dtype)
+        result = pa.Table.from_arrays(columns, schema=pa.schema(fields))
+        return self._with_native(
+            result.replace_schema_metadata(schema.metadata), validate_column_names=False
+        )
+
     def write_parquet(self, file: str | Path | BytesIO) -> None:
         import pyarrow.parquet as pp
 
@@ -732,10 +743,12 @@ class ArrowDataFrame(
             .aggregate([(col_token, "min"), (col_token, "max")])
         )
         native = pa.chunked_array(
-            pc.and_(
-                pc.is_in(row_index, keep_idx[f"{col_token}_min"]),
-                pc.is_in(row_index, keep_idx[f"{col_token}_max"]),
-            )
+            [
+                pc.and_(
+                    pc.is_in(row_index, keep_idx[f"{col_token}_min"]),
+                    pc.is_in(row_index, keep_idx[f"{col_token}_max"]),
+                )
+            ]
         )
         return ArrowSeries.from_native(native, context=self)
 
@@ -747,8 +760,6 @@ class ArrowDataFrame(
         maintain_order: bool | None = None,
         order_by: Sequence[str] | None,
     ) -> Self:
-        # The param `maintain_order` is only here for compatibility with the Polars API
-        # and has no effect on the output.
         import numpy as np  # ignore-banned-import
 
         if subset and (error := self._check_columns_exist(subset)):
@@ -782,6 +793,13 @@ class ArrowDataFrame(
                 .aggregate([(col_token, agg_func)])
                 .column(f"{col_token}_{agg_func}")
             )
+            if maintain_order:
+                mask: _1DArray = np.zeros(len(self), dtype=bool)
+                # A keyless `group_by` (zero-column frame) over zero rows yields one null.
+                mask[keep_idx_native.drop_null().to_numpy()] = True
+                return self._with_native(
+                    native.filter(pa.array(mask)), validate_column_names=False
+                )
             return self._with_native(
                 native.take(keep_idx_native), validate_column_names=False
             )
@@ -796,23 +814,15 @@ class ArrowDataFrame(
     def to_arrow(self) -> pa.Table:
         return self.native
 
-    def sample(
-        self,
-        n: int | None,
-        *,
-        fraction: float | None,
-        with_replacement: bool,
-        seed: int | None,
-    ) -> Self:
+    def sample(self, n: int, *, with_replacement: bool, seed: int | None) -> Self:
         import numpy as np  # ignore-banned-import
 
-        num_rows = len(self)
-        if n is None and fraction is not None:
-            n = int(num_rows * fraction)
         rng = np.random.default_rng(seed=seed)
-        idx = np.arange(num_rows)
-        mask = rng.choice(idx, size=n, replace=with_replacement)
-        return self._with_native(self.native.take(mask), validate_column_names=False)
+        indices = rng.choice(np.arange(n), size=n, replace=with_replacement)
+        return self._with_native(
+            self.native.take(pa.array(indices, type=pa.uint64())),
+            validate_column_names=False,
+        )
 
     def unpivot(
         self,

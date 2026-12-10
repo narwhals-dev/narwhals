@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Any
 
 from narwhals._pandas_like.utils import (
     make_group_by_kwargs as pd_make_group_by_kwargs,
+    narwhals_to_native_arrow_dtype,
     select_columns_by_name,
 )
 from narwhals._utils import Implementation, Version, isinstance_or_issubclass
@@ -44,7 +45,7 @@ def align_series_full_broadcast(
     return [
         s if isinstance(s, dx.Series) else df._native_frame.assign(_tmp=s)["_tmp"]
         for s in series
-    ]  # pyright: ignore[reportReturnType]
+    ]
 
 
 def add_row_index(frame: dd.DataFrame, name: str) -> dd.DataFrame:
@@ -53,7 +54,6 @@ def add_row_index(frame: dd.DataFrame, name: str) -> dd.DataFrame:
     return select_columns_by_name(
         df.assign(**{name: df[name].cumsum(method="blelloch") - 1}),
         [name, *original_cols],
-        Implementation.DASK,
     )
 
 
@@ -78,6 +78,7 @@ dtypes_v1 = Version.V1.dtypes
 NW_TO_DASK_DTYPES: Mapping[type[DType], str] = {
     dtypes.Float64: "float64",
     dtypes.Float32: "float32",
+    dtypes.Float16: "float16",
     dtypes.Boolean: "bool",
     dtypes.Categorical: "category",
     dtypes.Date: "date32[day][pyarrow]",
@@ -95,9 +96,9 @@ NW_TO_DASK_DTYPES: Mapping[type[DType], str] = {
     dtypes_v1.Duration: "timedelta64[ns]",
 }
 UNSUPPORTED_DTYPES = (
-    dtypes.List,
     dtypes.Struct,
     dtypes.Array,
+    dtypes.Map,
     dtypes.Time,
     dtypes.Binary,
     dtypes.Decimal,
@@ -126,6 +127,8 @@ def narwhals_to_native_dtype(dtype: IntoDType, version: Version) -> Any:
             return pd.CategoricalDtype(dtype.categories, ordered=True)  # type: ignore[arg-type]
         msg = "Can not cast / initialize Enum without categories present"
         raise ValueError(msg)
+    if isinstance_or_issubclass(dtype, dtypes.List):
+        return narwhals_to_native_arrow_dtype(dtype, Implementation.PANDAS, version)
     if issubclass(base_type, UNSUPPORTED_DTYPES):  # pragma: no cover
         msg = f"Converting to {base_type.__name__} dtype is not supported for Dask."
         raise NotImplementedError(msg)

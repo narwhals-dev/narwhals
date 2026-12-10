@@ -23,7 +23,7 @@ def test_stable_api_completeness() -> None:
     main_namespace_api = nw.__all__
     extra = set(v2_api).difference(main_namespace_api)
     assert not extra
-    missing = set(main_namespace_api).difference(v2_api).difference({"stable"})
+    missing = set(main_namespace_api).difference(v2_api).difference({"stable", "list"})
     assert not missing
 
 
@@ -33,6 +33,8 @@ def test_stable_api_docstrings() -> None:
         if item == "from_dict":
             # We keep `native_namespace` around in the main namespace
             # until at least hierarchical forecast make a release
+            continue
+        if item == "list":
             continue
         if (doc := getdoc(getattr(nw, item))) is None:
             continue
@@ -83,10 +85,8 @@ def test_series_docstrings() -> None:
 
     ser_v2 = nw_v2.from_native(pl.Series(), series_only=True)
     ser = nw.from_native(pl.Series(), series_only=True)
-    for method_name, doc in _iter_api_method_docs(ser):
-        if method_name in "hist":
-            # This is still very unstable in Polars so we don't have it in stable.v2 yet.
-            continue
+    # Unstable, so not in stable.v2.
+    for method_name, doc in _iter_api_method_docs(ser, "bin_intervals", "hist"):
         doc_v2 = getdoc(getattr(ser_v2, method_name))
         assert doc_v2
         assert remove_docstring_examples(doc_v2) == remove_docstring_examples(doc)

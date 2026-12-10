@@ -3,18 +3,20 @@ from __future__ import annotations
 import re
 from collections import deque
 from collections.abc import Callable, Iterable, Sequence
+from types import ModuleType
 from typing import TYPE_CHECKING, Any, TypeVar, cast
+from unittest.mock import Mock
 
 import pytest
 
 import narwhals as nw
 from narwhals._namespace import Namespace
 from narwhals._utils import Version
+from narwhals.exceptions import PluginError
+from narwhals.plugins import PluginName
 
 if TYPE_CHECKING:
-    from typing import TypeAlias
-
-    from typing_extensions import Never, assert_type  # noqa: F401
+    from typing import Never, TypeAlias, assert_type  # noqa: F401
 
     from narwhals._arrow.namespace import ArrowNamespace  # noqa: F401
     from narwhals._compliant import CompliantNamespace
@@ -22,7 +24,7 @@ if TYPE_CHECKING:
     from narwhals._pandas_like.expr import PandasLikeExpr
     from narwhals._pandas_like.namespace import PandasLikeNamespace  # noqa: F401
     from narwhals._polars.namespace import PolarsNamespace  # noqa: F401
-    from narwhals._typing import BackendName, _EagerAllowed
+    from narwhals._typing import Backend, BackendName, IntoBackend, _EagerAllowed
     from narwhals.typing import _2DArray
     from tests.utils import Constructor
 
@@ -72,6 +74,82 @@ def test_namespace_from_backend_name(backend: BackendName) -> None:
     assert namespace.version is Version.MAIN
 
 
+def test_namespace_from_backend_plugin() -> None:
+    pytest.importorskip("pizzlies")
+    namespace = Namespace.from_backend(PluginName("pizzlies"))
+    if TYPE_CHECKING:
+        assert_type(namespace, "Namespace[CompliantNamespace[Any, Any]]")
+    assert repr(namespace) == "Namespace[DictNamespace]"
+    assert namespace.implementation is nw.Implementation.UNKNOWN
+    assert namespace.version is Version.MAIN
+
+
+@backends
+def test_namespace_from_backend_cached(backend: BackendName) -> None:
+    pytest.importorskip(backend)
+    implementation = nw.Implementation.from_string(backend)
+    # `from_string` widens to `Implementation`, which no single overload accepts.
+    impl = cast("IntoBackend[Backend]", implementation)
+    compliant = Namespace.from_backend(backend).compliant
+    assert Namespace.from_backend(impl).compliant is compliant
+    assert (
+        Namespace.from_backend(implementation.to_native_namespace()).compliant
+        is compliant
+    )
+    # The `Namespace` wrapper itself stays cheap and unshared.
+    assert Namespace.from_backend(backend) is not Namespace.from_backend(backend)
+
+
+@backends
+def test_namespace_from_backend_cached_per_version(backend: BackendName) -> None:
+    pytest.importorskip(backend)
+    namespaces = {
+        version: version.namespace.from_backend(backend).compliant for version in Version
+    }
+    assert len({id(ns) for ns in namespaces.values()}) == len(Version)
+    for version, ns in namespaces.items():
+        assert ns._version is version
+
+
+def test_namespace_from_backend_plugin_cached() -> None:
+    """A plugin is cached like a built-in: one namespace per plugin, whatever the spelling."""
+    plugin = pytest.importorskip("pizzlies")
+    compliant = Namespace.from_backend(PluginName("pizzlies")).compliant
+    assert Namespace.from_backend(PluginName("pizzlies")).compliant is compliant
+    # The module shares the entry point's cache entry because the backend is resolved first.
+    assert Namespace.from_backend(plugin).compliant is compliant
+    assert Version.V1.namespace.from_backend(PluginName("pizzlies")).compliant is not (
+        compliant
+    )
+
+
+def test_namespace_plugin_hook_called_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`backend=...` and `nw.from_native` share one cached namespace per version."""
+    plugin = pytest.importorskip("pizzlies")
+    from narwhals import plugins
+
+    hook = Mock(wraps=plugin.__narwhals_namespace__)
+    monkeypatch.setattr(plugins, "_PLUGIN_NAMESPACES", {})
+    monkeypatch.setattr(plugin, "__narwhals_namespace__", hook)
+    for _ in range(2):
+        Namespace.from_backend(PluginName("pizzlies"))
+        nw.from_native({"a": [1]})  # type: ignore[call-overload]
+    hook.assert_called_once_with(version=Version.MAIN)
+
+
+def test_namespace_from_backend_plugin_not_installed() -> None:
+    with pytest.raises(ValueError, match="Unsupported backend: 'not-a-backend'"):
+        Namespace.from_backend(PluginName("not-a-backend"))
+
+
+def test_namespace_from_backend_plugin_invalid() -> None:
+    not_a_plugin = ModuleType("empty_plugin")
+    with pytest.raises(
+        PluginError, match="expected to implement `__narwhals_namespace__`"
+    ):
+        Namespace.from_backend(not_a_plugin)
+
+
 def test_namespace_from_native_object(constructor: Constructor) -> None:
     data = {"a": [1, 2, 3], "b": [4, 5, 6]}
     frame = constructor(data)
@@ -80,10 +158,17 @@ def test_namespace_from_native_object(constructor: Constructor) -> None:
     assert namespace.implementation == nw_frame.implementation
 
 
+def test_namespace_from_native_object_plugin() -> None:
+    pytest.importorskip("pizzlies")
+    namespace = Namespace.from_native_object({"a": [1]})
+    assert namespace.implementation is nw.Implementation.UNKNOWN
+    expected = Namespace.from_backend(PluginName("pizzlies")).compliant
+    assert namespace.compliant is expected
+
+
 def test_namespace_from_native_object_invalid() -> None:
-    data = {"a": [1, 2, 3], "b": [4, 5, 6]}
-    with pytest.raises(TypeError, match=r"dict"):
-        Namespace.from_native_object(data)  # type: ignore[call-overload]
+    with pytest.raises(TypeError, match=r"Unsupported type: 'int'"):
+        Namespace.from_native_object(1)
 
 
 @eager_allowed
@@ -128,7 +213,7 @@ def test_namespace_from_numpy_polars() -> None:
     import polars as pl
 
     arr: _2DArray = cast("_2DArray", np.array([[5, 2, 0, 1], [1, 4, 7, 8], [1, 2, 3, 9]]))
-    columns = "a", "b", "c"
+    columns = ["a", "b", "c", "d"]
     frame = Namespace.from_backend("polars").compliant.from_numpy(arr, columns).native
     if TYPE_CHECKING:
         assert_type(frame, pl.DataFrame)
@@ -152,7 +237,8 @@ def test_import_namespace() -> None:
     assert ns.version is Version.MAIN
     assert ns.implementation.is_pandas()
 
-    compliant = ns.compliant._dataframe.from_dict(data, context=ns.compliant, schema=None)
+    pandas_ns = Version.MAIN.namespace.from_backend("pandas").compliant
+    compliant = pandas_ns._dataframe.from_dict(data, context=pandas_ns, schema=None)
     ns_pl = ns.compliant._version.namespace.from_native_object(compliant.to_polars())
     assert ns_pl.version is Version.MAIN
     assert ns_pl.implementation.is_polars()

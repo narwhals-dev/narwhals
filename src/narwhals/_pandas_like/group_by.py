@@ -4,7 +4,7 @@ import warnings
 from functools import lru_cache
 from itertools import chain
 from operator import methodcaller
-from typing import TYPE_CHECKING, Any, ClassVar, Literal
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
 
 from narwhals._compliant import EagerGroupBy
 from narwhals._exceptions import issue_warning
@@ -72,8 +72,9 @@ def _native_agg(name: NativeAggregation, /, **kwds: Unpack[ScalarKwargs]) -> _Na
         return methodcaller(name, dropna=False)
     if name == "quantile":
         assert "quantile" in kwds  # noqa: S101
-        assert "interpolation" in kwds  # noqa: S101
-        return methodcaller(name, q=kwds["quantile"], interpolation=kwds["interpolation"])
+        # `approx_quantile` has no `interpolation`, and pandas has no approximate quantile.
+        interpolation = kwds.get("interpolation", "linear")
+        return methodcaller(name, q=kwds["quantile"], interpolation=interpolation)
     if not kwds or kwds.get("ddof") == 1:
         return methodcaller(name)
     return methodcaller(name, **kwds)
@@ -112,9 +113,10 @@ class AggExpr:
         )
         return self
 
-    def _getitem_aggs(self, group_by: PandasLikeGroupBy) -> pd.DataFrame | pd.Series[Any]:
+    def _getitem_aggs(
+        self, group_by: PandasLikeGroupBy, grouped: NativeGroupBy
+    ) -> pd.DataFrame | pd.Series[Any]:
         """Evaluate the wrapped expression as a group_by operation."""
-        grouped = group_by._grouped
         result: pd.DataFrame | pd.Series[Any]
         names = self.output_names
         if self.is_len() and self.is_top_level_function():
@@ -122,7 +124,7 @@ class AggExpr:
         elif self.is_len():
             result_single = grouped.size()
             ns = group_by.compliant.__narwhals_namespace__()
-            result = ns._concat_horizontal(
+            result = ns._concat_by_index(
                 [ns.from_native(result_single).alias(name).native for name in names]
             )
         elif self.is_mode():
@@ -143,7 +145,7 @@ class AggExpr:
             # Implementation based on the following suggestion:
             # https://github.com/pandas-dev/pandas/issues/19254#issuecomment-778661578
             ns = compliant.__narwhals_namespace__()
-            result = ns._concat_horizontal(
+            result = ns._concat_by_index(
                 [
                     native.groupby([*keys, col], **kwargs)
                     .size()
@@ -168,8 +170,10 @@ class AggExpr:
             select = names[0] if len(names) == 1 else list(names)
             result = self.native_agg()(grouped[select])
         if is_pandas_like_dataframe(result):
+            result = cast("pd.DataFrame", result)
             result.columns = list(self.aliases)
         else:
+            result = cast("pd.Series[Any]", result)
             result.name = self.aliases[0]
         return result
 
@@ -230,6 +234,7 @@ class PandasLikeGroupBy(
         "n_unique": "nunique",
         "count": "count",
         "quantile": "quantile",
+        "approx_quantile": "quantile",
         "all": "all",
         "any": "any",
         "first": "nth",
@@ -296,13 +301,13 @@ class PandasLikeGroupBy(
             ).groupby(self._keys.copy(), **self._group_by_kwargs)
         else:
             grouped = self._native.groupby(self._keys.copy(), **self._group_by_kwargs)
-        self._grouped = grouped
-
+        # NOTE: `grouped` varies per `agg` call, so pass it along rather than stashing it
+        # on `self`: a shared `GroupBy` would let one call read another's grouping.
         if all_aggs_are_simple:
             result: pd.DataFrame
             if agg_exprs:
                 ns = self.compliant.__narwhals_namespace__()
-                result = ns._concat_horizontal(self._getitem_aggs(agg_exprs))
+                result = ns._concat_by_index(self._getitem_aggs(agg_exprs, grouped))
             else:
                 result = self.compliant.__native_namespace__().DataFrame(
                     list(grouped.groups), columns=self._keys
@@ -330,16 +335,19 @@ class PandasLikeGroupBy(
         See `ParseKeysGroupBy`.
         """
         new_names = chain.from_iterable(e.aliases for e in agg_exprs)
-        return (
-            self.compliant._with_native(df, validate_column_names=False)
-            .simple_select(*self._keys, *new_names)
-            .rename(dict(zip(self._keys, self._output_key_names, strict=False)))
-        )
+        result = self.compliant._with_native(df).simple_select(*self._keys, *new_names)
+        # Keys only need renaming when grouping by expressions; `rename` isn't free.
+        mapping = {
+            key: name
+            for key, name in zip(self._keys, self._output_key_names, strict=False)
+            if key != name
+        }
+        return result.rename(mapping) if mapping else result
 
     def _getitem_aggs(
-        self, exprs: Iterable[AggExpr], /
+        self, exprs: Iterable[AggExpr], grouped: NativeGroupBy, /
     ) -> list[pd.DataFrame | pd.Series[Any]]:
-        return [e._getitem_aggs(self) for e in exprs]
+        return [e._getitem_aggs(self, grouped) for e in exprs]
 
     def _apply_aggs(
         self, grouped: NativeGroupBy, exprs: Iterable[PandasLikeExpr]
@@ -360,8 +368,8 @@ class PandasLikeGroupBy(
         func = self._apply_exprs_function(exprs)
         apply = grouped.apply
         if impl.is_pandas() and impl._backend_version() >= (2, 2):
-            return apply(func, include_groups=False)  # type: ignore[call-overload]
-        return apply(func)  # pragma: no cover
+            return apply(func, include_groups=False)  # type: ignore[return-value]
+        return apply(func)  # type: ignore[return-value]  # pragma: no cover
 
     def _apply_exprs_function(self, exprs: Iterable[PandasLikeExpr]) -> NativeApply:
         ns = self.compliant.__narwhals_namespace__()
@@ -369,11 +377,11 @@ class PandasLikeGroupBy(
 
         def fn(df: pd.DataFrame) -> pd.Series[Any]:
             compliant = self.compliant._with_native(df)
-            results = (
+            results = [
                 (keys.native.iloc[0], keys.name)
                 for expr in exprs
                 for keys in expr(compliant)
-            )
+            ]
             out_group, out_names = zip(*results, strict=True) if results else ([], [])
             return into_series(out_group, index=out_names, context=ns).native
 

@@ -2,19 +2,21 @@ from __future__ import annotations
 
 import re
 from contextlib import AbstractContextManager, nullcontext as does_not_raise
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 from narwhals.testing import assert_series_equal
 from tests.utils import PANDAS_VERSION, POLARS_VERSION, PYARROW_VERSION
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
     from typing import TypeAlias
 
-    from narwhals.typing import IntoSchema, IntoSeriesT
+    from narwhals.typing import IntoDType, IntoSeriesT
     from tests.conftest import Data
     from tests.utils import ConstructorEager
 
@@ -35,21 +37,20 @@ def test_self_equal(
     request: pytest.FixtureRequest,
     constructor_eager: ConstructorEager,
     testing_data: Data,
-    testing_schema: IntoSchema,
+    testing_schema: Mapping[str, IntoDType],
 ) -> None:
     """Test that a series is equal to itself, including nested dtypes with nulls."""
     if "cudf" in str(constructor_eager):
         # TODO(FBruzzesi): Investigate which conversion is failing aside from nested dtypes
         request.applymarker(pytest.mark.xfail)
     if "pandas" in str(constructor_eager):
-        if PANDAS_VERSION < (2, 2):  # pragma: no cover
+        if PANDAS_VERSION < PkgVersion("2.2"):  # pragma: no cover
             reason = "Pandas too old for nested dtypes"
             pytest.skip(reason=reason)
         pytest.importorskip("pyarrow")
 
-    if "pyarrow_table" in str(constructor_eager) and PYARROW_VERSION < (
-        15,
-        0,
+    if "pyarrow_table" in str(constructor_eager) and PYARROW_VERSION < PkgVersion(
+        "15.0"
     ):  # pragma: no cover
         reason = (
             "pyarrow.lib.ArrowNotImplementedError: Unsupported cast from string to "
@@ -135,10 +136,10 @@ def test_metadata_checks_with_flags(
 @pytest.mark.parametrize(
     ("dtype", "check_order", "context"),
     [
-        (nw.List(nw.Int32()), False, pytest.raises(NotImplementedError)),
-        (nw.List(nw.Int32()), True, does_not_raise()),
-        (nw.Int32(), False, does_not_raise()),
-        (nw.Int32(), True, does_not_raise()),
+        (nw.List(nw.Int32()), False, partial(pytest.raises, NotImplementedError)),
+        (nw.List(nw.Int32()), True, does_not_raise),
+        (nw.Int32(), False, does_not_raise),
+        (nw.Int32(), True, does_not_raise),
     ],
 )
 def test_check_order(
@@ -147,7 +148,7 @@ def test_check_order(
     dtype: nw.dtypes.DType,
     *,
     check_order: bool,
-    context: AbstractContextManager[Any],
+    context: Callable[[], AbstractContextManager[Any]],
 ) -> None:
     """Test check_order behavior with nested and simple data."""
     if "cudf" in str(constructor_eager) and dtype.is_nested():
@@ -155,7 +156,7 @@ def test_check_order(
         request.applymarker(pytest.mark.xfail(reason=reason))
 
     if "pandas" in str(constructor_eager):
-        if PANDAS_VERSION < (2, 2) and dtype.is_nested():  # pragma: no cover
+        if PANDAS_VERSION < PkgVersion("2.2") and dtype.is_nested():  # pragma: no cover
             reason = "Pandas too old for nested dtypes"
             pytest.skip(reason=reason)
         pytest.importorskip("pyarrow")
@@ -164,7 +165,7 @@ def test_check_order(
     frame = nw.from_native(constructor_eager({"a": data}), eager_only=True)
     left = right = frame["a"].cast(dtype)
 
-    with context:
+    with context():
         assert_series_equal(left, right, check_order=check_order, check_names=False)
 
 
@@ -186,9 +187,9 @@ def test_null_mismatch(constructor_eager: ConstructorEager, null_data: Data) -> 
 @pytest.mark.parametrize(
     ("check_exact", "abs_tol", "rel_tol", "context"),
     [
-        (True, 1e-3, 1e-3, _assertion_error("exact value mismatch")),
-        (False, 1e-3, 1e-3, _assertion_error("values not within tolerance")),
-        (False, 2e-1, 2e-1, does_not_raise()),
+        (True, 1e-3, 1e-3, partial(_assertion_error, "exact value mismatch")),
+        (False, 1e-3, 1e-3, partial(_assertion_error, "values not within tolerance")),
+        (False, 2e-1, 2e-1, does_not_raise),
     ],
 )
 def test_numeric(
@@ -197,7 +198,7 @@ def test_numeric(
     check_exact: bool,
     abs_tol: float,
     rel_tol: float,
-    context: AbstractContextManager[Any],
+    context: Callable[[], AbstractContextManager[Any]],
 ) -> None:
     data = {
         "left": [1.0, float("nan"), float("inf"), None, 1.1],
@@ -206,7 +207,7 @@ def test_numeric(
 
     frame = nw.from_native(constructor_eager(data), eager_only=True)
     left, right = frame["left"], frame["right"]
-    with context:
+    with context():
         assert_series_equal(
             left,
             right,
@@ -224,36 +225,36 @@ def test_numeric(
             [["foo", "bar"]],
             [["foo", None]],
             True,
-            _assertion_error("nested value mismatch"),
+            partial(_assertion_error, "nested value mismatch"),
             nw.List(nw.String()),
         ),
         (
             [["foo", "bar"]],
             [["foo", None]],
             True,
-            _assertion_error("nested value mismatch"),
+            partial(_assertion_error, "nested value mismatch"),
             nw.Array(nw.String(), 2),
         ),
         (
             [[0.0, 0.1]],
             [[0.1, 0.1]],
             True,
-            _assertion_error("nested value mismatch"),
+            partial(_assertion_error, "nested value mismatch"),
             nw.List(nw.Float32()),
         ),
         (
             [[0.0, 0.1]],
             [[0.1, 0.1]],
             True,
-            _assertion_error("nested value mismatch"),
+            partial(_assertion_error, "nested value mismatch"),
             nw.Array(nw.Float32(), 2),
         ),
-        ([[0.0, 1e-10]], [[1e-10, 0.0]], False, does_not_raise(), nw.List(nw.Float64())),
+        ([[0.0, 1e-10]], [[1e-10, 0.0]], False, does_not_raise, nw.List(nw.Float64())),
         (
             [[0.0, 1e-10]],
             [[1e-10, 0.0]],
             False,
-            does_not_raise(),
+            does_not_raise,
             nw.Array(nw.Float64(), 2),
         ),
     ],
@@ -265,7 +266,7 @@ def test_list_like(
     r_vals: list[list[Any]],
     *,
     check_exact: bool,
-    context: AbstractContextManager[Any],
+    context: Callable[[], AbstractContextManager[Any]],
     dtype: nw.dtypes.DType,
 ) -> None:
     if "cudf" in str(constructor_eager):
@@ -273,14 +274,14 @@ def test_list_like(
         request.applymarker(pytest.mark.xfail(reason=reason))
 
     if "pandas" in str(constructor_eager):
-        if PANDAS_VERSION < (2, 2):  # pragma: no cover
+        if PANDAS_VERSION < PkgVersion("2.2"):  # pragma: no cover
             reason = "Pandas too old for nested dtypes"
             pytest.skip(reason=reason)
         pytest.importorskip("pyarrow")
 
     if (
         "pyarrow_table" in str(constructor_eager)
-        and PYARROW_VERSION < (14, 0)
+        and PYARROW_VERSION < PkgVersion("14")
         and dtype == nw.Array
     ):  # pragma: no cover
         reason = (
@@ -292,7 +293,7 @@ def test_list_like(
     data = {"left": l_vals, "right": r_vals}
     frame = nw.from_native(constructor_eager(data), eager_only=True)
     left, right = frame["left"].cast(dtype), frame["right"].cast(dtype)
-    with context:
+    with context():
         assert_series_equal(left, right, check_names=False, check_exact=check_exact)
 
 
@@ -303,19 +304,19 @@ def test_list_like(
             [{"a": 0.0, "b": ["orca"]}, None],
             [{"a": 1e-10, "b": ["orca"]}, None],
             True,
-            _assertion_error("exact value mismatch"),
+            partial(_assertion_error, "exact value mismatch"),
         ),
         (
             [{"a": 0.0, "b": ["beluga"]}, None],
             [{"a": 0.0, "b": ["orca"]}, None],
             False,
-            _assertion_error("exact value mismatch"),
+            partial(_assertion_error, "exact value mismatch"),
         ),
         (
             [{"a": 0.0, "b": ["orca"]}, None],
             [{"a": 1e-10, "b": ["orca"]}, None],
             False,
-            does_not_raise(),
+            does_not_raise,
         ),
     ],
 )
@@ -326,14 +327,14 @@ def test_struct(
     r_vals: list[dict[str, Any]],
     *,
     check_exact: bool,
-    context: AbstractContextManager[Any],
+    context: Callable[[], AbstractContextManager[Any]],
 ) -> None:
     if "cudf" in str(constructor_eager):
         reason = "NotImplementedError"
         request.applymarker(pytest.mark.xfail(reason=reason))
 
     if "pandas" in str(constructor_eager):
-        if PANDAS_VERSION < (2, 2):  # pragma: no cover
+        if PANDAS_VERSION < PkgVersion("2.2"):  # pragma: no cover
             reason = "Pandas too old for nested dtypes"
             pytest.skip(reason=reason)
         pytest.importorskip("pyarrow")
@@ -342,8 +343,69 @@ def test_struct(
     data = {"left": l_vals, "right": r_vals}
     frame = nw.from_native(constructor_eager(data), eager_only=True)
     left, right = frame["left"].cast(dtype), frame["right"].cast(dtype)
-    with context:
+    with context():
         assert_series_equal(left, right, check_names=False, check_exact=check_exact)
+
+
+@pytest.mark.parametrize("backend", ["pyarrow", "polars", "pandas"])
+@pytest.mark.parametrize(
+    ("l_vals", "r_vals", "check_exact", "context"),
+    [
+        ([[("a", 0.0)], [], None], [[("a", 1e-10)], [], None], False, does_not_raise),
+        (
+            [[("a", 0.0)], [], None],
+            [[("a", 1e-10)], [], None],
+            True,
+            partial(_assertion_error, "nested value mismatch"),
+        ),
+        (
+            [[("a", 0.0)]],
+            [[("b", 0.0)]],
+            False,
+            partial(_assertion_error, "nested value mismatch"),
+        ),
+        (
+            [[("a", 0.0), ("b", 1.0)]],
+            [[("b", 1.0), ("a", 0.0)]],
+            False,
+            partial(_assertion_error, "nested value mismatch"),
+        ),
+        (
+            [[("a", 0.0)]],
+            [[("a", 0.0), ("b", 1.0)]],
+            False,
+            partial(_assertion_error, "nested value mismatch"),
+        ),
+    ],
+)
+def test_map(
+    backend: str,
+    l_vals: list[Any],
+    r_vals: list[Any],
+    *,
+    check_exact: bool,
+    context: Callable[[], AbstractContextManager[Any]],
+) -> None:
+    pa = pytest.importorskip("pyarrow")
+    if backend == "polars" and POLARS_VERSION < PkgVersion("2"):  # pragma: no cover
+        pytest.skip(reason="native Map dtype requires Polars 2.0.0")
+    if backend == "pandas" and PANDAS_VERSION < PkgVersion("2.2"):  # pragma: no cover
+        pytest.skip(reason="Pandas too old for nested dtypes")
+
+    def to_series(values: list[Any]) -> nw.Series[Any]:
+        native = pa.chunked_array([values], type=pa.map_(pa.string(), pa.float64()))
+        if backend == "polars":
+            import polars as pl
+
+            return series_from_native(pl.Series(native))
+        if backend == "pandas":
+            import pandas as pd
+
+            return series_from_native(pd.Series(native, dtype=pd.ArrowDtype(native.type)))
+        return series_from_native(native)
+
+    with context():
+        assert_series_equal(to_series(l_vals), to_series(r_vals), check_exact=check_exact)
 
 
 def test_non_nw_series() -> None:
@@ -363,10 +425,11 @@ def test_non_nw_series() -> None:
 @pytest.mark.parametrize(
     ("categorical_as_str", "context"),
     [
-        (True, does_not_raise()),
+        (True, does_not_raise),
         (
             False,
-            pytest.raises(
+            partial(
+                pytest.raises,
                 AssertionError,
                 match="Cannot compare categoricals coming from different sources",
             ),
@@ -378,24 +441,24 @@ def test_categorical_as_str(
     constructor_eager: ConstructorEager,
     *,
     categorical_as_str: bool,
-    context: AbstractContextManager[Any],
+    context: Callable[[], AbstractContextManager[Any]],
 ) -> None:
+    name = str(constructor_eager)
     if (
-        "polars" in str(constructor_eager)
-        and POLARS_VERSION >= (1, 32)
+        "polars" in name
+        and POLARS_VERSION >= PkgVersion("1.32")
         and not categorical_as_str
     ):
         # https://github.com/pola-rs/polars/pull/23016 removed StringCache, it still
         # exists but it does nothing in python.
         request.applymarker(pytest.mark.xfail)
 
-    if "pyarrow_table" in str(constructor_eager) and not categorical_as_str:
+    if "pyarrow_table" in name and not categorical_as_str:
         # pyarrow dictionary dtype compares values, not the encoding.
         request.applymarker(pytest.mark.xfail)
 
-    if "pyarrow_table" in str(constructor_eager) and PYARROW_VERSION < (
-        15,
-        0,
+    if "pyarrow_table" in name and PYARROW_VERSION < PkgVersion(
+        "15.0"
     ):  # pragma: no cover
         reason = (
             "pyarrow.lib.ArrowNotImplementedError: Unsupported cast from string to "
@@ -411,7 +474,27 @@ def test_categorical_as_str(
     left = frame["left"].cast(nw.Categorical())[2:]
     right = frame["right"].cast(nw.Categorical())[2:]
 
-    with context:
+    with context():
         assert_series_equal(
             left, right, check_names=False, categorical_as_str=categorical_as_str
         )
+
+
+def test_categorical_as_str_value_mismatch(constructor_eager: ConstructorEager) -> None:
+    name = str(constructor_eager)
+    if "pyarrow_table" in name and PYARROW_VERSION < PkgVersion(
+        "15.0"
+    ):  # pragma: no cover
+        reason = (
+            "pyarrow.lib.ArrowNotImplementedError: Unsupported cast from string to "
+            "dictionary using function cast_dictionary"
+        )
+        pytest.skip(reason=reason)
+
+    data = {"a": ["beluga", "orca", "orca", "beluga"]}
+    frame = nw.from_native(constructor_eager(data), eager_only=True)
+    s = frame["a"].cast(nw.Categorical())
+    left, right = s[:2], s[2:]
+
+    with _assertion_error("exact value mismatch"):
+        assert_series_equal(left, right)

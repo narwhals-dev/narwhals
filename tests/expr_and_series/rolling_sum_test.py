@@ -1,17 +1,18 @@
 from __future__ import annotations
 
 import random
+from functools import partial
 from typing import Any
 
 import hypothesis.strategies as st
 import pytest
 from hypothesis import given
+from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 from narwhals.exceptions import InvalidOperationError
 from tests.utils import (
     DUCKDB_VERSION,
-    PANDAS_VERSION,
     POLARS_VERSION,
     Constructor,
     ConstructorEager,
@@ -74,8 +75,8 @@ def test_rolling_sum_expr_lazy_ungrouped(
     *,
     center: bool,
 ) -> None:
-    if ("polars" in str(constructor) and POLARS_VERSION < (1, 10)) or (
-        "duckdb" in str(constructor) and DUCKDB_VERSION < (1, 3)
+    if ("polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.10")) or (
+        "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3")
     ):
         pytest.skip()
     if "modin" in str(constructor):
@@ -121,11 +122,9 @@ def test_rolling_sum_expr_lazy_grouped(
     *,
     center: bool,
 ) -> None:
-    if ("polars" in str(constructor) and POLARS_VERSION < (1, 10)) or (
-        "duckdb" in str(constructor) and DUCKDB_VERSION < (1, 3)
+    if ("polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.10")) or (
+        "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3")
     ):
-        pytest.skip()
-    if "pandas" in str(constructor) and PANDAS_VERSION < (1, 2):
         pytest.skip()
     if any(x in str(constructor) for x in ("dask", "pyarrow_table")):
         request.applymarker(pytest.mark.xfail)
@@ -174,21 +173,26 @@ def test_rolling_sum_series(constructor_eager: ConstructorEager) -> None:
         (
             -1,
             None,
-            pytest.raises(
-                ValueError, match="window_size must be greater or equal than 1"
+            partial(
+                pytest.raises,
+                ValueError,
+                match="window_size must be greater or equal than 1",
             ),
         ),
         (
             2,
             -1,
-            pytest.raises(
-                ValueError, match="min_samples must be greater or equal than 1"
+            partial(
+                pytest.raises,
+                ValueError,
+                match="min_samples must be greater or equal than 1",
             ),
         ),
         (
             1,
             2,
-            pytest.raises(
+            partial(
+                pytest.raises,
                 InvalidOperationError,
                 match="`min_samples` must be less or equal than `window_size`",
             ),
@@ -196,12 +200,20 @@ def test_rolling_sum_series(constructor_eager: ConstructorEager) -> None:
         (
             4.2,
             None,
-            pytest.raises(TypeError, match=r"Expected '.+?', got: '.+?'\s+window_size="),
+            partial(
+                pytest.raises,
+                TypeError,
+                match=r"Expected '.+?', got: '.+?'\s+window_size=",
+            ),
         ),
         (
             2,
             4.2,
-            pytest.raises(TypeError, match=r"Expected '.+?', got: '.+?'\s+min_samples="),
+            partial(
+                pytest.raises,
+                TypeError,
+                match=r"Expected '.+?', got: '.+?'\s+min_samples=",
+            ),
         ),
     ],
 )
@@ -213,7 +225,7 @@ def test_rolling_sum_expr_invalid_params(
 ) -> None:
     df = nw.from_native(constructor_eager(data))
 
-    with context:
+    with context():
         df.select(
             nw.col("a").rolling_sum(window_size=window_size, min_samples=min_samples)
         )
@@ -228,21 +240,26 @@ def test_rolling_sum_expr_invalid_params(
         (
             -1,
             None,
-            pytest.raises(
-                ValueError, match="window_size must be greater or equal than 1"
+            partial(
+                pytest.raises,
+                ValueError,
+                match="window_size must be greater or equal than 1",
             ),
         ),
         (
             2,
             -1,
-            pytest.raises(
-                ValueError, match="min_samples must be greater or equal than 1"
+            partial(
+                pytest.raises,
+                ValueError,
+                match="min_samples must be greater or equal than 1",
             ),
         ),
         (
             1,
             2,
-            pytest.raises(
+            partial(
+                pytest.raises,
                 InvalidOperationError,
                 match="`min_samples` must be less or equal than `window_size`",
             ),
@@ -250,12 +267,20 @@ def test_rolling_sum_expr_invalid_params(
         (
             4.2,
             None,
-            pytest.raises(TypeError, match=r"Expected '.+?', got: '.+?'\s+window_size="),
+            partial(
+                pytest.raises,
+                TypeError,
+                match=r"Expected '.+?', got: '.+?'\s+window_size=",
+            ),
         ),
         (
             2,
             4.2,
-            pytest.raises(TypeError, match=r"Expected '.+?', got: '.+?'\s+min_samples="),
+            partial(
+                pytest.raises,
+                TypeError,
+                match=r"Expected '.+?', got: '.+?'\s+min_samples=",
+            ),
         ),
     ],
 )
@@ -267,7 +292,7 @@ def test_rolling_sum_series_invalid_params(
 ) -> None:
     df = nw.from_native(constructor_eager(data))
 
-    with context:
+    with context():
         df["a"].rolling_sum(window_size=window_size, min_samples=min_samples)
 
 
@@ -298,3 +323,12 @@ def test_rolling_sum_hypothesis(center: bool, values: list[float]) -> None:  # n
     )
     expected_dict = nw.from_native(expected, eager_only=True).to_dict(as_series=False)
     assert_equal_data(result, expected_dict)
+
+
+def test_rolling_sum_window_longer_than_series(
+    constructor_eager: ConstructorEager,
+) -> None:
+    # A window larger than the series must yield nulls, not crash.
+    df = nw.from_native(constructor_eager({"a": [1]}), eager_only=True)
+    result = {"a": df["a"].rolling_sum(window_size=2)}
+    assert_equal_data(result, {"a": [None]})

@@ -7,6 +7,7 @@ from __future__ import annotations
 from enum import Enum, auto
 from typing import TYPE_CHECKING, Any, Literal, cast
 
+from narwhals._utils import _is_eager_namespace
 from narwhals.dependencies import is_numpy_array_1d
 from narwhals.exceptions import (
     InvalidIntoExprError,
@@ -16,8 +17,9 @@ from narwhals.exceptions import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
+    from typing import Never
 
-    from typing_extensions import Never, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals._compliant import CompliantExpr, CompliantFrameT
     from narwhals._compliant.typing import (
@@ -37,6 +39,13 @@ def is_expr(obj: Any) -> TypeIs[Expr]:
     from narwhals.expr import Expr
 
     return isinstance(obj, Expr)
+
+
+def is_bare_selector(obj: Any) -> bool:
+    """Check whether `obj` is a selector with nothing chained onto it."""
+    return (
+        is_expr(obj) and len(obj._nodes) == 1 and obj._nodes[0].kind is ExprKind.SELECTOR
+    )
 
 
 def is_series(obj: Any) -> TypeIs[Series[Any]]:
@@ -79,14 +88,15 @@ def evaluate_output_names_and_aliases(
         else output_names
     )
     if exclude and expr._metadata.expansion_kind.is_multi_unnamed():
-        output_names, aliases = zip(
-            *[
-                (x, alias)
-                for x, alias in zip(output_names, aliases, strict=True)
-                if x not in exclude
-            ],
-            strict=True,
-        )
+        exclude_set = frozenset(exclude)
+        # Not `zip(*...)`: excluding every column must give no names, not an error.
+        kept = [
+            (x, alias)
+            for x, alias in zip(output_names, aliases, strict=True)
+            if x not in exclude_set
+        ]
+        output_names = [x for x, _ in kept]
+        aliases = [alias for _, alias in kept]
     return output_names, aliases
 
 
@@ -192,10 +202,10 @@ class ExpansionKind(Enum):
     """e.g. `nw.col('a'), nw.sum_horizontal(nw.all())`"""
 
     MULTI_NAMED = auto()
-    """e.g. `nw.col('a', 'b')`"""
+    """e.g. `nw.col('a', 'b')`, `nw.nth(0, 1)`"""
 
     MULTI_UNNAMED = auto()
-    """e.g. `nw.all()`, nw.nth(0, 1)"""
+    """e.g. `nw.all()`, `nw.selectors.numeric()`"""
 
     def is_multi_unnamed(self) -> bool:
         return self is ExpansionKind.MULTI_UNNAMED
@@ -812,7 +822,7 @@ def _parse_into_expr(
     arg: IntoExpr | NonNestedLiteral | _1DArray,
     *,
     str_as_lit: bool = False,
-    backend: Any = None,
+    namespace: CompliantNamespaceAny | None = None,
     allow_literal: bool = True,
 ) -> Expr:
     from narwhals.functions import col, lit, new_series
@@ -820,7 +830,12 @@ def _parse_into_expr(
     if isinstance(arg, str) and not str_as_lit:
         return col(arg)
     if is_numpy_array_1d(arg):
-        return new_series("", arg, backend=backend)._to_expr()
+        if _is_eager_namespace(namespace):
+            series = namespace._series.from_numpy(arg, context=namespace).to_narwhals()
+        else:  # `new_series` raises the informative lazy-only error.
+            backend: Any = None if namespace is None else namespace._implementation
+            series = new_series("", arg, backend=backend)
+        return series._to_expr()
     if is_series(arg):
         return arg._to_expr()
     if is_expr(arg):
@@ -838,7 +853,7 @@ def evaluate_into_exprs(
 ) -> Iterator[CompliantExprAny]:
     for expr in exprs:
         ret = _parse_into_expr(
-            expr, str_as_lit=str_as_lit, backend=ns._implementation
+            expr, str_as_lit=str_as_lit, namespace=ns
         )._to_compliant_expr(ns)
         if not allow_multi_output and ret._metadata.expansion_kind.is_multi_output():
             msg = "Multi-output expressions are not allowed in this context."

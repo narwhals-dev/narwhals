@@ -8,6 +8,7 @@
         - NumericType
         - Decimal
         - FloatType
+        - Float16
         - Float32
         - Float64
         - IntegerType
@@ -31,6 +32,7 @@
         - NestedType
         - Array
         - List
+        - Map
         - Field
         - Struct
         - String

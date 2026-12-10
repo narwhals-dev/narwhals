@@ -64,19 +64,25 @@ To learn more see [moist], [dry], or [even drier] - depending on how deep you wa
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from typing import TYPE_CHECKING, Any, Literal, Protocol, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from narwhals._typing_compat import TypeVar
 
 if TYPE_CHECKING:
-    from typing import TypeAlias
+    from typing import Required, Self, TypeAlias
 
     import pyarrow as pa
-    from typing_extensions import Required, Self, TypeIs
+    from typing_extensions import TypedDict, TypeIs
 
 
 class ArrowStreamExportable(Protocol):
     def __arrow_c_stream__(self, requested_schema: object | None = None) -> object: ...
+
+
+class ArrowArrayExportable(Protocol):
+    def __arrow_c_array__(
+        self, requested_schema: object | None = None
+    ) -> tuple[object, object]: ...
 
 
 ToNumpyT_co = TypeVar("ToNumpyT_co", covariant=True)
@@ -146,6 +152,15 @@ IntoArrowTable: TypeAlias = "ArrowStreamExportable | pa.Table"
 [Arrow PyCapsule Interface]: https://arrow.apache.org/docs/format/CDataInterface/PyCapsuleInterface.html#arrowstream-export
 [`pyarrow.Table`]: https://arrow.apache.org/docs/python/generated/pyarrow.Table.html
 """
+IntoArrowSeries: TypeAlias = (
+    "ArrowArrayExportable | ArrowStreamExportable | pa.Array[Any] | pa.ChunkedArray[Any]"
+)
+"""An object supporting the [Arrow PyCapsule Interface], or a native [`pyarrow.Array`] or [`pyarrow.ChunkedArray`].
+
+[Arrow PyCapsule Interface]: https://arrow.apache.org/docs/format/CDataInterface/PyCapsuleInterface.html#arrowarray-export
+[`pyarrow.Array`]: https://arrow.apache.org/docs/python/generated/pyarrow.Array.html
+[`pyarrow.ChunkedArray`]: https://arrow.apache.org/docs/python/generated/pyarrow.ChunkedArray.html
+"""
 ToArrowT_co = TypeVar("ToArrowT_co", covariant=True)
 FromArrowDT_contra = TypeVar(
     "FromArrowDT_contra", contravariant=True, default=IntoArrowTable
@@ -189,135 +204,111 @@ class ToNarwhals(Protocol[ToNarwhalsT_co]):
         ...
 
 
-class _ExcludeSeries(TypedDict, total=False):
-    eager_only: bool
-    series_only: Literal[False]
-    allow_series: Literal[False] | None
+if TYPE_CHECKING:
 
+    class _ExcludeSeries(TypedDict, total=False, closed=False):
+        eager_only: bool
+        series_only: Literal[False]
+        allow_series: Literal[False] | None
 
-class ExcludeSeries(_ExcludeSeries, total=False):
-    pass_through: bool
+    class ExcludeSeries(_ExcludeSeries, total=False, closed=True):
+        pass_through: bool
 
+    class ExcludeSeriesV1(_ExcludeSeries, total=False, closed=True):
+        pass_through: bool | None
+        eager_or_interchange_only: Literal[False]
 
-class ExcludeSeriesV1(_ExcludeSeries, total=False):
-    pass_through: bool | None
-    eager_or_interchange_only: Literal[False]
+    class ExcludeSeriesStrictV1(_ExcludeSeries, total=False, closed=True):
+        strict: bool | None
+        eager_or_interchange_only: Literal[False]
 
+    class _AllowSeries(TypedDict, total=False, closed=False):
+        eager_only: bool
+        series_only: Literal[False]
+        allow_series: Required[Literal[True]]
 
-class ExcludeSeriesStrictV1(_ExcludeSeries, total=False):
-    strict: bool | None
-    eager_or_interchange_only: Literal[False]
+    class AllowSeries(_AllowSeries, total=False, closed=True):
+        pass_through: bool
 
+    class AllowSeriesV1(_AllowSeries, total=False, closed=True):
+        pass_through: bool | None
+        eager_or_interchange_only: Literal[False]
 
-class _AllowSeries(TypedDict, total=False):
-    eager_only: bool
-    series_only: Literal[False]
-    allow_series: Required[Literal[True]]
+    class AllowSeriesStrictV1(_AllowSeries, total=False, closed=True):
+        strict: bool | None
+        eager_or_interchange_only: Literal[False]
 
+    class _OnlySeries(TypedDict, total=False, closed=False):
+        eager_only: bool
+        series_only: Required[Literal[True]]
+        allow_series: bool | None
 
-class AllowSeries(_AllowSeries, total=False):
-    pass_through: bool
+    class OnlySeries(_OnlySeries, total=False, closed=True):
+        pass_through: bool
 
+    class OnlySeriesV1(_OnlySeries, total=False, closed=True):
+        pass_through: bool | None
+        eager_or_interchange_only: Literal[False]
 
-class AllowSeriesV1(_AllowSeries, total=False):
-    pass_through: bool | None
-    eager_or_interchange_only: Literal[False]
+    class OnlySeriesStrictV1(_OnlySeries, total=False, closed=True):
+        strict: bool | None
+        eager_or_interchange_only: Literal[False]
 
+    class _OnlyEagerOrInterchange(TypedDict, total=False, closed=False):
+        eager_or_interchange_only: Required[Literal[True]]
+        series_only: Literal[False]
+        allow_series: bool | None
 
-class AllowSeriesStrictV1(_AllowSeries, total=False):
-    strict: bool | None
-    eager_or_interchange_only: Literal[False]
+    class OnlyEagerOrInterchange(_OnlyEagerOrInterchange, total=False, closed=True):
+        pass_through: bool | None
 
+    class OnlyEagerOrInterchangeStrict(_OnlyEagerOrInterchange, total=False, closed=True):
+        strict: bool | None
 
-class _OnlySeries(TypedDict, total=False):
-    eager_only: bool
-    series_only: Required[Literal[True]]
-    allow_series: bool | None
+    class _AllowLazy(TypedDict, total=False, closed=False):
+        eager_only: Literal[False]
+        series_only: Literal[False]
+        allow_series: bool | None
 
+    class AllowLazy(_AllowLazy, total=False, closed=True):
+        pass_through: bool
 
-class OnlySeries(_OnlySeries, total=False):
-    pass_through: bool
+    class AllowLazyV1(_AllowLazy, total=False, closed=True):
+        pass_through: bool | None
+        eager_or_interchange_only: Literal[False]
 
+    class AllowLazyStrictV1(_AllowLazy, total=False, closed=True):
+        strict: bool | None
+        eager_or_interchange_only: Literal[False]
 
-class OnlySeriesV1(_OnlySeries, total=False):
-    pass_through: bool | None
-    eager_or_interchange_only: Literal[False]
+    class _AllowAny(TypedDict, total=False, closed=False):
+        eager_only: Literal[False]
+        series_only: Literal[False]
+        allow_series: Required[Literal[True]]
 
+    class AllowAny(_AllowAny, total=False, closed=True):
+        pass_through: bool
 
-class OnlySeriesStrictV1(_OnlySeries, total=False):
-    strict: bool | None
-    eager_or_interchange_only: Literal[False]
+    class AllowAnyV1(_AllowAny, total=False, closed=True):
+        pass_through: bool | None
+        eager_or_interchange_only: Literal[False]
 
+    class AllowAnyStrictV1(_AllowAny, total=False, closed=True):
+        strict: bool | None
+        eager_or_interchange_only: Literal[False]
 
-class _OnlyEagerOrInterchange(TypedDict, total=False):
-    eager_or_interchange_only: Required[Literal[True]]
-    series_only: Literal[False]
-    allow_series: bool | None
+    class _Unknown(TypedDict, total=False, closed=False):
+        eager_only: bool
+        series_only: bool
+        allow_series: bool | None
 
+    class PassThroughUnknown(_Unknown, total=False, closed=True):
+        pass_through: Required[Literal[True]]
 
-class OnlyEagerOrInterchange(_OnlyEagerOrInterchange, total=False):
-    pass_through: bool | None
+    class PassThroughUnknownV1(_Unknown, total=False, closed=True):
+        pass_through: Required[Literal[True]]
+        eager_or_interchange_only: bool
 
-
-class OnlyEagerOrInterchangeStrict(_OnlyEagerOrInterchange, total=False):
-    strict: bool | None
-
-
-class _AllowLazy(TypedDict, total=False):
-    eager_only: Literal[False]
-    series_only: Literal[False]
-    allow_series: bool | None
-
-
-class AllowLazy(_AllowLazy, total=False):
-    pass_through: bool
-
-
-class AllowLazyV1(_AllowLazy, total=False):
-    pass_through: bool | None
-    eager_or_interchange_only: Literal[False]
-
-
-class AllowLazyStrictV1(_AllowLazy, total=False):
-    strict: bool | None
-    eager_or_interchange_only: Literal[False]
-
-
-class _AllowAny(TypedDict, total=False):
-    eager_only: Literal[False]
-    series_only: Literal[False]
-    allow_series: Required[Literal[True]]
-
-
-class AllowAny(_AllowAny, total=False):
-    pass_through: bool
-
-
-class AllowAnyV1(_AllowAny, total=False):
-    pass_through: bool | None
-    eager_or_interchange_only: Literal[False]
-
-
-class AllowAnyStrictV1(_AllowAny, total=False):
-    strict: bool | None
-    eager_or_interchange_only: Literal[False]
-
-
-class _Unknown(TypedDict, total=False):
-    eager_only: bool
-    series_only: bool
-    allow_series: bool | None
-
-
-class PassThroughUnknown(_Unknown, total=False):
-    pass_through: Required[Literal[True]]
-
-
-class PassThroughUnknownV1(_Unknown, total=False):
-    pass_through: Required[Literal[True]]
-    eager_or_interchange_only: bool
-
-
-class StrictUnknownV1(_Unknown, total=False):
-    strict: Required[Literal[False]]
-    eager_or_interchange_only: bool
+    class StrictUnknownV1(_Unknown, total=False, closed=True):
+        strict: Required[Literal[False]]
+        eager_or_interchange_only: bool

@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Literal
 
 import pytest
+from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 import narwhals.selectors as ncs
+from narwhals.exceptions import InvalidOperationError
 from tests.utils import (
     PANDAS_VERSION,
     POLARS_VERSION,
@@ -63,8 +65,8 @@ def test_string(constructor: Constructor) -> None:
 
 
 def test_categorical(request: pytest.FixtureRequest, constructor: Constructor) -> None:
-    if "pyarrow_table_constructor" in str(constructor) and PYARROW_VERSION <= (
-        15,
+    if "pyarrow_table_constructor" in str(constructor) and PYARROW_VERSION < PkgVersion(
+        "15"
     ):  # pragma: no cover
         request.applymarker(pytest.mark.xfail)
     if (
@@ -75,9 +77,79 @@ def test_categorical(request: pytest.FixtureRequest, constructor: Constructor) -
         request.applymarker(pytest.mark.xfail)
     expected = {"b": ["a", "b", "c"]}
 
-    df = nw.from_native(constructor(data)).with_columns(nw.col("b").cast(nw.Categorical))
+    df = nw.from_native(constructor(data)).cast({"b": nw.Categorical})
     result = df.select(ncs.categorical())
     assert_equal_data(result, expected)
+
+
+@pytest.mark.parametrize(
+    "selector",
+    [ncs.enum(), ncs.by_dtype(nw.Enum), ncs.by_dtype(nw.Enum(["a", "b", "c"]))],
+)
+def test_enum(
+    request: pytest.FixtureRequest, constructor: Constructor, selector: ncs.Selector
+) -> None:
+    # Backends that do not (yet) support the Enum dtype.
+    if any(
+        backend in str(constructor)
+        for backend in ("pyarrow_table", "sqlframe", "pyspark", "ibis")
+    ):
+        request.applymarker(pytest.mark.xfail)
+    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("0.20.6"):
+        reason = "Polars only accepts the bare `pl.Enum` class in `by_dtype` from 0.20.6."
+        pytest.skip(reason=reason)
+
+    categories = ["a", "b", "c"]
+    result = (
+        nw.from_native(constructor(data))
+        .cast({"b": nw.Enum(categories)})
+        .select(selector)
+        .collect_schema()
+        .names()
+    )
+
+    assert result == ["b"]
+
+
+@pytest.mark.parametrize(
+    ("selector", "expected"),
+    [
+        (ncs.categorical(), ["cat"]),
+        (ncs.enum(), ["enum"]),
+        (ncs.by_dtype(nw.Categorical, nw.Enum), ["cat", "enum"]),
+        (ncs.categorical() | ncs.enum(), ["cat", "enum"]),
+    ],
+)
+def test_enum_distinct_from_categorical(
+    request: pytest.FixtureRequest,
+    constructor: Constructor,
+    selector: ncs.Selector,
+    expected: list[str],
+) -> None:
+    # `enum` and `categorical` are intentionally distinct selectors: neither
+    # matches the other's dtype.
+    # See https://github.com/narwhals-dev/narwhals/issues/3720
+    if any(
+        backend in str(constructor)
+        for backend in ("pyarrow_table", "duckdb", "sqlframe", "pyspark", "ibis")
+    ):
+        request.applymarker(pytest.mark.xfail)
+    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("0.20.6"):
+        # Polars only accepts the bare `pl.Enum` class in `by_dtype` from 0.20.6.
+        pytest.skip()
+
+    result = (
+        nw.from_native(constructor(data))
+        .with_columns(
+            cat=nw.col("b").cast(nw.Categorical),
+            enum=nw.col("b").cast(nw.Enum(["a", "b", "c"])),
+        )
+        .select(selector)
+        .collect_schema()
+        .names()
+    )
+
+    assert result == expected
 
 
 def test_datetime(constructor: Constructor, request: pytest.FixtureRequest) -> None:
@@ -88,11 +160,11 @@ def test_datetime(constructor: Constructor, request: pytest.FixtureRequest) -> N
         or "ibis" in str(constructor)
         # https://github.com/pola-rs/polars/issues/23767
         # TODO(FBruzzesi): Manage polars version
-        or ("polars" in str(constructor) and POLARS_VERSION >= (1, 32, 0))
+        or ("polars" in str(constructor) and POLARS_VERSION >= PkgVersion("1.32"))
     ):
         request.applymarker(pytest.mark.xfail)
     if ("pyarrow" in str(constructor) and is_windows()) or (
-        "pandas" in str(constructor) and PANDAS_VERSION < (2,)
+        "pandas" in str(constructor) and PANDAS_VERSION < PkgVersion("2")
     ):
         pytest.skip()
     if "modin" in str(constructor):
@@ -182,7 +254,7 @@ def test_datetime(constructor: Constructor, request: pytest.FixtureRequest) -> N
     assert df.with_columns(
         nw.col("ts_ms").dt.replace_time_zone("UTC").alias("ts_utc")
     ).select(
-        ncs.datetime(time_unit=["ms", "us"], time_zone=[None, timezone.utc])
+        ncs.datetime(time_unit=["ms", "us"], time_zone=[None, UTC])
     ).collect_schema().names() == ["ts_ms", "ts_us", "ts_utc"]
 
 
@@ -194,41 +266,50 @@ def test_datetime_no_tz(constructor: Constructor) -> None:
 
     df = nw.from_native(constructor(data))
     assert df.select(ncs.datetime()).collect_schema().names() == ["ts"]
+    assert_equal_data(df.select(ncs.datetime().dt.year()), {"ts": [2000, 2020]})
 
 
 @pytest.mark.parametrize(
     ("selector", "expected"),
     [
         (ncs.numeric() | ncs.boolean(), ["a", "c", "d"]),
+        (ncs.boolean() | ncs.numeric(), ["a", "c", "d"]),
         (ncs.numeric() & ncs.boolean(), []),
         (ncs.numeric() & ncs.by_dtype(nw.Int64), ["a"]),
         (ncs.numeric() | ncs.by_dtype(nw.Int64), ["a", "c"]),
+        (ncs.numeric() - ncs.by_dtype(nw.Int64), ["c"]),
+        (ncs.all() - ncs.numeric(), ["b", "d"]),
+        ((ncs.boolean() | ncs.numeric()) - ncs.by_dtype(nw.Int64), ["c", "d"]),
         (~ncs.numeric(), ["b", "d"]),
         (ncs.boolean() & True, ["d"]),
         (ncs.boolean() | True, ["d"]),
         (ncs.numeric() - 1, ["a", "c"]),
+        (ncs.numeric() ^ ncs.boolean(), ["a", "c", "d"]),
+        (ncs.boolean() ^ ncs.numeric(), ["a", "c", "d"]),
+        (ncs.numeric() ^ ncs.by_dtype(nw.Int64), ["c"]),
+        (ncs.by_dtype(nw.Int64) ^ ncs.numeric(), ["c"]),
+        (ncs.numeric() ^ ncs.numeric(), []),
         (ncs.all(), ["a", "b", "c", "d"]),
     ],
 )
 def test_set_ops(
-    constructor: Constructor,
-    selector: nw.selectors.Selector,
-    expected: list[str],
-    request: pytest.FixtureRequest,
+    constructor: Constructor, selector: nw.selectors.Selector, expected: list[str]
 ) -> None:
-    if (
-        any(x in str(constructor) for x in ("duckdb", "sqlframe", "ibis"))
-        and not expected
-    ):
-        # https://github.com/narwhals-dev/narwhals/issues/2469
-        request.applymarker(pytest.mark.xfail)
     df = nw.from_native(constructor(data))
+    if not expected and df.implementation in {
+        nw.Implementation.DUCKDB,
+        nw.Implementation.IBIS,
+        nw.Implementation.SQLFRAME,
+    }:
+        with pytest.raises(InvalidOperationError, match="zero columns"):
+            df.select(selector)
+        return
     result = df.select(selector).collect_schema().names()
-    assert sorted(result) == expected
+    assert result == expected
 
 
 def test_subtract_expr(constructor: Constructor) -> None:
-    if "polars" in str(constructor) and POLARS_VERSION < (0, 20, 27):
+    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("0.20.27"):
         # In old Polars versions, cs.numeric() - col('a')
         # would exclude column 'a' from the result, as opposed to
         # subtracting it.
@@ -236,6 +317,13 @@ def test_subtract_expr(constructor: Constructor) -> None:
     df = nw.from_native(constructor(data))
     result = df.select(ncs.numeric() - nw.col("a"))
     expected = {"a": [0, 0, 0], "c": [3.1, 4.0, 4.0]}
+    assert_equal_data(result, expected)
+
+
+def test_xor_expr(constructor: Constructor) -> None:
+    df = nw.from_native(constructor(data))
+    result = df.select(ncs.boolean() ^ nw.col("d"))
+    expected = {"d": [False, False, False]}
     assert_equal_data(result, expected)
 
 
@@ -247,6 +335,8 @@ def test_set_ops_invalid(constructor: Constructor) -> None:
         df.select(1 | ncs.numeric())
     with pytest.raises((NotImplementedError, ValueError)):
         df.select(1 & ncs.numeric())
+    with pytest.raises((NotImplementedError, ValueError)):
+        df.select(1 ^ ncs.numeric())
 
     with pytest.raises(
         TypeError,
@@ -257,7 +347,7 @@ def test_set_ops_invalid(constructor: Constructor) -> None:
 
 @pytest.mark.skipif(is_windows(), reason="windows is what it is")
 def test_tz_aware(constructor: Constructor, request: pytest.FixtureRequest) -> None:
-    if "polars" in str(constructor) and POLARS_VERSION < (1, 19):
+    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.19"):
         # bug in old polars
         pytest.skip()
     if (

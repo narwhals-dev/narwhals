@@ -2,13 +2,17 @@ from __future__ import annotations
 
 import re
 import string
+import sys
 from dataclasses import dataclass
+from datetime import date, datetime
 from itertools import chain
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol, cast
 
 import hypothesis.strategies as st
 import pytest
 from hypothesis import given
+from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 from narwhals._utils import (
@@ -19,17 +23,22 @@ from narwhals._utils import (
     parse_version,
     requires,
 )
-from tests.utils import get_module_version_as_tuple
+from tests.utils import (
+    NOT_INSTALLED,
+    any_integer_like_floats,
+    assert_equal_data,
+    get_module_version,
+)
 
 pytest.importorskip("pandas")
 import pandas as pd
 from pandas.testing import assert_frame_equal, assert_index_equal, assert_series_equal
 
 if TYPE_CHECKING:
+    import builtins
     from collections.abc import Callable, Iterable, Iterator
     from types import ModuleType
-
-    from typing_extensions import Self
+    from typing import Self
 
     from narwhals._compliant.typing import Accessor
     from narwhals._utils import _SupportsVersion
@@ -116,29 +125,31 @@ def test_maybe_set_index_polars_column_names(
     ("narwhals_index", "pandas_index"),
     [
         (nw.from_native(pd.Series([1, 2, 0]), series_only=True), pd.Series([1, 2, 0])),
+        # A one-element list gives a flat index, as in `DataFrame.set_index`.
+        ([nw.from_native(pd.Series([1, 2, 0]), series_only=True)], pd.Series([1, 2, 0])),
         (
             [
                 nw.from_native(pd.Series([0, 1, 2]), series_only=True),
                 nw.from_native(pd.Series([1, 2, 0]), series_only=True),
             ],
-            [pd.Series([0, 1, 2]), pd.Series([1, 2, 0])],
+            pd.MultiIndex.from_arrays([pd.Series([0, 1, 2]), pd.Series([1, 2, 0])]),
         ),
     ],
 )
 def test_maybe_set_index_pandas_direct_index(
     narwhals_index: Series[pd.Series[Any]] | list[Series[pd.Series[Any]]],
-    pandas_index: pd.Series[Any] | list[pd.Series[Any]],
+    pandas_index: pd.Series[Any] | pd.MultiIndex,
     native_df_or_series: pd.DataFrame | pd.Series[Any],
 ) -> None:
     df = nw.from_native(native_df_or_series, allow_series=True)
     result = nw.maybe_set_index(df, index=narwhals_index)
     if isinstance(native_df_or_series, pd.Series):
         assert isinstance(result, nw.Series)
-        native_df_or_series.index = pandas_index  # type: ignore[assignment]
+        native_df_or_series.index = pandas_index
         assert_series_equal(nw.to_native(result), native_df_or_series)
     else:
         assert isinstance(result, nw.DataFrame)
-        expected = native_df_or_series.set_index(pandas_index)  # type: ignore[arg-type]
+        expected = native_df_or_series.set_axis(pandas_index, axis=0)
         assert_frame_equal(nw.to_native(result), expected)
 
 
@@ -271,9 +282,26 @@ def test_maybe_convert_dtypes_polars() -> None:
     assert result is df
 
 
-def test_get_trivial_version_with_uninstalled_module() -> None:
-    result = get_module_version_as_tuple("non_existent_module")
-    assert result == (0, 0, 0)
+def test_get_module_version_not_installed() -> None:
+    result = get_module_version("non_existent_module")
+    assert result == NOT_INSTALLED
+
+
+@pytest.mark.parametrize(
+    ("version", "expected"),
+    [
+        ("2.2.0", "2.2.0"),
+        ("3.0.0rc1", "3.0.0"),
+        ("1.4.0-dev123", "1.4.0"),
+        ("3.0.0.dev0+618.gb552dc95c9", "3.0.0"),
+        ("22.0.0.dev241", "22.0.0"),
+    ],
+)
+def test_get_module_version_strips_suffixes(
+    monkeypatch: pytest.MonkeyPatch, version: str, expected: str
+) -> None:
+    monkeypatch.setitem(sys.modules, "fake_module", SimpleNamespace(__version__=version))
+    assert get_module_version("fake_module") == PkgVersion(expected)
 
 
 @given(n_bytes=st.integers(1, 100))
@@ -316,7 +344,7 @@ def test_generate_temporary_column_name_raise() -> None:
 def test_generate_temporary_column_name_pr_3118_example() -> None:
     from tests.utils import DUCKDB_VERSION
 
-    if DUCKDB_VERSION < (1, 3, 0):
+    if DUCKDB_VERSION < PkgVersion("1.3"):
         pytest.skip()
 
     import duckdb
@@ -326,7 +354,7 @@ def test_generate_temporary_column_name_pr_3118_example() -> None:
 
     df = nw.from_native(conn.table("df"))
     sql = df.unique("b", keep="any").select("a").to_native().sql_query()
-    assert "AS row_index_" in sql
+    assert re.search(r'AS "?row_index_', sql)
 
 
 @pytest.mark.parametrize(
@@ -404,7 +432,7 @@ def test_not_implemented() -> None:
         def __init__(self) -> None:
             self._implementation = nw.Implementation.POLARS
 
-        def alias(self, name: str) -> str:
+        def alias(self, name: builtins.str) -> builtins.str:
             return name
 
         unique = not_implemented()
@@ -416,7 +444,7 @@ def test_not_implemented() -> None:
             pl_expr = cast("PolarsExpr", self)
             return PolarsExprStringNamespace(pl_expr)
 
-        dt: Any = not_implemented()
+        dt: not_implemented = not_implemented()
 
         # NOTE: Typing is happy w/ double property
         @property
@@ -548,12 +576,14 @@ def test_requires() -> None:
     class ProbablyCompliant:
         _implementation: Implementation = Implementation.POLARS
 
-        def __init__(self, native_obj: str, backend_version: tuple[int, ...]) -> None:
+        def __init__(
+            self, native_obj: builtins.str, backend_version: tuple[int, ...]
+        ) -> None:
             self._native_obj: str = native_obj
             self._backend_version: tuple[int, ...] = backend_version
 
         @property
-        def native(self) -> str:
+        def native(self) -> builtins.str:
             return self._native_obj
 
         @requires.backend_version((1, 0, 0))
@@ -561,11 +591,13 @@ def test_requires() -> None:
             return int(self.native)
 
         @requires.backend_version((2,), hint="Something helpful I suppose")
-        def concat(self, *strings: str, separator: str = "") -> str:
+        def concat(
+            self, *strings: builtins.str, separator: builtins.str = ""
+        ) -> builtins.str:
             return separator.join((self.native, *strings))
 
         @requires.backend_version((3, 0, 0))
-        def repeat(self, n: int) -> str:
+        def repeat(self, n: int) -> builtins.str:
             return self.native * n
 
         @property
@@ -626,3 +658,74 @@ def test_deferred_iterable() -> None:
     assert next(iter(deferred_1)) == "h"
     assert list(deferred_1) == list("hello")
     assert "".join(chain(deferred_1, deferred_2)) == "helloHELLO"
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        pytest.param([1, 2, 3], False, id="all_ints"),
+        pytest.param([1.5, 2.2, 3.1], False, id="no_integer_like_floats"),
+        pytest.param([1.0, 2.0, 3.5], True, id="some_integer_like_floats"),
+        pytest.param([1.0, 2.0, 3.0], True, id="all_integer_like_floats"),
+        pytest.param([1, 2.0, 3], True, id="mixed_int_and_float"),
+        pytest.param([], False, id="empty_list"),
+        pytest.param([-1.0, -2.0], True, id="negative_integer_like_floats"),
+        pytest.param([1.0, 2.5, 3.0, 4.1], True, id="mixed_floats"),
+        # mixed non-numeric types
+        pytest.param(["a", "b", "c"], False, id="all_strings"),
+        pytest.param([1.0, "a", 2.0], True, id="floats_and_strings"),
+        pytest.param([1, "a", 2], False, id="ints_and_strings_no_floats"),
+        # datetime / date objects
+        pytest.param([date(2024, 1, 1), date(2024, 1, 2)], False, id="all_dates"),
+        pytest.param(
+            [datetime(2024, 1, 1), 1.0, datetime(2024, 1, 2)],
+            True,
+            id="floats_and_datetimes",
+        ),
+        # None / null handling
+        pytest.param([None, None], False, id="all_none"),
+        pytest.param([1.0, None, 2.0], True, id="floats_and_none"),
+    ],
+)
+def test_any_integer_like_floats(values: list[Any], expected: bool) -> None:  # noqa: FBT001
+    assert any_integer_like_floats(values) is expected
+
+
+def test_assert_equal_data_object_dtype_eq_returns_truthy_non_bool() -> None:
+    pytest.importorskip("polars")
+    import polars as pl
+
+    # `assert_equal_data` falls back to plain `lhs == rhs` for values it doesn't
+    # special-case. For an object whose `__eq__` returns something truthy that
+    # isn't a real equality result, this lets the assertion pass vacuously.
+    class AlwaysEqual:
+        def __eq__(self, other: object) -> AlwaysEqual:  # type: ignore[override]
+            return self
+
+        def __bool__(self) -> bool:  # pragma: no cover
+            return True
+
+    df = nw.from_native(
+        pl.DataFrame({"a": [1, AlwaysEqual(), 2]}, schema={"a": pl.Object})
+    )
+    with pytest.raises(AssertionError, match="Mismatch at index 1"):
+        assert_equal_data(df, {"a": [1, 2, 2]})
+
+
+def test_assert_equal_data_more_keys_in_result() -> None:
+    df = nw.from_native(pd.DataFrame({"a": [1, 2], "b": [3, 4], "c": [5, 6]}))
+    with pytest.raises(AssertionError):
+        assert_equal_data(df, {"a": [1, 2], "b": [3, 4]})
+
+
+def test_assert_equal_data_wrong_key_order() -> None:
+    df = nw.from_native(pd.DataFrame({"a": [1, 2], "b": [3, 4]}))
+    with pytest.raises(AssertionError):
+        assert_equal_data(df, {"b": [3, 4], "a": [1, 2]})
+
+
+def test_assert_equal_data_more_keys_in_result_dict() -> None:
+    # `result` need not be a narwhals object with `.columns` -- plain dicts
+    # are also a supported input, and must be checked the same way.
+    with pytest.raises(AssertionError):
+        assert_equal_data({"a": [1, 2], "b": [3, 4]}, {"a": [1, 2]})

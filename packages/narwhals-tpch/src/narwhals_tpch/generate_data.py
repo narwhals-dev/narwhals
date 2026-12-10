@@ -19,11 +19,11 @@ from narwhals_tpch.classes import TableLogger
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
+    from typing import LiteralString
 
     import polars as pl
     import pytest
     from duckdb import DuckDBPyConnection as Con, DuckDBPyRelation as Rel
-    from typing_extensions import LiteralString
 
     from narwhals_tpch.typing_ import Artifact, QueryID, ScaleFactor
 

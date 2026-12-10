@@ -13,8 +13,7 @@ from narwhals.stable.v2.dependencies import is_into_lazyframe as v2_is_into_lazy
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
-
-    from typing_extensions import Self
+    from typing import Self
 
     from tests.dependencies.conftest import AlwaysHasAttr
     from tests.utils import Constructor

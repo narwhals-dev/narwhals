@@ -33,6 +33,7 @@ from narwhals.dtypes import (
     Duration,
     Enum,
     Field,
+    Float16,
     Float32,
     Float64,
     Int8,
@@ -41,6 +42,7 @@ from narwhals.dtypes import (
     Int64,
     Int128,
     List,
+    Map,
     Object,
     String,
     Struct,
@@ -54,12 +56,14 @@ from narwhals.dtypes import (
 )
 from narwhals.exceptions import NarwhalsUnstableWarning
 from narwhals.expr import Expr as NwExpr
-from narwhals.functions import _new_series_impl, concat, show_versions
+from narwhals.functions import _new_series_impl, show_versions
 from narwhals.schema import Schema as NwSchema
+from narwhals.selectors import Selector as NwSelector
 from narwhals.series import Series as NwSeries
 from narwhals.stable.v2 import dependencies, dtypes, selectors
 from narwhals.stable.v2.typing import (
     DataFrameT,
+    FrameT,
     IntoDataFrameT,
     IntoFrame,
     IntoLazyFrameT,
@@ -70,16 +74,20 @@ from narwhals.stable.v2.typing import (
 )
 from narwhals.translate import _from_native_impl, get_native_namespace, to_py_scalar
 
+__version__: str
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
+    from typing import Self
 
-    from typing_extensions import ParamSpec, Self, Unpack
+    from typing_extensions import ParamSpec, Unpack
 
     from narwhals._translate import (
         AllowAny,
         AllowLazy,
         AllowSeries,
         ExcludeSeries,
+        IntoArrowSeries,
         IntoArrowTable,
         OnlySeries,
         PassThroughUnknown,
@@ -91,11 +99,13 @@ if TYPE_CHECKING:
         IntoBackend,
         LazyAllowed,
         Pandas,
+        PluginName,
         Polars,
     )
     from narwhals.dataframe import MultiColSelector, MultiIndexSelector
-    from narwhals.stable.v2.dtypes import DType
     from narwhals.typing import (
+        ConcatMethod,
+        FileSource,
         IntoDType,
         IntoExpr,
         IntoSchema,
@@ -112,6 +122,17 @@ if TYPE_CHECKING:
     R = TypeVar("R")
 
 
+if not TYPE_CHECKING:
+
+    def __getattr__(name: str) -> Any:
+        if name == "__version__":
+            return nw.__version__
+        msg = f"module {__name__!r} has no attribute {name!r}"
+        raise AttributeError(msg)
+else:
+    ...
+
+
 class DataFrame(NwDataFrame[IntoDataFrameT]):
     _version = Version.V2
 
@@ -125,7 +146,10 @@ class DataFrame(NwDataFrame[IntoDataFrameT]):
 
     @classmethod
     def from_arrow(
-        cls, native_frame: IntoArrowTable, *, backend: IntoBackend[EagerAllowed]
+        cls,
+        native_frame: IntoArrowTable,
+        *,
+        backend: IntoBackend[EagerAllowed | PluginName],
     ) -> DataFrame[Any]:
         result = super().from_arrow(native_frame, backend=backend)
         return cast("DataFrame[Any]", result)
@@ -134,9 +158,9 @@ class DataFrame(NwDataFrame[IntoDataFrameT]):
     def from_dict(
         cls,
         data: Mapping[str, Any],
-        schema: IntoSchema | Mapping[str, DType | None] | None = None,
+        schema: IntoSchema | Mapping[str, IntoDType | None] | None = None,
         *,
-        backend: IntoBackend[EagerAllowed] | None = None,
+        backend: IntoBackend[EagerAllowed | PluginName] | None = None,
     ) -> DataFrame[Any]:
         result = super().from_dict(data, schema, backend=backend)
         return cast("DataFrame[Any]", result)
@@ -145,9 +169,9 @@ class DataFrame(NwDataFrame[IntoDataFrameT]):
     def from_dicts(
         cls,
         data: Sequence[Mapping[str, Any]],
-        schema: IntoSchema | Mapping[str, DType | None] | None = None,
+        schema: IntoSchema | Mapping[str, IntoDType | None] | None = None,
         *,
-        backend: IntoBackend[EagerAllowed],
+        backend: IntoBackend[EagerAllowed | PluginName],
     ) -> DataFrame[Any]:
         result = super().from_dicts(data, schema, backend=backend)
         return cast("DataFrame[Any]", result)
@@ -156,9 +180,9 @@ class DataFrame(NwDataFrame[IntoDataFrameT]):
     def from_numpy(
         cls,
         data: _2DArray,
-        schema: Mapping[str, DType] | Schema | Sequence[str] | None = None,
+        schema: IntoSchema | Sequence[str] | None = None,
         *,
-        backend: IntoBackend[EagerAllowed],
+        backend: IntoBackend[EagerAllowed | PluginName],
     ) -> DataFrame[Any]:
         result = super().from_numpy(data, schema, backend=backend)
         return cast("DataFrame[Any]", result)
@@ -282,9 +306,20 @@ class Series(NwSeries[IntoSeriesT]):
         values: _1DArray,
         dtype: IntoDType | None = None,
         *,
-        backend: IntoBackend[EagerAllowed],
+        backend: IntoBackend[EagerAllowed | PluginName],
     ) -> Series[Any]:
         result = super().from_numpy(name, values, dtype, backend=backend)
+        return cast("Series[Any]", result)
+
+    @classmethod
+    def from_arrow(
+        cls,
+        name: str,
+        values: IntoArrowSeries,
+        *,
+        backend: IntoBackend[EagerAllowed | PluginName],
+    ) -> Series[Any]:
+        result = super().from_arrow(name, values, backend=backend)
         return cast("Series[Any]", result)
 
     @classmethod
@@ -294,7 +329,7 @@ class Series(NwSeries[IntoSeriesT]):
         values: Iterable[Any],
         dtype: IntoDType | None = None,
         *,
-        backend: IntoBackend[EagerAllowed],
+        backend: IntoBackend[EagerAllowed | PluginName],
     ) -> Series[Any]:
         result = super().from_iterable(name, values, dtype, backend=backend)
         return cast("Series[Any]", result)
@@ -318,6 +353,7 @@ class Series(NwSeries[IntoSeriesT]):
 
     # Too unstable to consider including here.
     hist: Any = not_implemented()
+    bin_intervals: Any = not_implemented()
 
     def any_value(self, *, ignore_nulls: bool = False) -> PythonLiteral:
         msg = (
@@ -327,8 +363,21 @@ class Series(NwSeries[IntoSeriesT]):
         issue_warning(msg, NarwhalsUnstableWarning)
         return super().any_value(ignore_nulls=ignore_nulls)
 
+    def approx_quantile(self, quantile: float) -> float:
+        msg = (
+            "`Series.approx_quantile` is being called from the stable API although "
+            "considered an unstable feature."
+        )
+        issue_warning(msg, NarwhalsUnstableWarning)
+        return super().approx_quantile(quantile)
+
 
 class Expr(NwExpr):
+    _version = Version.V2
+
+    # Too unstable to consider including here.
+    bin_intervals: Any = not_implemented()
+
     def any_value(self, *, ignore_nulls: bool = False) -> Self:
         msg = (
             "`Expr.any_value` is being called from the stable API although considered "
@@ -339,6 +388,14 @@ class Expr(NwExpr):
             ExprNode(ExprKind.AGGREGATION, "any_value", ignore_nulls=ignore_nulls)
         )
 
+    def approx_quantile(self, quantile: float) -> Self:
+        msg = (
+            "`Expr.approx_quantile` is being called from the stable API although "
+            "considered an unstable feature."
+        )
+        issue_warning(msg, NarwhalsUnstableWarning)
+        return super().approx_quantile(quantile)
+
     def first(self) -> Self:  # type: ignore[override]
         """Get the first value."""
         return self._append_node(ExprNode(ExprKind.ORDERABLE_AGGREGATION, "first"))
@@ -348,14 +405,13 @@ class Expr(NwExpr):
         return self._append_node(ExprNode(ExprKind.ORDERABLE_AGGREGATION, "last"))
 
 
+class Selector(NwSelector, Expr):
+    def _to_expr(self) -> Expr:
+        return Expr(*self._nodes)
+
+
 class Schema(NwSchema):
     _version = Version.V2
-
-    @inherit_doc(NwSchema)
-    def __init__(
-        self, schema: Mapping[str, DType] | Iterable[tuple[str, DType]] | None = None
-    ) -> None:
-        super().__init__(schema)
 
 
 @overload
@@ -398,10 +454,6 @@ def from_native(
 def from_native(native_object: LazyFrameT, **kwds: Unpack[AllowLazy]) -> LazyFrameT: ...
 @overload
 def from_native(
-    native_object: IntoDataFrameT, **kwds: Unpack[ExcludeSeries]
-) -> DataFrame[IntoDataFrameT]: ...
-@overload
-def from_native(
     native_object: IntoSeriesT, **kwds: Unpack[OnlySeries]
 ) -> Series[IntoSeriesT]: ...
 @overload
@@ -412,6 +464,10 @@ def from_native(
 def from_native(
     native_object: IntoLazyFrameT, **kwds: Unpack[AllowLazy]
 ) -> LazyFrame[IntoLazyFrameT]: ...
+@overload
+def from_native(
+    native_object: IntoDataFrameT, **kwds: Unpack[ExcludeSeries]
+) -> DataFrame[IntoDataFrameT]: ...
 @overload
 def from_native(
     native_object: IntoDataFrameT | IntoSeriesT, **kwds: Unpack[AllowSeries]
@@ -737,6 +793,8 @@ def sum(*columns: str) -> Expr:
 def sum_horizontal(*exprs: IntoExpr | Iterable[IntoExpr]) -> Expr:
     """Sum all values horizontally across columns.
 
+    Null values are ignored. If a row has no non-null elements, the result is zero.
+
     Warning:
         Unlike Polars, we support horizontal sum over numeric columns only.
 
@@ -782,6 +840,8 @@ def any_horizontal(*exprs: IntoExpr | Iterable[IntoExpr], ignore_nulls: bool) ->
 def mean_horizontal(*exprs: IntoExpr | Iterable[IntoExpr]) -> Expr:
     """Compute the mean of all values horizontally across columns.
 
+    Null values are ignored. If all values in a row are null, the result is null.
+
     Arguments:
         exprs: Name(s) of the columns to use in the aggregation function. Accepts
             expression input.
@@ -791,6 +851,8 @@ def mean_horizontal(*exprs: IntoExpr | Iterable[IntoExpr]) -> Expr:
 
 def min_horizontal(*exprs: IntoExpr | Iterable[IntoExpr]) -> Expr:
     """Get the minimum value horizontally across columns.
+
+    Null values are ignored. If a row has no non-null elements, the result is null.
 
     Notes:
         We support `min_horizontal` over numeric columns only.
@@ -804,6 +866,8 @@ def min_horizontal(*exprs: IntoExpr | Iterable[IntoExpr]) -> Expr:
 
 def max_horizontal(*exprs: IntoExpr | Iterable[IntoExpr]) -> Expr:
     """Get the maximum value horizontally across columns.
+
+    Null values are ignored. If a row has no non-null elements, the result is null.
 
     Notes:
         We support `max_horizontal` over numeric columns only.
@@ -900,7 +964,12 @@ class When(nw_f.When):
         return Then._from_chain(new_chain)
 
 
-class Then(nw_f.Then, Expr): ...
+class Then(nw_f.Then, Expr):
+    def when(self, *predicates: IntoExpr | Iterable[IntoExpr]) -> When:
+        return When(*predicates, chain=self._chain)
+
+    def otherwise(self, otherwise_value: IntoExpr | NonNestedLiteral) -> Expr:
+        return _stableify(super().otherwise(otherwise_value))
 
 
 def when(*predicates: IntoExpr | Iterable[IntoExpr]) -> When:
@@ -923,12 +992,36 @@ def when(*predicates: IntoExpr | Iterable[IntoExpr]) -> When:
     return When.from_when(nw_f.when(*predicates))
 
 
+def concat(items: Iterable[FrameT], *, how: ConcatMethod = "vertical") -> FrameT:
+    """Concatenate multiple DataFrames, LazyFrames into a single entity.
+
+    Arguments:
+        items: DataFrames, LazyFrames to concatenate.
+        how: concatenating strategy
+
+            - vertical: Concatenate vertically. Column names must match.
+            - horizontal: Concatenate horizontally. If lengths don't match, then
+                missing rows are filled with null values. This is only supported
+                when all inputs are (eager) DataFrames.
+            - diagonal: Finds a union between the column schemas and fills missing column
+                values with null.
+
+    Raises:
+        TypeError: The items to concatenate should either all be eager, or all lazy
+    """
+    # `pyrefly` rejects the union `_stableify` returns while `FrameT` is still
+    # unsolved; `mypy` solves per-constraint and calls the cast redundant, hence
+    # the ignore. CI cannot catch removal of either, because `pyrefly check` only
+    # covers `tests`. Verify with: `pyrefly check src/narwhals/stable/v2/__init__.py`
+    return cast("FrameT", _stableify(nw_f.concat(items, how=how)))  # type: ignore[redundant-cast]
+
+
 def new_series(
     name: str,
     values: Any,
     dtype: IntoDType | None = None,
     *,
-    backend: IntoBackend[EagerAllowed],
+    backend: IntoBackend[EagerAllowed | PluginName],
 ) -> Series[Any]:
     """Instantiate Narwhals Series from iterable (e.g. list or array).
 
@@ -950,7 +1043,7 @@ def new_series(
 
 
 def from_arrow(
-    native_frame: IntoArrowTable, *, backend: IntoBackend[EagerAllowed]
+    native_frame: IntoArrowTable, *, backend: IntoBackend[EagerAllowed | PluginName]
 ) -> DataFrame[Any]:
     """Construct a DataFrame from an object which supports the PyCapsule Interface.
 
@@ -970,14 +1063,14 @@ def from_arrow(
 
 def from_dict(
     data: Mapping[str, Any],
-    schema: Mapping[str, DType] | Schema | None = None,
+    schema: IntoSchema | Mapping[str, IntoDType | None] | None = None,
     *,
-    backend: IntoBackend[EagerAllowed] | None = None,
+    backend: IntoBackend[EagerAllowed | PluginName] | None = None,
 ) -> DataFrame[Any]:
     """Instantiate DataFrame from dictionary.
 
     Indexes (if present, for pandas-like backends) are aligned following
-    the [left-hand-rule](../concepts/pandas_index.md/).
+    the [left-hand-rule](../concepts/pandas_index.md).
 
     Notes:
         For pandas-like dataframes, conversion to schema is applied after dataframe
@@ -985,10 +1078,11 @@ def from_dict(
 
     Arguments:
         data: Dictionary to create DataFrame from.
-        schema: The DataFrame schema as Schema or dict of {name: type}. If not
-            specified, the schema will be inferred by the native library. If
-            any `dtype` is `None`, the data type for that column will be inferred
-            by the native library.
+        schema: The DataFrame schema as Schema, dict of {name: type}, or a
+            iterable of (name, type) tuples.
+            If not specified, the schema will be inferred by the native library.
+            If any `dtype` is `None`, the data type for that column will be
+            inferred by the native library.
         backend: specifies which eager backend instantiate to. Only
             necessary if inputs are not Narwhals Series.
 
@@ -1007,9 +1101,9 @@ from_dicts: Final = DataFrame.from_dicts
 
 def from_numpy(
     data: _2DArray,
-    schema: Mapping[str, DType] | Schema | Sequence[str] | None = None,
+    schema: IntoSchema | Sequence[str] | None = None,
     *,
-    backend: IntoBackend[EagerAllowed],
+    backend: IntoBackend[EagerAllowed | PluginName],
 ) -> DataFrame[Any]:
     """Construct a DataFrame from a NumPy ndarray.
 
@@ -1021,7 +1115,8 @@ def from_numpy(
 
     Arguments:
         data: Two-dimensional data represented as a NumPy ndarray.
-        schema: The DataFrame schema as Schema, dict of {name: type}, or a sequence of str.
+        schema: The DataFrame schema as Schema, dict of {name: type}, an iterable
+            of (name, type) tuples, or a sequence of str.
         backend: specifies which eager backend instantiate to.
 
             `backend` can be specified in various ways
@@ -1035,16 +1130,18 @@ def from_numpy(
 
 
 def read_csv(
-    source: str,
+    source: FileSource,
     *,
-    backend: IntoBackend[EagerAllowed],
+    backend: IntoBackend[EagerAllowed | PluginName],
     separator: str = ",",
     **kwargs: Any,
 ) -> DataFrame[Any]:
     """Read a CSV file into a DataFrame.
 
     Arguments:
-        source: Path to a file.
+        source: Path to a file, or a file-like object such as `io.StringIO` /
+            `io.BytesIO`. See [`FileSource`][narwhals.typing.FileSource] for which
+            backends accept a file-like object.
         backend: The eager backend for DataFrame creation.
             `backend` can be specified in various ways
 
@@ -1063,15 +1160,39 @@ def read_csv(
 
 
 def scan_csv(
-    source: str, *, backend: IntoBackend[Backend], separator: str = ",", **kwargs: Any
+    source: FileSource,
+    *,
+    backend: IntoBackend[Backend | PluginName],
+    separator: str = ",",
+    **kwargs: Any,
 ) -> LazyFrame[Any]:
     """Lazily read from a CSV file.
 
     For the libraries that do not support lazy dataframes, the function reads
     a csv file eagerly and then converts the resulting dataframe to a lazyframe.
 
+    Note:
+        Spark-like backends require a `session` object to be passed in `kwargs`.
+
+        For instance:
+
+        ```py
+        import narwhals as nw
+        from sqlframe.duckdb import DuckDBSession
+
+        nw.scan_csv(source, backend="sqlframe", session=DuckDBSession())
+        ```
+
+    Note:
+        For the DuckDB backend, a `connection` object can be passed in `kwargs`
+        to read through a specific `DuckDBPyConnection` instead of the
+        process-global default connection. Reading through a per-thread connection
+        is what makes concurrent reads safe, see [thread safety](../concepts/thread_safety.md).
+
     Arguments:
-        source: Path to a file.
+        source: Path to a file, or a file-like object such as `io.StringIO` /
+            `io.BytesIO`. See [`FileSource`][narwhals.typing.FileSource] for which
+            backends accept a file-like object.
         backend: The eager backend for DataFrame creation.
             `backend` can be specified in various ways
 
@@ -1090,12 +1211,14 @@ def scan_csv(
 
 
 def read_parquet(
-    source: str, *, backend: IntoBackend[EagerAllowed], **kwargs: Any
+    source: FileSource, *, backend: IntoBackend[EagerAllowed | PluginName], **kwargs: Any
 ) -> DataFrame[Any]:
     """Read into a DataFrame from a parquet file.
 
     Arguments:
-        source: Path to a file.
+        source: Path to a file, or a file-like object such as `io.BytesIO`.
+            See [`FileSource`][narwhals.typing.FileSource] for which backends
+            accept a file-like object.
         backend: The eager backend for DataFrame creation.
             `backend` can be specified in various ways
 
@@ -1111,7 +1234,7 @@ def read_parquet(
 
 
 def scan_parquet(
-    source: str, *, backend: IntoBackend[Backend], **kwargs: Any
+    source: FileSource, *, backend: IntoBackend[Backend | PluginName], **kwargs: Any
 ) -> LazyFrame[Any]:
     """Lazily read from a parquet file.
 
@@ -1119,7 +1242,7 @@ def scan_parquet(
     a parquet file eagerly and then converts the resulting dataframe to a lazyframe.
 
     Note:
-        Spark like backends require a session object to be passed in `kwargs`.
+        Spark like backends require a `session` object to be passed in `kwargs`.
 
         For instance:
 
@@ -1130,8 +1253,16 @@ def scan_parquet(
         nw.scan_parquet(source, backend="sqlframe", session=DuckDBSession())
         ```
 
+    Note:
+        For the DuckDB backend, a `connection` object can be passed in `kwargs`
+        to read through a specific `DuckDBPyConnection` instead of the
+        process-global default connection. Reading through a per-thread connection
+        is what makes concurrent reads safe, see [thread safety](../concepts/thread_safety.md).
+
     Arguments:
-        source: Path to a file.
+        source: Path to a file, or a file-like object such as `io.BytesIO`.
+            See [`FileSource`][narwhals.typing.FileSource] for which backends
+            accept a file-like object.
         backend: The eager backend for DataFrame creation.
             `backend` can be specified in various ways
 
@@ -1175,6 +1306,7 @@ __all__ = [
     "Enum",
     "Expr",
     "Field",
+    "Float16",
     "Float32",
     "Float64",
     "Implementation",
@@ -1185,6 +1317,7 @@ __all__ = [
     "Int128",
     "LazyFrame",
     "List",
+    "Map",
     "Object",
     "Schema",
     "Series",
@@ -1207,7 +1340,6 @@ __all__ = [
     "corr",
     "cov",
     "dependencies",
-    "dtypes",
     "dtypes",
     "exceptions",
     "exclude",
@@ -1241,7 +1373,6 @@ __all__ = [
     "read_parquet",
     "scan_csv",
     "scan_parquet",
-    "selectors",
     "selectors",
     "show_versions",
     "struct",

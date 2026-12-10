@@ -21,10 +21,14 @@ Narwhals comes fully statically typed. In addition to `nw.DataFrame`, `nw.Expr`,
         - Backend
         - EagerAllowed
         - LazyAllowed
+        - NoDefault
         - IntoDType
         - IntoSchema
         - SizeUnit
         - TimeUnit
+        - FileSource
+        - NormalizedPath
+        - NormalizedSource
         - AsofJoinStrategy
         - ClosedInterval
         - ConcatMethod
@@ -59,7 +63,7 @@ def func(df_native: IntoDataFrameT) -> IntoDataFrameT:
 reveal_type(func(df))
 
 
-@nw.narwhalify(strict=True)
+@nw.narwhalify(pass_through=False)
 def func_2(df: DataFrameT) -> DataFrameT:
     return df.select(b=nw.col("a"))
 
@@ -69,7 +73,7 @@ reveal_type(func_2(df))
 
 Running `mypy` on it gives:
 ```console
-$ mypy t.py 
+$ mypy t.py
 t.py:13: note: Revealed type is "polars.dataframe.frame.DataFrame"
 t.py:21: note: Revealed type is "Any"
 Success: no issues found in 1 source file

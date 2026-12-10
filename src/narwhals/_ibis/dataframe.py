@@ -8,29 +8,34 @@ import ibis
 import ibis.expr.types as ir
 
 from narwhals._ibis.expr import IbisExpr
-from narwhals._ibis.utils import evaluate_exprs, lit, native_to_narwhals_dtype
+from narwhals._ibis.utils import (
+    evaluate_exprs,
+    lit,
+    narwhals_to_native_dtype,
+    native_to_narwhals_dtype,
+)
 from narwhals._sql.dataframe import SQLLazyFrame
 from narwhals._utils import (
     Implementation,
     ValidateBackendVersion,
     Version,
+    check_column_names_are_unique,
     generate_temporary_column_name,
     not_implemented,
     parse_columns_to_drop,
     to_pyarrow_table,
 )
-from narwhals.exceptions import InvalidOperationError
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Mapping, Sequence
     from pathlib import Path
     from types import ModuleType
-    from typing import TypeAlias
+    from typing import Self, TypeAlias
 
     import pandas as pd
     import pyarrow as pa
     from ibis.expr.operations import Binary
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals._compliant.typing import CompliantDataFrameAny
     from narwhals._ibis.group_by import IbisGroupBy
@@ -41,7 +46,12 @@ if TYPE_CHECKING:
     from narwhals.dataframe import LazyFrame
     from narwhals.dtypes import DType
     from narwhals.stable.v1 import DataFrame as DataFrameV1
-    from narwhals.typing import AsofJoinStrategy, JoinStrategy, UniqueKeepStrategy
+    from narwhals.typing import (
+        AsofJoinStrategy,
+        IntoDType,
+        JoinStrategy,
+        UniqueKeepStrategy,
+    )
 
     JoinPredicates: TypeAlias = "Sequence[ir.BooleanColumn] | Sequence[str]"
 
@@ -151,16 +161,15 @@ class IbisLazyFrame(
             cast("ir.Scalar", val.name(name))
             for name, val in evaluate_exprs(self, *exprs)
         ]
+        if error := self._check_empty_selection_supported(selection):
+            raise error
         return self._with_native(self.native.aggregate(selection))
 
     def select(self, *exprs: IbisExpr) -> Self:
         selection = [val.name(name) for name, val in evaluate_exprs(self, *exprs)]
-        if not selection:
-            msg = "At least one expression must be provided to `select` with the Ibis backend."
-            raise ValueError(msg)
-
-        t = self.native.select(*selection)
-        return self._with_native(t)
+        if error := self._check_empty_selection_supported(selection):
+            raise error
+        return self._with_native(self.native.select(*selection))
 
     def drop(self, columns: Sequence[str], *, strict: bool) -> Self:
         columns_to_drop = parse_columns_to_drop(self, columns, strict=strict)
@@ -180,6 +189,13 @@ class IbisLazyFrame(
     def with_columns(self, *exprs: IbisExpr) -> Self:
         new_columns_map = dict(evaluate_exprs(self, *exprs))
         return self._with_native(self.native.mutate(**new_columns_map))
+
+    def cast(self, dtypes: Mapping[str, IntoDType]) -> Self:
+        native_dtypes = {
+            name: narwhals_to_native_dtype(dtype, self._version)
+            for name, dtype in dtypes.items()
+        }
+        return self._with_native(self.native.cast(native_dtypes))
 
     def filter(self, predicate: IbisExpr) -> Self:
         # `[0]` is safe as the predicate's expression only returns a single column
@@ -232,6 +248,7 @@ class IbisLazyFrame(
         def _rename(col: str) -> str:
             return mapping.get(col, col)
 
+        check_column_names_are_unique([_rename(c) for c in self.native.columns])
         return self._with_native(self.native.rename(_rename))
 
     @staticmethod
@@ -315,10 +332,7 @@ class IbisLazyFrame(
         ]
 
     def collect_schema(self) -> dict[str, DType]:
-        return {
-            name: native_to_narwhals_dtype(dtype, self._version)
-            for name, dtype in self.native.schema().fields.items()
-        }
+        return self.schema
 
     def unique(
         self,
@@ -366,27 +380,25 @@ class IbisLazyFrame(
         subset_ = subset if subset is not None else self.columns
         return self._with_native(self.native.drop_null(subset_))
 
-    def explode(self, columns: Sequence[str]) -> Self:
-        dtypes = self._version.dtypes
-        schema = self.collect_schema()
-        for col in columns:
-            dtype = schema[col]
+    def explode(
+        self,
+        columns: Sequence[str],
+        *,
+        empty_as_null: bool = True,
+        keep_nulls: bool = True,
+    ) -> Self:
+        # `unnest(..., keep_empty=True)` emits a single null row for both empty and null
+        # lists, so drop the rows the flags exclude up front.
+        name = self._validate_explode_columns(columns)
+        native = self.native
+        column = cast("ir.ArrayColumn", native[name])
+        if not empty_as_null:
+            # `length()` is null for null lists; keep them here (via `keep_nulls`).
+            native = native.filter(column.length().fill_null(lit(1)) > lit(0))
+        if not keep_nulls:
+            native = native.drop_null([name])
 
-            if dtype != dtypes.List:
-                msg = (
-                    f"`explode` operation not supported for dtype `{dtype}`, "
-                    "expected List type"
-                )
-                raise InvalidOperationError(msg)
-
-        if len(columns) != 1:
-            msg = (
-                "Exploding on multiple columns is not supported with Ibis backend since "
-                "we cannot guarantee that the exploded columns have matching element counts."
-            )
-            raise NotImplementedError(msg)
-
-        return self._with_native(self.native.unnest(columns[0], keep_empty=True))
+        return self._with_native(native.unnest(name, keep_empty=True))
 
     def unpivot(
         self,
@@ -411,8 +423,17 @@ class IbisLazyFrame(
         return self._with_native(unpivoted.select(*final_columns))
 
     def with_row_index(self, name: str, order_by: Sequence[str]) -> Self:
+        if not order_by:
+            msg = "Must pass `order_by` to `with_row_index` for Ibis"
+            raise TypeError(msg)
+        check_column_names_are_unique([name, *self.columns])
+        sort_cols = (
+            list(IbisExpr._sort(*order_by, descending=False, nulls_last=False))
+            if order_by
+            else None
+        )
         to_select = [
-            ibis.row_number().over(ibis.window(order_by=order_by)).name(name),
+            ibis.row_number().over(ibis.window(order_by=sort_cols)).name(name),
             ibis.selectors.all(),
         ]
         return self._with_native(self.native.select(*to_select))

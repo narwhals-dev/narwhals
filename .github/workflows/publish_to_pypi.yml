@@ -27,43 +27,43 @@ permissions: {}
 jobs:
   pytest:
     name: PyTest
-    uses: ./.github/workflows/pytest.yml
+    uses: $/.github/workflows/pytest.yml
     permissions:
       contents: read
 
   pytest-pyspark:
     name: PyTest PySpark
-    uses: ./.github/workflows/pytest-pyspark.yml
+    uses: $/.github/workflows/pytest-pyspark.yml
     permissions:
       contents: read
 
   pytest-ibis:
     name: PyTest Ibis
-    uses: ./.github/workflows/pytest-ibis.yml
+    uses: $/.github/workflows/pytest-ibis.yml
     permissions:
       contents: read
 
   pytest-modin:
     name: PyTest Modin
-    uses: ./.github/workflows/pytest-modin.yml
+    uses: $/.github/workflows/pytest-modin.yml
     permissions:
       contents: read
 
   pytest-fireducks:
     name: PyTest Fireducks
-    uses: ./.github/workflows/pytest-fireducks.yml
+    uses: $/.github/workflows/pytest-fireducks.yml
     permissions:
       contents: read
 
   typing:
     name: Type checking
-    uses: ./.github/workflows/typing.yml
+    uses: $/.github/workflows/typing.yml
     permissions:
       contents: read
 
   downstream-tests:
     name: Downstream tests
-    uses: ./.github/workflows/downstream_tests.yml
+    uses: $/.github/workflows/downstream_tests.yml
     with:
       skip-fairlearn: true
     permissions:
@@ -71,19 +71,19 @@ jobs:
 
   check-docs-build:
     name: Check docs build
-    uses: ./.github/workflows/check_docs_build.yml
+    uses: $/.github/workflows/check_docs_build.yml
     permissions:
       contents: read
 
   pre-commit-hooks:
     name: Pre-commit hooks
-    uses: ./.github/workflows/pre-commit-hooks.yml
+    uses: $/.github/workflows/pre-commit-hooks.yml
     permissions:
       contents: read
 
   test-sdist:
     name: Test sdist
-    uses: ./.github/workflows/test_sdist.yml
+    uses: $/.github/workflows/test_sdist.yml
     permissions:
       contents: read
 
@@ -104,13 +104,14 @@ jobs:
       contents: read
 
     steps:
-    - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
     - name: Install uv
-      uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+      uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       with:
         python-version: "3.13"
+        enable-cache: false
     - name: Build a binary wheel and a source tarball
       run: uv build
     - name: Check wheel content
@@ -120,7 +121,7 @@ jobs:
         uv run --isolated --no-project --with dist/*.whl tests/version_test.py
         uv run --isolated --no-project --with dist/*.tar.gz tests/version_test.py
     - name: Store the distribution packages
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: python-package-distributions
         path: dist/
@@ -140,12 +141,12 @@ jobs:
 
     steps:
     - name: Download all the dists
-      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         name: python-package-distributions
         path: dist/
     - name: Publish distribution 📦 to PyPI
-      uses: pypa/gh-action-pypi-publish@cef221092ed1bacb1cc03d23a2d87d1d172e277b # v1.14.0
+      uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
 
   github-release:
     name: >-
@@ -159,12 +160,12 @@ jobs:
       id-token: write  # IMPORTANT: mandatory for sigstore
     steps:
     - name: Download all the dists
-      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         name: python-package-distributions
         path: dist/
     - name: Sign the dists with Sigstore
-      uses: sigstore/gh-action-sigstore-python@04cffa1d795717b140764e8b640de88853c92acc # v3.3.0
+      uses: sigstore/gh-action-sigstore-python@790bc6befb9d733738f18d8f895854b453640ec9 # v3.5.0
       with:
         inputs: >-
           ./dist/*.tar.gz

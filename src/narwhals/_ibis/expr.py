@@ -7,6 +7,7 @@ import ibis
 
 from narwhals._ibis.expr_dt import IbisExprDateTimeNamespace
 from narwhals._ibis.expr_list import IbisExprListNamespace
+from narwhals._ibis.expr_map import IbisExprMapNamespace
 from narwhals._ibis.expr_str import IbisExprStringNamespace
 from narwhals._ibis.expr_struct import IbisExprStructNamespace
 from narwhals._ibis.utils import (
@@ -25,14 +26,15 @@ from narwhals._utils import (
     Implementation,
     Version,
     extend_bool,
+    floor_mod,
     not_implemented,
 )
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
+    from typing import Self
 
     import ibis.expr.types as ir
-    from typing_extensions import Self
 
     from narwhals._compliant import WindowInputs
     from narwhals._compliant.typing import (
@@ -54,6 +56,22 @@ if TYPE_CHECKING:
 
 class IbisExpr(SQLExpr["IbisLazyFrame", "ir.Value"]):
     _implementation = Implementation.IBIS
+
+    def __mod__(self, other: Self) -> Self:
+        def _mod(expr: ir.Value, other: ir.Value) -> ir.Value:
+            return floor_mod(
+                cast("ir.NumericValue", expr), cast("ir.NumericValue", other)
+            )
+
+        return self._with_binary(_mod, other)
+
+    def __rmod__(self, other: Self) -> Self:
+        def _rmod(expr: ir.Value, other: ir.Value) -> ir.Value:
+            return floor_mod(
+                cast("ir.NumericValue", other), cast("ir.NumericValue", expr)
+            )
+
+        return self._with_binary(_rmod, other).alias("literal")
 
     def __init__(
         self,
@@ -132,6 +150,12 @@ class IbisExpr(SQLExpr["IbisLazyFrame", "ir.Value"]):
         expr = cast("ir.Column", expr)
         return expr.arbitrary() if ignore_nulls else expr.first(include_null=True)
 
+    def _singleton_list(self, expr: ir.Value) -> ir.Value:
+        return ibis.array([expr])
+
+    def _list_first(self, expr: ir.Value) -> ir.Value:
+        return cast("ir.ArrayValue", expr)[0]
+
     def __narwhals_namespace__(self) -> IbisNamespace:  # pragma: no cover
         from narwhals._ibis.namespace import IbisNamespace
 
@@ -190,16 +214,24 @@ class IbisExpr(SQLExpr["IbisLazyFrame", "ir.Value"]):
         )
 
     def _with_binary(self, op: Callable[..., ir.Value], other: Self) -> Self:
-        return self._with_callable(op, other=other)
+        return self._with_callable(op, expression_args={"other": other})
 
     def _with_elementwise(
-        self, op: Callable[..., ir.Value], /, **expressifiable_args: Self
+        self,
+        op: Callable[..., ir.Value],
+        /,
+        expression_args: dict[str, Self] | None = None,
     ) -> Self:
-        return self._with_callable(op, **expressifiable_args)
+        return self._with_callable(op, expression_args=expression_args)
 
     @classmethod
     def _alias_native(cls, expr: ExprT, name: str, /) -> ExprT:
-        return cast("ExprT", expr.name(name))
+        return expr.name(name)
+
+    def __xor__(self, other: Self) -> Self:
+        # The generic `(a | b) & ~(a & b)` fallback is compiled by Ibis without
+        # parentheses for integers, so use its native `^`.
+        return self._with_binary(lambda expr, other: expr.__xor__(other), other)
 
     def __invert__(self) -> Self:
         invert = cast("Callable[..., ir.Value]", operator.invert)
@@ -208,6 +240,15 @@ class IbisExpr(SQLExpr["IbisLazyFrame", "ir.Value"]):
     def __neg__(self) -> Self:
         neg = cast("Callable[..., ir.Value]", operator.neg)
         return self._with_callable(neg)
+
+    def approx_quantile(self, quantile: float) -> Self:
+        def func(expr: ir.Value) -> ir.Value:
+            numeric_expr = cast("ir.NumericColumn", expr)
+            if self._backend_version < (9, 4):  # pragma: no cover
+                return numeric_expr.quantile(quantile)
+            return numeric_expr.approx_quantile(quantile)
+
+        return self._with_callable(func)
 
     def quantile(
         self, quantile: float, interpolation: RollingInterpolationMethod
@@ -264,7 +305,12 @@ class IbisExpr(SQLExpr["IbisLazyFrame", "ir.Value"]):
         return self._with_callable(func)
 
     def is_in(self, other: Sequence[Any]) -> Self:
-        return self._with_callable(lambda expr: expr.isin(other))
+        values = [v for v in other if v is not None]
+
+        def func(expr: ir.Value) -> ir.Value:
+            return ibis.ifelse(expr.isnull(), None, expr.isin(values))
+
+        return self._with_callable(func)
 
     def fill_null(self, value: Self | None, strategy: Any, limit: int | None) -> Self:
         # Ibis doesn't yet allow ignoring nulls in first/last with window functions, which makes forward/backward
@@ -280,7 +326,7 @@ class IbisExpr(SQLExpr["IbisLazyFrame", "ir.Value"]):
             return expr.fill_null(value)
 
         assert value is not None  # noqa: S101
-        return self._with_callable(_fill_null, value=value)
+        return self._with_callable(_fill_null, expression_args={"value": value})
 
     def cast(self, dtype: IntoDType) -> Self:
         def _func(expr: ir.Column) -> ir.Value:
@@ -319,7 +365,7 @@ class IbisExpr(SQLExpr["IbisLazyFrame", "ir.Value"]):
             elif method == "average":
                 partition = ibis.window(group_by=[expr])
                 cnt = expr.count().over(partition)
-                avg = cast("ir.NumericValue", (cnt - lit(1)) / lit(2.0))
+                avg = (cnt - lit(1)) / lit(2.0)
                 rank_ = rank_ + avg
 
             return ibis.cases((expr.notnull(), rank_))
@@ -386,6 +432,10 @@ class IbisExpr(SQLExpr["IbisLazyFrame", "ir.Value"]):
     @property
     def list(self) -> IbisExprListNamespace:
         return IbisExprListNamespace(self)
+
+    @property
+    def map(self) -> IbisExprMapNamespace:
+        return IbisExprMapNamespace(self)
 
     @property
     def struct(self) -> IbisExprStructNamespace:

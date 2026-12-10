@@ -3,7 +3,7 @@ from __future__ import annotations
 import functools
 import operator
 import re
-from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 import numpy as np
 import pandas as pd
@@ -27,10 +27,11 @@ from narwhals._utils import (
     parse_version,
     requires,
 )
+from narwhals.dependencies import is_pandas_like_series
 from narwhals.exceptions import ShapeError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator, Mapping
+    from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
     from types import ModuleType
     from typing import TypeAlias
 
@@ -68,10 +69,10 @@ PD_DATETIME_RGX = r"""^
         (?:,                                      # Begin non-capturing group for optional timezone
             \s*                                   # Optional whitespace after comma
             (?P<time_zone>                        # Start named group for timezone
-                [a-zA-Z\/]+                       # Match timezone name, e.g., UTC, America/New_York
+                [a-zA-Z0-9_+\/-]+                 # IANA name, e.g. UTC, America/Port-au-Prince, Etc/GMT+5
                 (?:[+-]\d{2}:\d{2})?              # Optional offset in format +HH:MM or -HH:MM
                 |                                 # OR
-                pytz\.FixedOffset\(\d+\)          # Match pytz.FixedOffset with integer offset in parentheses
+                pytz\.FixedOffset\(-?\d+\)        # Match pytz.FixedOffset with integer offset in parentheses
             )                                     # End time_zone group
         )?                                        # End optional timezone group
     \]                                            # Closing bracket for datetime64
@@ -169,9 +170,13 @@ def set_index(
 
     We can set `copy` / `inplace` based on implementation/version.
     """
-    if isinstance(index, implementation.to_native_namespace().Index) and (
-        expected_len := len(index)
-    ) != (actual_len := len(obj)):
+    ns = implementation.to_native_namespace()
+    if isinstance(index, list) and index and all(map(is_pandas_like_series, index)):
+        # As in `DataFrame.set_index`: one array gives a flat index, several a MultiIndex.
+        index = index[0] if len(index) == 1 else ns.MultiIndex.from_arrays(index)
+    if isinstance(index, ns.Index) and (expected_len := len(index)) != (
+        actual_len := len(obj)
+    ):
         msg = f"Expected object of length {expected_len}, got length: {actual_len}"
         raise ShapeError(msg)
     if implementation is Implementation.CUDF:
@@ -181,8 +186,10 @@ def set_index(
     if implementation is Implementation.PANDAS and (
         (1, 5) <= implementation._backend_version() < (3,)
     ):  # pragma: no cover
-        return obj.set_axis(index, axis=0, copy=False)
-    return obj.set_axis(index, axis=0)  # pragma: no cover
+        result = obj.set_axis(index, axis=0, copy=False)  # type: ignore[call-arg]
+    else:
+        result = obj.set_axis(index, axis=0)
+    return result  # pyright: ignore[reportReturnType]
 
 
 def rename(
@@ -192,10 +199,10 @@ def rename(
     if implementation is Implementation.PANDAS and (
         implementation._backend_version() < (3,)
     ):  # pragma: no cover
-        result = obj.rename(*args, **kwargs, copy=False, inplace=False)
+        result = obj.rename(*args, **kwargs, copy=False, inplace=False)  # type: ignore[call-overload]
     else:
         result = obj.rename(*args, **kwargs)
-    return cast("NativeNDFrameT", result)
+    return result  # pyright: ignore[reportReturnType]
 
 
 @functools.lru_cache(maxsize=16)
@@ -237,6 +244,8 @@ def non_object_native_to_narwhals_dtype(native_dtype: Any, version: Version) -> 
         return dtypes.Float64()
     if dtype in {"float32", "Float32"}:
         return dtypes.Float32()
+    if dtype == "float16":
+        return dtypes.Float16()
     if is_dtype_non_pyarrow_string(native_dtype):
         return dtypes.String()
     if dtype in {"bool", "boolean"}:
@@ -278,6 +287,9 @@ def native_categorical_to_narwhals_dtype(
     native_dtype: pd.CategoricalDtype, version: Version, implementation: Implementation
 ) -> DType:
     dtypes = version.dtypes
+    if implementation is Implementation.MODIN:
+        # Modin's lazy categorical dtype reports `ordered=False` until `categories` is materialized.
+        native_dtype.categories  # noqa: B018
     if version is Version.V1:
         return dtypes.Categorical()
     if native_dtype.ordered:
@@ -374,7 +386,6 @@ def iter_dtype_backends(
     return (get_dtype_backend(dtype, implementation) for dtype in dtypes)
 
 
-@functools.lru_cache(maxsize=16)
 def is_dtype_pyarrow(dtype: Any) -> TypeIs[pd.ArrowDtype]:
     return hasattr(pd, "ArrowDtype") and isinstance(dtype, pd.ArrowDtype)
 
@@ -397,6 +408,13 @@ NW_TO_PD_DTYPES_BACKEND: Mapping[type[DType], Mapping[DTypeBackend, str | type[A
         "pyarrow": "Float32[pyarrow]",
         "numpy_nullable": "Float32",
         None: "float32",
+    },
+    dtypes.Float16: {
+        # pandas has no nullable (extension) `Float16`, so `numpy_nullable` falls
+        # back to the NumPy `float16` (nulls become `NaN`).
+        "pyarrow": "Float16[pyarrow]",
+        "numpy_nullable": "float16",
+        None: "float16",
     },
     dtypes.Int64: {"pyarrow": "Int64[pyarrow]", "numpy_nullable": "Int64", None: "int64"},
     dtypes.Int32: {"pyarrow": "Int32[pyarrow]", "numpy_nullable": "Int32", None: "int32"},
@@ -520,6 +538,7 @@ def narwhals_to_native_dtype(  # noqa: C901, PLR0912
             dtypes.Struct,
             dtypes.Array,
             dtypes.List,
+            dtypes.Map,
             dtypes.Time,
             dtypes.Binary,
             dtypes.Decimal,
@@ -598,36 +617,45 @@ _TIMESTAMP_DATE_FACTOR: Mapping[TimeUnit, int] = {
 
 
 def calculate_timestamp_date(s: NativeSeriesT, time_unit: TimeUnit) -> NativeSeriesT:
-    return s * SECONDS_PER_DAY * _TIMESTAMP_DATE_FACTOR[time_unit]
+    # NOTE: `pyright>=1.1.412` infers `pd.Series[Any] * int` as `Any` (nested `Any` now
+    # triggers overload materialization, https://github.com/microsoft/pyright/pull/11601)
+    return s * SECONDS_PER_DAY * _TIMESTAMP_DATE_FACTOR[time_unit]  # pyright: ignore[reportReturnType]
 
 
 def select_columns_by_name(
     df: NativeDataFrameT,
     column_names: list[str] | _1DArray,  # NOTE: Cannot be a tuple!
-    implementation: Implementation,
 ) -> NativeDataFrameT | Any:
     """Select columns by name.
 
     Prefer this over `df.loc[:, column_names]` as it's
     generally more performant.
     """
-    if len(column_names) == df.shape[1] and (df.columns == column_names).all():
-        return df
-    if (df.columns.dtype.kind == "b") or (
-        implementation is Implementation.PANDAS
-        and implementation._backend_version() < (1, 5)
+    if len(column_names) == df.shape[1] and all(
+        x == y for x, y in zip(df.columns, column_names, strict=True)
     ):
-        # See https://github.com/narwhals-dev/narwhals/issues/1349#issuecomment-2470118122
-        # for why we need this
+        return df
+    if df.columns.dtype.kind == "b":
+        # pandas reads a list of booleans as a mask, in `[]` and `.loc` alike, see
+        # https://github.com/narwhals-dev/narwhals/issues/1349#issuecomment-2470118122
         if error := check_columns_exist(column_names, available=df.columns.tolist()):
             raise error
-        return df.loc[:, column_names]
+        native: Any = df  # The cuDF and Modin stubs don't declare `iloc`.
+        return native.iloc[:, native.columns.get_indexer(column_names)]
     try:
         return df[column_names]
     except KeyError as e:
         if error := check_columns_exist(column_names, available=df.columns.tolist()):
             raise error from e
         raise
+
+
+def drop_null_keys(df: pd.DataFrame, keys: Sequence[str]) -> pd.DataFrame:
+    """Drop rows with a null in any of `keys`, to match Polars' joins on null keys."""
+    # `dropna` copies the whole frame even when there is nothing to drop.
+    if any(df[key].isna().any() for key in keys):
+        return df.dropna(subset=keys, how="any")
+    return df
 
 
 def is_non_nullable_boolean(s: PandasLikeSeries) -> bool:
@@ -687,11 +715,44 @@ def broadcast_series_to_index(
 
         # NOTE: Ignore typing because `pandas-stubs` are wrong
         # TODO(FBruzzesi): Should we pass the `copy=False` flag?
-        pa_array = pd.array(repeat(value, len(index)), dtype=native.dtype)  # type: ignore[arg-type]
+        pa_array = pd.array(repeat(value, len(index)), dtype=native.dtype)  # type: ignore[call-overload]
 
         return series_class(pa_array, index=index, name=native.name)
 
     return series_class(value, index=index, dtype=native.dtype, name=native.name)
+
+
+def _is_native_series(obj: object) -> TypeIs[pd.Series[Any]]:
+    # Narrows modin and cuDF to `pd.Series` too, matching how `_pandas_like` types them.
+    return is_pandas_like_series(obj)
+
+
+def floordiv_null_on_zero(
+    dividend: pd.Series[Any] | float, divisor: pd.Series[Any] | float
+) -> pd.Series[Any]:
+    """Floor-divide, with null wherever `divisor` is zero.
+
+    Natively, integer division by zero gives `inf` (numpy-backed), `0` (nullable)
+    or raises (pyarrow-backed).
+    """
+    if _is_native_series(divisor):
+        is_nonzero = divisor != 0
+        if is_nonzero.all():
+            return dividend // divisor
+        # A literal `1` upcasts a numpy bool divisor to object, and a nullable
+        # boolean one rejects it.
+        safe_divisor = divisor.where(is_nonzero, divisor.dtype.type(1))
+        return (dividend // safe_divisor).where(is_nonzero)
+    assert _is_native_series(dividend)  # noqa: S101
+    try:
+        divisor_is_zero = bool(divisor == 0)
+    except (TypeError, ValueError):  # `pd.NA == 0` and `array == 0` are ambiguous
+        divisor_is_zero = False
+    if divisor_is_zero:
+        all_false = type(dividend)(False, index=dividend.index)
+        # Every value gets masked, so this division only sets the result dtype.
+        return (dividend // type(divisor)(1)).where(all_false)
+    return dividend // divisor
 
 
 def binary_string_sum_fallback(  # pragma: no cover
@@ -705,7 +766,7 @@ def binary_string_sum_fallback(  # pragma: no cover
     if left_dtype_str == "large_string[pyarrow]" and isinstance(right, str):
         import pyarrow as pa  # ignore-banned-import
 
-        return left + pa.scalar(right, type=pa.large_string())
+        return left + pa.scalar(right, type=pa.large_string())  # pyright: ignore[reportOperatorIssue]
     if isinstance(right, pdx.Series):
         right_dtype = right.dtype
         if left_dtype_str == "object":

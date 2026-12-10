@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence, Sized
 from itertools import chain
-from typing import TYPE_CHECKING, Any, Final, Literal, Protocol, TypeVar, overload
+from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeVar, overload
 
 from narwhals._compliant.typing import (
     CompliantDataFrameAny,
@@ -45,12 +45,11 @@ if TYPE_CHECKING:
     from io import BytesIO
     from pathlib import Path
     from types import ModuleType
-    from typing import TypeAlias
+    from typing import Self, TypeAlias
 
     import pandas as pd
     import polars as pl
     import pyarrow as pa
-    from typing_extensions import Self
 
     from narwhals._compliant.group_by import CompliantGroupBy, DataFrameGroupBy
     from narwhals._compliant.namespace import EagerNamespace
@@ -63,7 +62,7 @@ if TYPE_CHECKING:
     from narwhals.exceptions import ColumnNotFoundError
     from narwhals.typing import (
         AsofJoinStrategy,
-        IntoSchema,
+        IntoDType,
         JoinStrategy,
         MultiColSelector,
         MultiIndexSelector,
@@ -79,8 +78,6 @@ if TYPE_CHECKING:
     )
 
     Incomplete: TypeAlias = Any
-
-MYPY: Final = False
 
 __all__ = ["CompliantDataFrame", "CompliantFrame", "CompliantLazyFrame", "EagerDataFrame"]
 
@@ -121,7 +118,13 @@ class CompliantFrame(
     def collect_schema(self) -> Mapping[str, DType]: ...
     def drop(self, columns: Sequence[str], *, strict: bool) -> Self: ...
     def drop_nulls(self, subset: Sequence[str] | None) -> Self: ...
-    def explode(self, columns: Sequence[str]) -> Self: ...
+    def explode(
+        self,
+        columns: Sequence[str],
+        *,
+        empty_as_null: bool = True,
+        keep_nulls: bool = True,
+    ) -> Self: ...
     def filter(self, predicate: CompliantExprT_contra | Incomplete) -> Self: ...
     def group_by(
         self,
@@ -151,6 +154,12 @@ class CompliantFrame(
         suffix: str,
     ) -> Self: ...
     def rename(self, mapping: Mapping[str, str]) -> Self: ...
+    def cast(self, dtypes: Mapping[str, IntoDType]) -> Self:
+        ns = self.__narwhals_namespace__()
+        return self.with_columns(
+            *(ns.col(name).cast(dtype) for name, dtype in dtypes.items())
+        )
+
     def select(self, *exprs: CompliantExprT_contra) -> Self: ...
     def simple_select(self, *column_names: str) -> Self:
         """`select` where all args are column names."""
@@ -195,7 +204,7 @@ class CompliantDataFrame(
         /,
         *,
         context: CompliantNamespaceAny,
-        schema: IntoSchema | Mapping[str, DType | None] | None,
+        schema: Mapping[str, IntoDType | None] | None,
     ) -> Self: ...
     @classmethod
     def from_dicts(
@@ -204,7 +213,7 @@ class CompliantDataFrame(
         /,
         *,
         context: _LimitedContext,
-        schema: IntoSchema | Mapping[str, DType | None] | None,
+        schema: Mapping[str, IntoDType | None] | None,
     ) -> Self: ...
     @classmethod
     def from_numpy(
@@ -213,7 +222,7 @@ class CompliantDataFrame(
         /,
         *,
         context: _LimitedContext,
-        schema: IntoSchema | Sequence[str] | None,
+        schema: Mapping[str, IntoDType] | Sequence[str] | None,
     ) -> Self: ...
     def __array__(self, dtype: Any, *, copy: bool | None) -> _2DArray: ...
     def __getitem__(
@@ -259,14 +268,7 @@ class CompliantDataFrame(
     def rows(
         self, *, named: bool
     ) -> Sequence[tuple[Any, ...]] | Sequence[Mapping[str, Any]]: ...
-    def sample(
-        self,
-        n: int | None,
-        *,
-        fraction: float | None,
-        with_replacement: bool,
-        seed: int | None,
-    ) -> Self: ...
+    def sample(self, n: int, *, with_replacement: bool, seed: int | None) -> Self: ...
     def to_arrow(self) -> pa.Table: ...
     def to_pandas(self) -> pd.DataFrame: ...
     def to_polars(self) -> pl.DataFrame: ...
@@ -436,20 +438,15 @@ class EagerDataFrame(
                 else:
                     compliant = compliant._select_multi_index(columns)
             elif isinstance(columns, slice):
-                if MYPY:
-                    # https://github.com/python/mypy/issues/21508
-                    compliant = compliant._select_slice_name(columns)  # type: ignore[arg-type]
-                else:
-                    compliant = compliant._select_slice_name(columns)
+                # https://github.com/python/mypy/issues/21508
+                compliant = compliant._select_slice_name(columns)  # type: ignore[arg-type]
             elif is_compliant_series(columns):
                 compliant = self._select_multi_name(columns.native)
             elif is_sequence_like(columns):
                 compliant = self._select_multi_name(columns)
-            elif MYPY:
-                # https://github.com/python/mypy/issues/21508
-                pass
             else:
-                assert_never(columns)
+                # https://github.com/python/mypy/issues/21508
+                assert_never(columns)  # type: ignore[arg-type]
 
         if not is_slice_none(rows):
             if isinstance(rows, int):
@@ -459,11 +456,8 @@ class EagerDataFrame(
             elif is_compliant_series(rows):
                 compliant = compliant._gather(rows.native)
             elif is_sized_multi_index_selector(rows):
-                if MYPY:  # noqa: SIM108
-                    # https://github.com/python/mypy/issues/21508
-                    compliant = compliant._gather(rows)  # type: ignore[arg-type]
-                else:
-                    compliant = compliant._gather(rows)
+                # https://github.com/python/mypy/issues/21508
+                compliant = compliant._gather(rows)  # type: ignore[arg-type]
             else:
                 assert_never(rows)
 

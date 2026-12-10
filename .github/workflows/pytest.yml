@@ -2,6 +2,11 @@ name: PyTest
 
 on:
   pull_request:
+    paths:
+      - "**.py"
+      - .github/workflows/pytest.yml
+      - pyproject.toml
+      - uv.lock
   workflow_call:
 
 env:
@@ -14,21 +19,23 @@ permissions:
   contents: read
 
 jobs:
-  pytest-310:
+  pytest-311:
     if: github.head_ref != 'bump-version'
     strategy:
       matrix:
-        python-version: ["3.10"]
+        python-version: ["3.11"]
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install uv
-        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: ${{ matrix.python-version }}
           enable-cache: "true"
-          cache-suffix: pytest-310-${{ matrix.python-version }}
+          cache-suffix: pytest-311-${{ matrix.python-version }}
           cache-dependency-glob: "pyproject.toml"
       - name: Run pytest
         shell: bash
@@ -38,13 +45,15 @@ jobs:
     if: github.head_ref != 'bump-version'
     strategy:
       matrix:
-        python-version: ["3.10", "3.13"]
+        python-version: ["3.11", "3.13"]
         os: [windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install uv
-        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: ${{ matrix.python-version }}
           enable-cache: "true"
@@ -53,35 +62,38 @@ jobs:
       # we are not testing pyspark, modin, or dask on Windows here because nobody got time for that
       - name: Run pytest
         shell: bash
-        run: make run-ci DEPS="--group core-tests --group extra --group plugins --extra pandas" CMD="pytest tests --cov=src --cov=tests --runslow --cov-fail-under=95 --durations=30 --constructors=pandas,pandas[nullable],pandas[pyarrow],pyarrow,polars[eager],polars[lazy],duckdb,sqlframe"
+        run: make run-ci DEPS="--group core-tests --group sklearn --group plugins --extra pandas" CMD="pytest tests --cov=src --cov=tests --runslow --cov-fail-under=95 --durations=30 --constructors=pandas,pandas[nullable],pandas[pyarrow],pyarrow,polars[eager],polars[lazy],duckdb,sqlframe"
 
   pytest-full-coverage:
     if: github.head_ref != 'bump-version'
     strategy:
       matrix:
-        python-version: ["3.11", "3.13"]
+        python-version: ["3.11", "3.15"]
         os: [ubuntu-latest]
         include:
           - python-version: "3.11"
-            polars_streaming: true
+            # Polars>=2 collects with the streaming engine by default
+            polars_engine: in-memory
     runs-on: ${{ matrix.os }}
     env:
-      NARWHALS_POLARS_NEW_STREAMING: ${{ matrix.polars_streaming == true }}
+      NARWHALS_POLARS_ENGINE: ${{ matrix.polars_engine }}
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install uv
-        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: ${{ matrix.python-version }}
           enable-cache: "true"
           cache-suffix: pytest-full-coverage-${{ matrix.python-version }}
           cache-dependency-glob: "pyproject.toml"
       - name: Run pytest
-        run: make run-ci DEPS="--extra pandas --extra dask --group core-tests --group extra --group plugins" CMD="pytest tests --cov=src --cov=tests --cov-fail-under=100 --runslow --durations=30 --constructors=pandas,pandas[nullable],pandas[pyarrow],pyarrow,polars[eager],polars[lazy],dask,duckdb,sqlframe"
+        run: make test-full-coverage
       - name: Run doctests
         # reprs differ between versions, so we only run doctests on the latest Python
-        if: matrix.python-version == '3.13'
-        run: make run-ci DEPS="--extra pandas --extra dask --group core-tests --group extra" CMD="pytest src --doctest-modules"
+        if: matrix.python-version == '3.15'
+        run: make doctest
 
   # Test against smaller dependency set, used e.g. on Gentoo.
   pytest-narrower-dependencies:
@@ -94,9 +106,11 @@ jobs:
     env:
       UV_LOCKED: 0
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install uv
-        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: ${{ matrix.python-version }}
           enable-cache: "true"
@@ -108,44 +122,50 @@ jobs:
         run: make run-ci DEPS="-U --group tests --extra pandas --extra pyarrow" RUN_ONLY="--isolated" CMD="pytest tests --runslow --constructors=pandas[pyarrow],pyarrow"
       - name: Run pytest (polars)
         run: make run-ci DEPS="-U --group tests --extra polars" RUN_ONLY="--isolated" CMD="pytest tests --runslow --constructors=polars[eager],polars[lazy]"
+      - name: Run pytest (polars<2)
+        run: make run-ci DEPS="-U --group tests --extra polars" RUN_ONLY="--isolated --with 'polars>=1.44,<2'" CMD="pytest tests --runslow --constructors=polars[eager],polars[lazy]"
 
-  python-314:
+  python-315t:
     if: github.head_ref != 'bump-version'
     strategy:
       matrix:
-        python-version: ["3.14"]
+        python-version: ["3.15t"]
         os: [ubuntu-latest]
     runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-      - name: Install uv
-        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
-        with:
-          python-version: ${{ matrix.python-version }}
-          enable-cache: "true"
-          cache-suffix: python-314-${{ matrix.python-version }}
-          cache-dependency-glob: "pyproject.toml"
-      - name: Run pytest
-        run: make run-ci DEPS="--group core-tests --group plugins --extra pandas" CMD="pytest tests --cov=src --cov=tests --cov-fail-under=50 --runslow --durations=30 --constructors=pandas,pandas[nullable],pandas[pyarrow],pyarrow,polars[eager],polars[lazy],duckdb,sqlframe"
-
-  python-314t:
-    if: github.head_ref != 'bump-version'
-    strategy:
-      matrix:
-        python-version: ["3.14t"]
-        os: [ubuntu-latest]
-    runs-on: ${{ matrix.os }}
+    # Backstop against deadlocks in multithreaded tests: fail instead of hanging.
+    timeout-minutes: 10
     env:
-        PYTHON_GIL: 0
+        # NOTE: `PYTHON_GIL` is deliberately unset. With `PYTHON_GIL=0` the interpreter
+        # never re-enables the GIL, and so never warns that it wanted to - which is the
+        # signal `pytest-run-parallel` exits on when an extension module lacks
+        # `Py_mod_gil`. Leaving it at the default is what makes that check live.
         UV_LOCKED: 0
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install uv
-        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: ${{ matrix.python-version }}
           enable-cache: "true"
-          cache-suffix: python-314t-${{ matrix.python-version }}
+          cache-suffix: python-315t-${{ matrix.python-version }}
           cache-dependency-glob: "pyproject.toml"
-      - name: Run pytest
-        run: make run-ci DEPS="--pre --group tests --group plugins --extra pandas --extra pyarrow" CMD="pytest tests --cov=src --cov=tests --cov-fail-under=50 --runslow --durations=30 --constructors=pandas,pandas[nullable],pandas[pyarrow],pyarrow"
+      # Run the suite again with every test executed by 4 threads at once
+      # with pytest-run-parallel to surface thread-safety issues.
+      # This catches global-state races across the whole suite; shared-object races
+      # are covered by the dedicated tests in tests/free_threading_test.py.
+      # Tests marked `thread_unsafe` run single-threaded. The plugin also fails the run
+      # if the GIL gets re-enabled at runtime, naming the module responsible.
+      - name: Run pytest (parallel threads)
+        env:
+          # NOTE: Clear PYTEST_ADDOPTS since xdist forks processes,
+          # and the point here is threads within one process
+          PYTEST_ADDOPTS: ""
+        # TODO(Unassigned): Add other backends (duckdb, polars, ...) as they rollout free-threaded support
+        # polars: https://github.com/pola-rs/polars/issues/27955
+        run: |
+          make run-ci \
+          DEPS="--pre --group tests --group plugins --extra pandas --extra pyarrow" \
+          RUN_ONLY="--with pytest-run-parallel" \
+          CMD="pytest tests --parallel-threads=4 --constructors=pandas,pandas[nullable],pandas[pyarrow],pyarrow"

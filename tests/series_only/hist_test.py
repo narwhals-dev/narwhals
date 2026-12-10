@@ -1,5 +1,5 @@
 # TODO(unassigned): cudf has too many spurious failures. Report and revisit?
-# Modin is too slow so is excluded.
+# Tests parametrized with `param_library` exclude Modin, which is too slow there.
 from __future__ import annotations
 
 from random import Random
@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 import hypothesis.strategies as st
 import pytest
 from hypothesis import given
+from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 from narwhals.exceptions import ComputeError
@@ -216,6 +217,36 @@ def test_hist_count_no_spread(library: str) -> None:
     assert_equal_data(result, expected)
 
 
+def test_hist_count_includes_max(constructor_eager: ConstructorEager) -> None:
+    if "cudf" in str(constructor_eager):
+        # TODO(unassigned): too many spurious failures, report and revisit
+        return
+    # 12 equal-width edges from min accumulate to just below max in float64
+    values = [-5.583414573673653, 0.8858426246795723]
+    s = nw.from_native(constructor_eager({"values": values}))["values"]
+    result = s.hist(bin_count=12)
+    assert result["count"].sum() == 2
+    assert result["breakpoint"][-1] == values[-1]
+
+
+def test_hist_count_narrower_than_bins(
+    constructor_eager: ConstructorEager, request: pytest.FixtureRequest
+) -> None:
+    if "cudf" in str(constructor_eager):
+        # TODO(unassigned): too many spurious failures, report and revisit
+        return
+    if any(x in str(constructor_eager) for x in ("pandas", "modin")):
+        reason = "`pd.cut` rejects repeated bin edges"
+        request.applymarker(pytest.mark.xfail(raises=ValueError, reason=reason))
+    is_polars_1_15 = POLARS_VERSION.release[:2] == (1, 15)
+    if "polars" in str(constructor_eager) and is_polars_1_15:  # pragma: no cover
+        reason = "polars 1.15 rejects repeated `bins=` edges, `bin_count=` panics"
+        request.applymarker(pytest.mark.xfail(reason=reason))
+    values = [1.0, 1.0000000000000002]
+    s = nw.from_native(constructor_eager({"values": values}))["values"]
+    assert s.hist(bin_count=2)["count"].sum() == 2
+
+
 def test_hist_bin_and_bin_count() -> None:
     pytest.importorskip("polars")
     import polars as pl
@@ -228,28 +259,33 @@ def test_hist_bin_and_bin_count() -> None:
         s.hist(bins=[1, 3], bin_count=4)
 
 
+@pytest.mark.parametrize(
+    "values", [[], [None, None], [float("nan"), float("nan")]], ids=str
+)
 @param_include_breakpoint
-@param_library
-def test_hist_no_data(library: str, *, include_breakpoint: bool) -> None:
-    if library == "pandas":
-        pytest.importorskip("pandas")
-        import pandas as pd
-
-        constructor_eager: Any = pd.DataFrame
-    elif library == "polars":
-        pl = pytest.importorskip("polars")
-        constructor_eager = pl.DataFrame
-    else:
-        pa = pytest.importorskip("pyarrow")
-        pytest.importorskip("numpy")
-        constructor_eager = pa.table
-    s = nw.from_native(constructor_eager({"values": []})).select(
+def test_hist_no_data(
+    constructor_eager: ConstructorEager,
+    values: list[float | None],
+    *,
+    include_breakpoint: bool,
+) -> None:
+    if "cudf" in str(constructor_eager):
+        # TODO(unassigned): too many spurious failures, report and revisit
+        return
+    s = nw.from_native(constructor_eager({"values": values})).select(
         nw.col("values").cast(nw.Float64)
     )["values"]
+    populated = nw.from_native(constructor_eager({"values": [1.0, 6.0]}))["values"]
     for bin_count in [1, 10]:
         result = s.hist(bin_count=bin_count, include_breakpoint=include_breakpoint)
         assert len(result) == bin_count
         assert result["count"].sum() == 0
+        assert (
+            result.schema
+            == populated.hist(
+                bin_count=bin_count, include_breakpoint=include_breakpoint
+            ).schema
+        )
 
         if include_breakpoint:
             bps = result["breakpoint"].to_list()
@@ -260,6 +296,41 @@ def test_hist_no_data(library: str, *, include_breakpoint: bool) -> None:
     result = s.hist(bins=[1, 5, 10], include_breakpoint=include_breakpoint)
     assert len(result) == 2
     assert result["count"].sum() == 0
+    assert (
+        result.schema
+        == populated.hist(bins=[1, 5, 10], include_breakpoint=include_breakpoint).schema
+    )
+
+
+@pytest.mark.parametrize("values", [[], [None, None]], ids=str)
+def test_hist_null_dtype(constructor_eager: ConstructorEager, values: list[None]) -> None:
+    if "cudf" in str(constructor_eager):
+        # TODO(unassigned): too many spurious failures, report and revisit
+        return
+    # Not cast, so pyarrow and Polars keep the inferred Null dtype.
+    s = nw.from_native(constructor_eager({"values": values}))["values"]
+    assert_equal_data(s.hist(bin_count=2), {"breakpoint": [0.5, 1.0], "count": [0, 0]})
+    assert_equal_data(s.hist(bins=[1, 5, 10]), {"breakpoint": [5, 10], "count": [0, 0]})
+
+
+@pytest.mark.parametrize(
+    "kwargs", [{"bin_count": 0}, {"bins": [1]}, {"bins": []}], ids=str
+)
+@param_include_breakpoint
+def test_hist_no_bins_schema(
+    constructor_eager: ConstructorEager,
+    kwargs: dict[str, Any],
+    *,
+    include_breakpoint: bool,
+) -> None:
+    if "cudf" in str(constructor_eager):
+        # TODO(unassigned): too many spurious failures, report and revisit
+        return
+    s = nw.from_native(constructor_eager({"values": [1.0, 6.0]}))["values"]
+    result = s.hist(include_breakpoint=include_breakpoint, **kwargs)
+    expected = s.hist(bin_count=2, include_breakpoint=include_breakpoint)
+    assert len(result) == 0
+    assert result.schema == expected.schema
 
 
 @param_library
@@ -320,7 +391,7 @@ def test_hist_non_monotonic(constructor_eager: ConstructorEager) -> None:
     ),
 )
 @pytest.mark.skipif(
-    POLARS_VERSION < (1, 27),
+    POLARS_VERSION < PkgVersion("1.27"),
     reason="polars cannot be used for compatibility checks since narwhals aims to mimic polars>=1.27 behavior",
 )
 @param_library
@@ -372,7 +443,7 @@ def test_hist_bin_hypotheis(
     bin_count=st.integers(min_value=1, max_value=20),
 )
 @pytest.mark.skipif(
-    POLARS_VERSION < (1, 27),
+    POLARS_VERSION < PkgVersion("1.27"),
     reason="polars cannot be used for compatibility checks since narwhals aims to mimic polars>=1.27 behavior",
 )
 @pytest.mark.filterwarnings("ignore:invalid value encountered in cast:RuntimeWarning")
@@ -403,7 +474,7 @@ def test_hist_count_hypothesis(
         result = df["values"].hist(bin_count=bin_count, include_breakpoint=True)
     except pl.exceptions.PanicException:  # pragma: no cover
         # panic occurs from specific float inputs on Polars 1.15
-        if (1, 14) < POLARS_VERSION < (1, 16):
+        if PkgVersion("1.14") <= POLARS_VERSION < PkgVersion("1.16"):
             request.applymarker(pytest.mark.xfail)
         raise
 

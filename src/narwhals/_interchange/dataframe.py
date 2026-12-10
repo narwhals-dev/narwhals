@@ -6,9 +6,11 @@ from typing import TYPE_CHECKING, Any, NoReturn
 from narwhals._utils import Version, _hasattr_static, parse_version
 
 if TYPE_CHECKING:
+    from typing import Self
+
     import pandas as pd
     import pyarrow as pa
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals._interchange.series import InterchangeSeries
     from narwhals.dtypes import DType
@@ -57,6 +59,8 @@ def map_interchange_dtype_to_narwhals_dtype(  # noqa: C901, PLR0911, PLR0912
             return dtypes.Float64()
         if interchange_dtype[1] == 32:
             return dtypes.Float32()
+        if interchange_dtype[1] == 16:
+            return dtypes.Float16()
         msg = "Invalid bit width for FLOAT"  # pragma: no cover
         raise AssertionError(msg)
     if interchange_dtype[0] == DtypeKind.BOOL:

@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import re
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 from importlib.util import find_spec
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import pytest
+from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 from narwhals.exceptions import PerformanceWarning
@@ -28,7 +29,7 @@ if TYPE_CHECKING:
     TimeUnit: TypeAlias = Literal["ns", "us"]
 
 
-data = {"a": [datetime(2020, 1, 1)], "b": [datetime(2020, 1, 1, tzinfo=timezone.utc)]}
+data = {"a": [datetime(2020, 1, 1)], "b": [datetime(2020, 1, 1, tzinfo=UTC)]}
 
 
 @pytest.mark.filterwarnings("ignore:Determining|Resolving.*")
@@ -96,7 +97,7 @@ def test_actual_object(
     assert result == {"a": nw.Object}
 
 
-@pytest.mark.skipif(PANDAS_VERSION < (2, 0, 0), reason="too old")
+@pytest.mark.skipif(PANDAS_VERSION < PkgVersion("2"), reason="too old")
 def test_dtypes() -> None:
     pytest.importorskip("polars")
     pytest.importorskip("pyarrow")
@@ -189,7 +190,7 @@ def test_dtypes() -> None:
     df_from_pd = nw.from_native(df_pl.to_pandas(), eager_only=True)
 
     pure_pd_expected = {**expected, "n": nw.Datetime, "s": nw.Object, "u": nw.Object}
-    if POLARS_VERSION < (1, 41):  # pragma: no cover
+    if POLARS_VERSION < PkgVersion("1.41"):  # pragma: no cover
         pure_pd_expected = {**pure_pd_expected, "r": nw.Categorical}
 
     assert df_from_pd.schema == df_from_pd.collect_schema() == pure_pd_expected
@@ -255,14 +256,17 @@ def test_validate_not_duplicated_columns_duckdb() -> None:
     pytest.importorskip("duckdb")
     import duckdb
 
-    rel = duckdb.sql("SELECT 1 AS a, 2 AS a")
+    con = duckdb.connect()
+    rel = con.sql("SELECT 1 AS a, 2 AS a")
     with pytest.raises(
         ValueError, match="Expected unique column names, got:\n- 'a' 2 times"
     ):
         nw.from_native(rel, eager_only=False).lazy().collect()
 
 
-@pytest.mark.skipif(PANDAS_VERSION < (2, 2, 0), reason="too old for pyarrow types")
+@pytest.mark.skipif(
+    PANDAS_VERSION < PkgVersion("2.2"), reason="too old for pyarrow types"
+)
 def test_nested_dtypes() -> None:
     pytest.importorskip("duckdb")
     pytest.importorskip("polars")
@@ -301,7 +305,8 @@ def test_nested_dtypes() -> None:
         "b": nw.Array(nw.Int64, 2),
         "c": nw.Struct({"a": nw.Int64, "b": nw.String, "c": nw.Float64}),
     }
-    rel = duckdb.sql("select * from df_pa")
+    con = duckdb.connect()
+    rel = con.sql("select * from df_pa")
     nwdf = nw.from_native(rel)
     assert nwdf.collect_schema() == {
         "a": nw.List(nw.Int64),
@@ -329,7 +334,9 @@ def test_nested_dtypes_ibis() -> None:  # pragma: no cover
     }
 
 
-@pytest.mark.skipif(PANDAS_VERSION < (2, 2, 0), reason="too old for pyarrow types")
+@pytest.mark.skipif(
+    PANDAS_VERSION < PkgVersion("2.2"), reason="too old for pyarrow types"
+)
 def test_nested_dtypes_dask() -> None:
     pytest.importorskip("dask")
     pytest.importorskip("polars")
@@ -351,6 +358,144 @@ def test_nested_dtypes_dask() -> None:
         "b": nw.Array(nw.Int64, 2),
         "c": nw.Struct({"a": nw.Int64}),
     }
+
+
+MAP_VALUES = [[("a", 1), ("b", None)], [], None]
+
+
+def test_map_dtype_pyarrow() -> None:
+    pytest.importorskip("pyarrow")
+    import pyarrow as pa
+
+    df_pa = pa.table({"m": pa.array(MAP_VALUES, type=pa.map_(pa.string(), pa.int64()))})
+    nwdf = nw.from_native(df_pa)
+    assert nwdf.collect_schema() == {"m": nw.Map(nw.String, nw.Int64)}
+    result = nwdf.select(nw.col("m").cast(nw.Map(nw.String, nw.Int32)))
+    assert result.collect_schema() == {"m": nw.Map(nw.String, nw.Int32)}
+    assert result["m"].to_list() == MAP_VALUES
+
+
+def test_map_dtype_duckdb() -> None:
+    pytest.importorskip("duckdb")
+    import duckdb
+
+    rel = duckdb.sql(
+        "SELECT * FROM (VALUES (0, MAP{'a': 1, 'b': NULL}), (1, MAP{}), (2, NULL)) t(i, m)"
+    )
+    assert rel is not None
+    nwdf = nw.from_native(rel)
+    assert nwdf.collect_schema() == {"i": nw.Int32, "m": nw.Map(nw.String, nw.Int32)}
+    result = nwdf.select("i", nw.col("m").cast(nw.Map(nw.String, nw.Int64))).sort("i")
+    assert result.collect_schema() == {"i": nw.Int32, "m": nw.Map(nw.String, nw.Int64)}
+    assert result.collect("pyarrow")["m"].to_list() == MAP_VALUES
+
+
+def test_map_dtype_ibis() -> None:  # pragma: no cover
+    pytest.importorskip("ibis")
+    import ibis
+
+    tbl = ibis.memtable(
+        {"i": [0, 1, 2], "m": [{"a": 1, "b": None}, {}, None]},
+        schema={"i": "int64", "m": "map<string, int64>"},
+    )
+    nwdf: nw.LazyFrame[Any] = nw.from_native(tbl)
+    assert nwdf.collect_schema() == {"i": nw.Int64, "m": nw.Map(nw.String, nw.Int64)}
+    result = nwdf.select("i", nw.col("m").cast(nw.Map(nw.String, nw.Int32))).sort("i")
+    assert result.collect_schema() == {"i": nw.Int64, "m": nw.Map(nw.String, nw.Int32)}
+    assert result.collect("pyarrow")["m"].to_list() == MAP_VALUES
+
+
+@pytest.mark.parametrize("lazy", [False, True])
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.skipif(
+    POLARS_VERSION < PkgVersion("2"), reason="native Map dtype requires Polars 2.0.0"
+)
+def test_map_dtype_polars(*, lazy: bool, nested: bool) -> None:
+    pytest.importorskip("polars")
+    import polars as pl
+
+    values = [{"a": [1, None]} if nested else {"a": 1, "b": None}, {}, None]
+    native_dtype = pl.Map(pl.String, pl.List(pl.Int64) if nested else pl.Int64)
+    dtype = nw.Map(nw.String, nw.List(nw.Int64) if nested else nw.Int64)
+    target_dtype = nw.Map(nw.String, nw.List(nw.Int32) if nested else nw.Int32)
+    s = pl.Series("m", values, dtype=native_dtype)
+    df = s.to_frame()
+    nwdf = nw.from_native(df.lazy() if lazy else df)
+    assert nwdf.collect_schema() == {"m": dtype}
+    result = nwdf.select(nw.col("m").cast(target_dtype))
+    assert result.collect_schema() == {"m": target_dtype}
+    assert result.lazy().collect()["m"].to_list() == values
+
+
+@pytest.mark.skipif(
+    POLARS_VERSION < PkgVersion("2"), reason="native Map dtype requires Polars 2.0.0"
+)
+def test_map_dtype_polars_series() -> None:
+    pytest.importorskip("polars")
+    import polars as pl
+
+    dtype = nw.Map(nw.Int64, nw.Struct({"a": nw.Int64}))
+    target_dtype = nw.Map(nw.Int64, nw.Struct({"a": nw.Int32}))
+    values = [{1: {"a": 2}}, {}, None]
+    s = nw.new_series("m", values, dtype=dtype, backend=pl)
+    assert s.dtype == dtype
+    result = s.cast(target_dtype)
+    assert result.dtype == target_dtype
+    assert result.to_native().dtype == pl.Map(pl.Int64, pl.Struct({"a": pl.Int32}))
+    assert result.to_list() == values
+
+
+@pytest.mark.skipif(
+    POLARS_VERSION >= PkgVersion("2"),
+    reason="native polars.Map dtype is supported on 'polars>=2.0'",
+)
+def test_map_dtype_polars_unsupported() -> None:  # pragma: no cover
+    pytest.importorskip("polars")
+    import polars as pl
+
+    df = nw.from_native(pl.DataFrame({"m": [[{"key": "a", "value": 1}]]}))
+    msg = "`Map` dtype is only supported for 'polars>=2.0'"
+    with pytest.raises(NotImplementedError, match=re.escape(msg)):
+        df.select(nw.col("m").cast(nw.Map(nw.String, nw.Int64)))
+
+
+@pytest.mark.skipif(
+    PANDAS_VERSION < PkgVersion("2.2"), reason="too old for pyarrow types"
+)
+def test_map_dtype_pandas() -> None:
+    pytest.importorskip("pandas")
+    pytest.importorskip("pyarrow")
+    import pandas as pd
+    import pyarrow as pa
+
+    s = pd.Series(MAP_VALUES, dtype=pd.ArrowDtype(pa.map_(pa.string(), pa.int64())))
+    nwdf = nw.from_native(pd.DataFrame({"m": s}))
+    assert nwdf.collect_schema() == {"m": nw.Map(nw.String, nw.Int64)}
+    result = nwdf.select(nw.col("m").cast(nw.Map(nw.String, nw.Int32)))
+    assert result.collect_schema() == {"m": nw.Map(nw.String, nw.Int32)}
+    assert result.to_arrow()["m"].to_pylist() == MAP_VALUES
+
+
+def test_map_dtype_sqlframe() -> None:
+    pytest.importorskip("sqlframe")
+    from sqlframe.base import types
+    from sqlframe.duckdb import DuckDBSession
+
+    session = DuckDBSession()
+    schema = types.StructType(
+        [
+            types.StructField("i", types.LongType()),
+            types.StructField("m", types.MapType(types.StringType(), types.LongType())),
+        ]
+    )
+    sdf = session.createDataFrame(
+        [(0, {"a": 1, "b": None}), (1, {}), (2, None)], schema=schema
+    )
+    nwdf = nw.from_native(sdf)
+    assert nwdf.collect_schema() == {"i": nw.Int64, "m": nw.Map(nw.String, nw.Int64)}
+    result = nwdf.select("i", nw.col("m").cast(nw.Map(nw.String, nw.Int32))).sort("i")
+    assert result.collect_schema() == {"i": nw.Int64, "m": nw.Map(nw.String, nw.Int32)}
+    assert result.collect("pyarrow")["m"].to_list() == MAP_VALUES
 
 
 def test_all_nulls_pandas() -> None:
@@ -405,11 +550,6 @@ def test_all_nulls_pandas() -> None:
 def test_schema_to_pandas(
     dtype_backend: DTypeBackend | Sequence[DTypeBackend] | None, expected: dict[str, Any]
 ) -> None:
-    if (
-        dtype_backend == "pyarrow"
-        or (isinstance(dtype_backend, list) and "pyarrow" in dtype_backend)
-    ) and PANDAS_VERSION < (1, 5):
-        pytest.skip()
     pytest.importorskip("pyarrow")
     pytest.importorskip("pandas")
     schema = nw.Schema(
@@ -464,7 +604,7 @@ def time_unit() -> TimeUnit:
 
     https://pandas.pydata.org/docs/dev/whatsnew/v3.0.0.html#datetime-resolution-inference
     """
-    return "us" if PANDAS_VERSION >= (3,) else "ns"
+    return "us" if PANDAS_VERSION >= PkgVersion("3") else "ns"
 
 
 def _polars_schema() -> Sequence[type[pl.Schema | dict[str, pl.DataType]]]:
@@ -472,7 +612,7 @@ def _polars_schema() -> Sequence[type[pl.Schema | dict[str, pl.DataType]]]:
     if find_spec("polars"):
         import polars as pl
 
-        if POLARS_VERSION >= (1,):
+        if POLARS_VERSION >= PkgVersion("1"):
             return (pl.Schema, dict)
     return (dict,)  # pragma: no cover
 
@@ -581,15 +721,13 @@ def origin_pandas_like(
         "d": [5.3, 4.99],
         "e": [datetime(2006, 1, 1), datetime(2001, 9, 3)],
     }
-    return constructor_pandas_like(data).dtypes.to_dict()
+    return cast("IntoPandasSchema", constructor_pandas_like(data).dtypes.to_dict())
 
 
 @pytest.fixture
 def origin_pandas_like_pyarrow(
     constructor_pandas_like: ConstructorPandasLike,
 ) -> IntoPandasSchema:
-    if PANDAS_VERSION < (1, 5):
-        pytest.skip(reason="pandas too old for `pyarrow`")
     name_pandas_like = {"pandas_pyarrow_constructor", "modin_pyarrow_constructor"}
     if constructor_pandas_like.__name__ not in name_pandas_like:
         pytest.skip(f"{constructor_pandas_like.__name__!r} is not pandas_like_pyarrow")
@@ -603,10 +741,8 @@ def origin_pandas_like_pyarrow(
         "g": [time(10, 1, 1), time(14, 1, 1)],
     }
     df_pd = constructor_pandas_like(data)
-    df_nw = nw.from_native(df_pd).with_columns(
-        nw.col("f").cast(nw.Date()), nw.col("g").cast(nw.Time())
-    )
-    return df_nw.to_native().dtypes.to_dict()
+    df_nw = nw.from_native(df_pd).cast({"f": nw.Date(), "g": nw.Time()})
+    return cast("IntoPandasSchema", df_nw.to_native().dtypes.to_dict())
 
 
 def test_schema_from_polars(
@@ -680,7 +816,8 @@ def test_schema_from_empty_mapping() -> None:
 
 
 @pytest.mark.skipif(
-    POLARS_VERSION < (1, 6, 0), reason="https://github.com/pola-rs/polars/pull/18308"
+    POLARS_VERSION < PkgVersion("1.6"),
+    reason="https://github.com/pola-rs/polars/pull/18308",
 )
 def test_schema_from_to_roundtrip() -> None:
     pytest.importorskip("polars")
@@ -707,3 +844,23 @@ def test_schema_from_to_roundtrip() -> None:
     assert nw_schema_1 == nw_schema_2
     assert nw_schema_2 == nw_schema_3
     assert py_schema_1 == py_schema_2
+
+
+def test_schema_uninstantiated_dtypes() -> None:
+    # https://github.com/narwhals-dev/narwhals/issues/3257
+    schema = nw.Schema({"a": nw.Int64, "b": nw.String(), "c": nw.Datetime})
+    assert schema == nw.Schema({"a": nw.Int64(), "b": nw.String(), "c": nw.Datetime()})
+    assert all(isinstance(dtype, nw.dtypes.DType) for dtype in schema.dtypes())
+
+
+def test_schema_from_tuples_uninstantiated_dtypes() -> None:
+    schema = nw.Schema([("a", nw.Int64), ("b", nw.String())])
+    assert schema == nw.Schema({"a": nw.Int64(), "b": nw.String()})
+    assert all(isinstance(dtype, nw.dtypes.DType) for dtype in schema.dtypes())
+
+
+def test_schema_from_generator() -> None:
+    schema = nw.Schema(
+        (name, dtype()) for name, dtype in [("a", nw.Int64), ("b", nw.String)]
+    )
+    assert schema == nw.Schema({"a": nw.Int64(), "b": nw.String()})

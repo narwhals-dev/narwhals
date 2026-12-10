@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import re
 from functools import partial
 from typing import TYPE_CHECKING
 
-from narwhals._spark_like.utils import strptime_to_pyspark_format
+from narwhals._spark_like.utils import _sqlframe_dialect, strptime_to_pyspark_format
 from narwhals._sql.expr_str import SQLExprStringNamespace
 from narwhals._utils import _is_naive_format, not_implemented, requires
 
@@ -14,6 +15,28 @@ if TYPE_CHECKING:
 
 
 class SparkLikeExprStringNamespace(SQLExprStringNamespace["SparkLikeExpr"]):
+    def split(self, by: str) -> SparkLikeExpr:
+        # `split` takes a regex, except in SQLFrame's BigQuery and Snowflake dialects.
+        is_regex_split = not (
+            self.compliant._implementation.is_sqlframe()
+            and _sqlframe_dialect() in {"bigquery", "snowflake"}
+        )
+        return super().split(re.escape(by) if is_regex_split else by)
+
+    def _strip_chars(self, characters: str, *, start: bool) -> SparkLikeExpr:
+        escaped = re.escape(characters)
+        pattern = rf"^[{escaped}]+" if start else rf"[{escaped}]+$"
+        F = self.compliant._F
+        return self.compliant._with_elementwise(
+            lambda expr: F.regexp_replace(expr, pattern, "")
+        )
+
+    def strip_chars_start(self, characters: str) -> SparkLikeExpr:
+        return self._strip_chars(characters, start=True)
+
+    def strip_chars_end(self, characters: str) -> SparkLikeExpr:
+        return self._strip_chars(characters, start=False)
+
     def to_datetime(self, format: str | None) -> SparkLikeExpr:
         F = self.compliant._F
         if not format:
@@ -58,7 +81,7 @@ class SparkLikeExprStringNamespace(SQLExprStringNamespace["SparkLikeExpr"]):
             F = self.compliant._F
             lower_expr = F.lower(expr)
             extract_expr = F.regexp_extract_all(
-                lower_expr, regexp=F.lit(r"[a-z]*[^a-z]*"), idx=0
+                lower_expr, regexp=F.lit(r"\p{L}*\P{L}*"), idx=0
             )
             capitalized_expr = F.transform(extract_expr, f=F.initcap)
             return F.array_join(capitalized_expr, delimiter="")

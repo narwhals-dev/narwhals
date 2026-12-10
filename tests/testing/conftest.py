@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 from typing import TYPE_CHECKING
 
 import pytest
@@ -8,12 +8,14 @@ import pytest
 import narwhals as nw
 
 if TYPE_CHECKING:
-    from narwhals.typing import IntoSchema
+    from collections.abc import Mapping
+
+    from narwhals.dtypes import DType
     from tests.conftest import Data
 
 
 @pytest.fixture(scope="module")
-def testing_schema() -> IntoSchema:
+def testing_schema() -> Mapping[str, DType]:
     return {
         "int": nw.Int32(),
         "float": nw.Float32(),
@@ -49,9 +51,9 @@ def testing_data() -> Data:
             None,
         ],
         "datetime_tz": [
-            datetime(2025, 1, 1, 12, tzinfo=timezone.utc),
-            datetime(2025, 1, 2, 12, tzinfo=timezone.utc),
-            datetime(2025, 1, 3, 12, tzinfo=timezone.utc),
+            datetime(2025, 1, 1, 12, tzinfo=UTC),
+            datetime(2025, 1, 2, 12, tzinfo=UTC),
+            datetime(2025, 1, 3, 12, tzinfo=UTC),
             None,
         ],
         "date": [date(2025, 1, 1), date(2025, 1, 2), date(2025, 1, 3), None],

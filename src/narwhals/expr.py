@@ -3,30 +3,34 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from copy import deepcopy
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from narwhals._expression_parsing import ExprKind, ExprNode, evaluate_nodes
 from narwhals._utils import (
     NO_DEFAULT,
+    Version,
+    _validate_bin_intervals,
     _validate_rolling_arguments,
     ensure_type,
     flatten,
     unstable,
+    validate_quantile,
 )
 from narwhals.dtypes import _validate_dtype
 from narwhals.exceptions import ComputeError, InvalidOperationError
 from narwhals.expr_cat import ExprCatNamespace
 from narwhals.expr_dt import ExprDateTimeNamespace
 from narwhals.expr_list import ExprListNamespace
+from narwhals.expr_map import ExprMapNamespace
 from narwhals.expr_name import ExprNameNamespace
 from narwhals.expr_str import ExprStringNamespace
 from narwhals.expr_struct import ExprStructNamespace
 from narwhals.translate import to_native
 
 if TYPE_CHECKING:
-    from typing import Concatenate, NoReturn, TypeVar
+    from typing import Concatenate, Literal, NoReturn, Self, TypeVar
 
-    from typing_extensions import ParamSpec, Self
+    from typing_extensions import ParamSpec
 
     from narwhals._compliant import CompliantExpr, CompliantNamespace
     from narwhals._typing import NoDefault
@@ -50,6 +54,8 @@ if TYPE_CHECKING:
 
 
 class Expr:
+    _version: ClassVar[Version] = Version.MAIN
+
     def __init__(self, *nodes: ExprNode) -> None:
         self._nodes = nodes
 
@@ -205,19 +211,25 @@ class Expr:
         return self._with_binary("__and__", other)
 
     def __rand__(self, other: Any) -> Self:
-        return (self & other).alias("literal")  # type: ignore[no-any-return]
+        return self._with_binary("__and__", other).alias("literal")
 
     def __or__(self, other: Any) -> Self:
         return self._with_binary("__or__", other)
 
     def __ror__(self, other: Any) -> Self:
-        return (self | other).alias("literal")  # type: ignore[no-any-return]
+        return self._with_binary("__or__", other).alias("literal")
+
+    def __xor__(self, other: Any) -> Self:
+        return self._with_binary("__xor__", other)
+
+    def __rxor__(self, other: Any) -> Self:
+        return self._with_binary("__xor__", other).alias("literal")
 
     def __add__(self, other: Any) -> Self:
         return self._with_binary("__add__", other)
 
     def __radd__(self, other: Any) -> Self:
-        return (self + other).alias("literal")  # type: ignore[no-any-return]
+        return self._with_binary("__add__", other).alias("literal")
 
     def __sub__(self, other: Any) -> Self:
         return self._with_binary("__sub__", other)
@@ -235,7 +247,7 @@ class Expr:
         return self._with_binary("__mul__", other)
 
     def __rmul__(self, other: Any) -> Self:
-        return (self * other).alias("literal")  # type: ignore[no-any-return]
+        return self._with_binary("__mul__", other).alias("literal")
 
     def __le__(self, other: Any) -> Self:
         return self._with_binary("__le__", other)
@@ -277,7 +289,7 @@ class Expr:
     def any(self) -> Self:
         """Return whether any of the values in the column are `True`.
 
-        If there are no non-null elements, the result is `False`.
+        Null values are ignored. If there are no non-null elements, the result is `False`.
 
         Examples:
             >>> import pandas as pd
@@ -297,7 +309,7 @@ class Expr:
     def all(self) -> Self:
         """Return whether all values in the column are `True`.
 
-        If there are no non-null elements, the result is `True`.
+        Null values are ignored. If there are no non-null elements, the result is `True`.
 
         Examples:
             >>> import pandas as pd
@@ -363,7 +375,7 @@ class Expr:
             >>> import pandas as pd
             >>> import polars as pl
             >>> import narwhals as nw
-            >>> from narwhals.typing import IntoFrameT
+            >>> from narwhals.typing import IntoDataFrameT, IntoLazyFrameT
             >>>
             >>> data = {"a": [1, 2, 3]}
             >>> df_pd = pd.DataFrame(data)
@@ -371,7 +383,9 @@ class Expr:
 
             We define a library agnostic function:
 
-            >>> def agnostic_ewm_mean(df_native: IntoFrameT) -> IntoFrameT:
+            >>> def agnostic_ewm_mean(
+            ...     df_native: IntoDataFrameT | IntoLazyFrameT,
+            ... ) -> IntoDataFrameT | IntoLazyFrameT:
             ...     df = nw.from_native(df_native)
             ...     return df.select(
             ...         nw.col("a").ewm_mean(com=1, ignore_nulls=False)
@@ -414,6 +428,8 @@ class Expr:
     def mean(self) -> Self:
         """Get mean value.
 
+        Null values are ignored. If there are no non-null elements, the result is null.
+
         Examples:
             >>> import pandas as pd
             >>> import narwhals as nw
@@ -431,6 +447,8 @@ class Expr:
 
     def median(self) -> Self:
         """Get median value.
+
+        Null values are ignored. If there are no non-null elements, the result is null.
 
         Notes:
             Results might slightly differ across backends due to differences in the underlying algorithms used to compute the median.
@@ -453,9 +471,12 @@ class Expr:
     def std(self, *, ddof: int = 1) -> Self:
         """Get standard deviation.
 
+        Null values are ignored. If there are no non-null elements, the result is null.
+
         Arguments:
             ddof: "Delta Degrees of Freedom": the divisor used in the calculation is N - ddof,
-                where N represents the number of elements. By default ddof is 1.
+                where N represents the number of non-null elements. If N <= ddof, the result
+                is null. By default ddof is 1.
 
         Examples:
             >>> import pandas as pd
@@ -475,9 +496,12 @@ class Expr:
     def var(self, *, ddof: int = 1) -> Self:
         """Get variance.
 
+        Null values are ignored. If there are no non-null elements, the result is null.
+
         Arguments:
             ddof: "Delta Degrees of Freedom": the divisor used in the calculation is N - ddof,
-                     where N represents the number of elements. By default ddof is 1.
+                where N represents the number of non-null elements. If N <= ddof, the result
+                is null. By default ddof is 1.
 
         Examples:
             >>> import pandas as pd
@@ -554,6 +578,8 @@ class Expr:
     def skew(self) -> Self:
         """Calculate the sample skewness of a column.
 
+        Null values are ignored. If there are no non-null elements, the result is null.
+
         Examples:
             >>> import pandas as pd
             >>> import narwhals as nw
@@ -571,6 +597,8 @@ class Expr:
 
     def kurtosis(self) -> Self:
         """Compute the kurtosis (Fisher's definition) without bias correction.
+
+        Null values are ignored. If there are no non-null elements, the result is null.
 
         Kurtosis is the fourth central moment divided by the square of the variance.
         The Fisher's definition is used where 3.0 is subtracted from the result to give 0.0 for a normal distribution.
@@ -593,7 +621,7 @@ class Expr:
     def sum(self) -> Self:
         """Return the sum value.
 
-        If there are no non-null elements, the result is zero.
+        Null values are ignored. If there are no non-null elements, the result is zero.
 
         Examples:
             >>> import duckdb
@@ -617,6 +645,8 @@ class Expr:
     def min(self) -> Self:
         """Returns the minimum value(s) from a column(s).
 
+        Null values are ignored. If there are no non-null elements, the result is null.
+
         Examples:
             >>> import pandas as pd
             >>> import narwhals as nw
@@ -634,6 +664,8 @@ class Expr:
 
     def max(self) -> Self:
         """Returns the maximum value(s) from a column(s).
+
+        Null values are ignored. If there are no non-null elements, the result is null.
 
         Examples:
             >>> import pandas as pd
@@ -670,6 +702,8 @@ class Expr:
 
     def n_unique(self) -> Self:
         """Returns count of unique values.
+
+        Null values count as a distinct value.
 
         Examples:
             >>> import pandas as pd
@@ -983,6 +1017,19 @@ class Expr:
         Arguments:
             other: iterable
 
+        Notes:
+            Null values are preserved, unless `self` is backed by a non-nullable pandas Series
+            (which does not support missing values). See [boolean columns](../concepts/boolean.md) for reference.
+
+        Warning:
+            Backends disagree on how to compare values against a column of a
+            different dtype: `polars>=2.0` raises an `InvalidOperationError` unless
+            the operands can be coerced losslessly (so looking for floats in an
+            integer column raises), whereas every other backend coerces silently.
+            Cast one of the operands if you need this to behave the same everywhere.
+            See [Polars' upgrade guide](https://docs.pola.rs/releases/upgrade/2/#make-coercion-casts-for-is_in-strict-instead-of-lossy)
+            for details.
+
         Examples:
             >>> import pandas as pd
             >>> import narwhals as nw
@@ -1045,7 +1092,7 @@ class Expr:
 
         Notes:
             pandas handles null values differently from Polars and PyArrow.
-            See [null_handling](../concepts/null_handling.md/) for reference.
+            See [null_handling](../concepts/null_handling.md) for reference.
 
         Examples:
             >>> import duckdb
@@ -1076,7 +1123,7 @@ class Expr:
 
         Notes:
             pandas handles null values differently from Polars and PyArrow.
-            See [null_handling](../concepts/null_handling.md/) for reference.
+            See [null_handling](../concepts/null_handling.md) for reference.
 
         Examples:
             >>> import duckdb
@@ -1117,10 +1164,13 @@ class Expr:
 
         Notes:
             - pandas handles null values differently from other libraries.
-              See [null_handling](../concepts/null_handling.md/)
+              See [null_handling](../concepts/null_handling.md)
               for reference.
             - For pandas Series of `object` dtype, `fill_null` will not automatically change the
               Series' dtype as pandas used to do. Explicitly call `cast` if you want the dtype to change.
+            - `fill_null(strategy='forward')` corresponds to Polars `forward_fill` and pandas
+              `ffill`; likewise, `fill_null(strategy='backward')` corresponds to Polars
+              `backward_fill` and pandas `bfill`.
 
         Examples:
             >>> import polars as pl
@@ -1215,7 +1265,7 @@ class Expr:
         Notes:
             This function only fills `'NaN'` values, not null ones, except for pandas
             which doesn't distinguish between them.
-            See [null_handling](../concepts/null_handling.md/) for reference.
+            See [null_handling](../concepts/null_handling.md) for reference.
 
         Examples:
             >>> import duckdb
@@ -1245,7 +1295,7 @@ class Expr:
 
         Notes:
             pandas handles null values differently from Polars and PyArrow.
-            See [null_handling](../concepts/null_handling.md/) for reference.
+            See [null_handling](../concepts/null_handling.md) for reference.
 
         Examples:
             >>> import polars as pl
@@ -1394,7 +1444,7 @@ class Expr:
 
         Notes:
             pandas handles null values differently from Polars and PyArrow.
-            See [null_handling](../concepts/null_handling.md/) for reference.
+            See [null_handling](../concepts/null_handling.md) for reference.
 
         Examples:
             >>> import pandas as pd
@@ -1467,10 +1517,59 @@ class Expr:
         """
         return self._append_node(ExprNode(ExprKind.ORDERABLE_WINDOW, "is_last_distinct"))
 
+    @unstable
+    def approx_quantile(self, quantile: float) -> Self:
+        r"""Get an approximate quantile value.
+
+        Warning:
+            This functionality is considered **unstable**, as it is in Polars.
+            It may be changed at any point without it being considered a breaking change.
+
+        Null values are ignored. If there are no non-null elements, the result is null.
+
+        Approximate quantiles trade accuracy for lower memory use, so results can
+        differ between backends and between runs. On in-memory backends they are
+        not necessarily faster than `quantile`.
+
+        Arguments:
+            quantile: Quantile between 0.0 and 1.0.
+
+        Note:
+            - pandas-like backends and Polars before 2.0 compute the exact quantile with
+                linear interpolation. Ibis before 9.4 uses its exact quantile.
+            - Dask needs `narwhals-dask`. Outside of `over`, it supports a single
+                partition only, as in `Expr.quantile`: its approximate method is very
+                inaccurate across partitions.
+            - The result dtype follows the backend: for integer input, Polars returns
+                integers and pandas returns floats, for example.
+            - Polars counts NaN as a value, whereas pandas and PyArrow ignore it.
+
+        Examples:
+            >>> import pandas as pd
+            >>> import narwhals as nw
+            >>> df_native = pd.DataFrame(
+            ...     {"a": list(range(50)), "b": list(range(50, 100))}
+            ... )
+            >>> df = nw.from_native(df_native)
+            >>> df.select(nw.col("a", "b").approx_quantile(0.5))
+            ┌──────────────────┐
+            |Narwhals DataFrame|
+            |------------------|
+            |        a     b   |
+            |  0  24.5  74.5   |
+            └──────────────────┘
+        """
+        validate_quantile(quantile)
+        return self._append_node(
+            ExprNode(ExprKind.AGGREGATION, "approx_quantile", quantile=quantile)
+        )
+
     def quantile(
         self, quantile: float, interpolation: RollingInterpolationMethod
     ) -> Self:
         r"""Get quantile value.
+
+        Null values are ignored. If there are no non-null elements, the result is null.
 
         Arguments:
             quantile: Quantile between 0.0 and 1.0.
@@ -1648,6 +1747,61 @@ class Expr:
             ExprNode(ExprKind.ELEMENTWISE, "clip", exprs=(lower_bound, upper_bound))
         )
 
+    @unstable
+    def bin_intervals(
+        self,
+        intervals: Sequence[float],
+        *,
+        labels: Sequence[str] | Literal[False],
+        right_closed: bool = False,
+    ) -> Self:
+        """Assign each integer or floating-point value to a bin.
+
+        Warning:
+            This functionality is considered **unstable**. It may be changed at any point
+            without it being considered a breaking change.
+
+        Arguments:
+            intervals: Strictly increasing, finite breakpoints. Pass `[]` for a single bin.
+            labels: One unique string per bin, or `False` for zero-based `UInt32` indices.
+            right_closed: Use right-closed bins `(a, b]` instead of left-closed `[a, b)`.
+
+        Notes:
+            - Labelled output is `Categorical` on PyArrow and `Enum` elsewhere.
+            - Nulls stay null and NaN goes in the last bin. NumPy-backed pandas treats
+              NaN as null, so `labels=False` returns `Float64` when a value is missing.
+            - The Polars backend requires Polars 0.20.8 or newer. It compares breakpoints
+              as `Float64`, so binning can lose precision beyond `2**53` in magnitude.
+
+        Examples:
+            >>> import pandas as pd
+            >>> import narwhals as nw
+            >>> df_native = pd.DataFrame({"a": [0, 1, 2, 3]})
+            >>> df = nw.from_native(df_native)
+            >>> df.with_columns(
+            ...     bin=nw.col("a").bin_intervals([1, 2], labels=["lo", "mid", "hi"])
+            ... )
+            ┌──────────────────┐
+            |Narwhals DataFrame|
+            |------------------|
+            |       a  bin     |
+            |    0  0   lo     |
+            |    1  1  mid     |
+            |    2  2   hi     |
+            |    3  3   hi     |
+            └──────────────────┘
+        """
+        intervals, labels = _validate_bin_intervals(intervals, labels)
+        return self._append_node(
+            ExprNode(
+                ExprKind.ELEMENTWISE,
+                "bin_intervals",
+                intervals=intervals,
+                labels=labels,
+                right_closed=right_closed,
+            )
+        )
+
     def first(self, order_by: str | Iterable[str] | None = None) -> Self:
         """Get the first value.
 
@@ -1738,6 +1892,9 @@ class Expr:
 
         Can return multiple values.
 
+        Note:
+            Null values are not ignored.
+
         Arguments:
             keep: Whether to keep all modes or any mode found. Remark that `keep='any'`
                 is not deterministic for multimodal values.
@@ -1767,7 +1924,7 @@ class Expr:
 
         Warning:
             pandas handles null values differently from Polars and PyArrow.
-            See [null_handling](../concepts/null_handling.md/) for reference.
+            See [null_handling](../concepts/null_handling.md) for reference.
             `is_finite` will return False for NaN and Null's in the Dask and
             pandas non-nullable backend, while for Polars, PyArrow and pandas
             nullable backends null values are kept as such.
@@ -2515,10 +2672,10 @@ class Expr:
             |------------------|
             |  pyarrow.Table   |
             |  a: int64        |
-            |  b: null         |
+            |  b: string       |
             |  ----            |
             |  a: [[1]]        |
-            |  b: [1 nulls]    |
+            |  b: [[null]]     |
             └──────────────────┘
 
             >>> df.group_by("a").agg(nw.col("b").any_value(ignore_nulls=True))
@@ -2557,6 +2714,10 @@ class Expr:
     @property
     def list(self) -> ExprListNamespace[Self]:
         return ExprListNamespace(self)
+
+    @property
+    def map(self) -> ExprMapNamespace[Self]:
+        return ExprMapNamespace(self)
 
     @property
     def struct(self) -> ExprStructNamespace[Self]:

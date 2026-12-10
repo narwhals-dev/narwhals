@@ -11,8 +11,10 @@ from narwhals._pandas_like.series import PANDAS_TO_NUMPY_DTYPE_MISSING, PandasLi
 from narwhals._pandas_like.utils import (
     align_and_extract_native,
     broadcast_series_to_index,
+    drop_null_keys,
     get_dtype_backend,
     import_array_module,
+    is_dtype_numpy_nullable,
     iter_dtype_backends,
     narwhals_to_native_dtype,
     native_to_narwhals_dtype,
@@ -34,17 +36,16 @@ from narwhals._utils import (
 )
 from narwhals.dependencies import is_pandas_like_dataframe
 from narwhals.exceptions import InvalidOperationError, ShapeError
-from narwhals.functions import col as nw_col
 
 if TYPE_CHECKING:
     from io import BytesIO
     from pathlib import Path
     from types import ModuleType
-    from typing import TypeAlias
+    from typing import Self, TypeAlias
 
     import pandas as pd
     import polars as pl
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals._compliant.typing import CompliantDataFrameAny, CompliantLazyFrameAny
     from narwhals._pandas_like.expr import PandasLikeExpr
@@ -58,7 +59,7 @@ if TYPE_CHECKING:
     from narwhals.typing import (
         AsofJoinStrategy,
         DTypeBackend,
-        IntoSchema,
+        IntoDType,
         JoinStrategy,
         PivotAgg,
         SizedMultiIndexSelector,
@@ -98,6 +99,10 @@ CLASSICAL_NUMPY_DTYPES: frozenset[np.dtype[Any]] = frozenset(
     ]
 )
 
+# Each `iter_rows` chunk pays a fixed cost per column, so chunks hold at least this
+# many cells: tiny `buffer_size` or categorical frames stay fast, wide ones bounded.
+ITER_ROWS_MIN_CHUNK_CELLS = 65_536
+
 
 class PandasLikeDataFrame(
     EagerDataFrame["PandasLikeSeries", "PandasLikeExpr", "Any", "pd.Series[Any]"]
@@ -132,9 +137,7 @@ class PandasLikeDataFrame(
             if implementation._backend_version() >= (0, 26, 0):
                 from modin.pandas.io import from_arrow as mpd_from_arrow
             else:  # pragma: no cover
-                from modin.pandas.utils import (
-                    from_arrow as mpd_from_arrow,  # pyright: ignore[reportAttributeAccessIssue]
-                )
+                from modin.pandas.utils import from_arrow as mpd_from_arrow  # pyright: ignore[reportAttributeAccessIssue]
             native = mpd_from_arrow(tbl)
         elif implementation.is_cudf():  # pragma: no cover
             native = implementation.to_native_namespace().DataFrame.from_arrow(tbl)
@@ -150,7 +153,7 @@ class PandasLikeDataFrame(
         /,
         *,
         context: _LimitedContext,
-        schema: IntoSchema | Mapping[str, DType | None] | None,
+        schema: Mapping[str, IntoDType | None] | None,
     ) -> Self:
         implementation = context._implementation
         pdx = implementation.to_native_namespace()
@@ -198,21 +201,25 @@ class PandasLikeDataFrame(
         /,
         *,
         context: _LimitedContext,
-        schema: IntoSchema | Mapping[str, DType | None] | None,
+        schema: Mapping[str, IntoDType | None] | None,
     ) -> Self:
-        implementation = context._implementation
-        ns = implementation.to_native_namespace()
+        impl = context._implementation
+        ns = impl.to_native_namespace()
         DataFrame = cast("type[pd.DataFrame]", ns.DataFrame)
-        if data or not schema:
-            native = DataFrame.from_records(data)
-        else:
-            native = DataFrame.from_dict({col: [] for col in schema})
+        # NOTE: `DataFrame.from_records` returns *zero* rows when every mapping is
+        # empty, while the constructor keeps `len(data)` (empty) rows.
+        native = DataFrame(data)
         if schema:
-            backends: Iterable[DTypeBackend]
-            if data:
-                backends = iter_dtype_backends(native.dtypes, implementation)
-            else:
-                backends = (None for _ in range(len(schema)))
+            # Missing columns become all-null, extra ones are dropped, and the schema
+            # order wins: https://github.com/narwhals-dev/narwhals/issues/3837
+            use_copy_flag = impl.is_pandas() and impl._backend_version() < (3,)
+
+            native = (
+                native.reindex(columns=list(schema), copy=False)  # type: ignore[call-arg]
+                if use_copy_flag
+                else native.reindex(columns=list(schema))
+            )
+            backends = iter_dtype_backends(native.dtypes, impl)
             native_schema = {
                 key: narwhals_to_native_dtype(
                     dtype,
@@ -223,7 +230,11 @@ class PandasLikeDataFrame(
                 for ((key, dtype), backend) in zip(schema.items(), backends, strict=False)
                 if dtype is not None
             }
-            native = native.astype(native_schema)
+            native = (
+                native.astype(native_schema, copy=False)  # type: ignore[call-arg]
+                if use_copy_flag
+                else native.astype(native_schema)
+            )
         return cls.from_native(native, context=context)
 
     @staticmethod
@@ -246,7 +257,7 @@ class PandasLikeDataFrame(
         /,
         *,
         context: _LimitedContext,
-        schema: IntoSchema | Sequence[str] | None,
+        schema: Mapping[str, IntoDType] | Sequence[str] | None,
     ) -> Self:
         from narwhals.schema import Schema
 
@@ -398,7 +409,7 @@ class PandasLikeDataFrame(
                 # Extract the row values from the named rows
                 return [tuple(row.values()) for row in self.rows(named=True)]
 
-            return list(self.native.itertuples(index=False, name=None))
+            return list(self._row_tuples(self.native))
 
         return self.native.to_dict(orient="records")
 
@@ -408,30 +419,41 @@ class PandasLikeDataFrame(
 
     _iter_columns = iter_columns
 
+    @staticmethod
+    def _row_tuples(native: Any) -> Iterator[tuple[Any, ...]]:
+        # `itertuples`, and `tolist` on pandas<2, return NumPy scalars for masked dtypes.
+        column_values = (
+            series.to_numpy(dtype=object).tolist()
+            if is_dtype_numpy_nullable(series.dtype)
+            else series.tolist()
+            for _, series in native.items()  # noqa: PERF102
+        )
+        return zip(*column_values, strict=True)
+
     def iter_rows(
         self, *, named: bool, buffer_size: int
     ) -> Iterator[tuple[Any, ...]] | Iterator[dict[str, Any]]:
-        # The param ``buffer_size`` is only here for compatibility with the Polars API
-        # and has no effect on the output.
-        if not named:
-            yield from self.native.itertuples(index=False, name=None)
-        else:
-            col_names = self.native.columns
-            for row in self.native.itertuples(index=False):
-                yield dict(zip(col_names, row, strict=False))
+        native = self.native
+        columns = self.columns
+        chunk_size = max(
+            buffer_size, 1, ITER_ROWS_MIN_CHUNK_CELLS // max(len(columns), 1)
+        )
+        for offset in range(0, len(native), chunk_size):
+            rows = self._row_tuples(native.iloc[offset : offset + chunk_size])
+            if named:
+                yield from (dict(zip(columns, row, strict=True)) for row in rows)
+            else:
+                yield from rows
 
     @property
     def schema(self) -> dict[str, DType]:
-        native_dtypes = self.native.dtypes
         return {
-            col: native_to_narwhals_dtype(
-                native_dtypes[col], self._version, self._implementation
-            )
-            if native_dtypes[col] != "object"
+            col: native_to_narwhals_dtype(dtype, self._version, self._implementation)
+            if dtype != "object"
             else object_native_to_narwhals_dtype(
                 self.native[col], self._version, self._implementation
             )
-            for col in self.native.columns
+            for col, dtype in self.native.dtypes.items()
         }
 
     def collect_schema(self) -> dict[str, DType]:
@@ -440,7 +462,7 @@ class PandasLikeDataFrame(
     # --- reshape ---
     def simple_select(self, *column_names: str) -> Self:
         return self._with_native(
-            select_columns_by_name(self.native, list(column_names), self._implementation),
+            select_columns_by_name(self.native, list(column_names)),
             validate_column_names=False,
         )
 
@@ -451,7 +473,7 @@ class PandasLikeDataFrame(
             return self._with_native(type(self.native)(), validate_column_names=False)
         new_series = new_series[0]._align_full_broadcast(*new_series)
         namespace = self.__narwhals_namespace__()
-        df = namespace._concat_horizontal([s.native for s in new_series])
+        df = namespace._concat_by_index([s.native for s in new_series])
         # `concat` creates a new object, so fine to modify `.columns.name` inplace.
         df.columns.name = self.native.columns.name
         return self._with_native(df, validate_column_names=True)
@@ -471,26 +493,27 @@ class PandasLikeDataFrame(
 
     def with_row_index(self, name: str, order_by: Sequence[str] | None) -> Self:
         plx = self.__narwhals_namespace__()
-        if order_by is None:
-            data = self._array_funcs.arange(len(self))
-            row_index = plx._expr._from_series(
-                plx._series.from_iterable(
-                    data, context=self, index=self.native.index, name=name
-                )
+        data = plx._series.from_iterable(
+            self._array_funcs.arange(len(self)),
+            context=self,
+            index=self.native.index,
+            name=name,
+        )
+        if order_by is not None:
+            token = generate_temporary_column_name(8, order_by)
+            sorting_indices = (
+                self.simple_select(*order_by)
+                .with_row_index(token, order_by=None)
+                .sort(*order_by, descending=False, nulls_last=False)
+                .get_column(token)
             )
-        else:
-            rank = cast(
-                "PandasLikeExpr",
-                nw_col(order_by[0]).rank(method="ordinal")._to_compliant_expr(plx),
-            )
-            row_index = (
-                rank.over(partition_by=[], order_by=order_by)
-                - plx.lit(1, None).broadcast()
-            ).alias(name)
+            data.scatter(sorting_indices, data, in_place=True)
+        row_index = plx._expr._from_series(data)
         return self.select(row_index, plx.all())
 
     def row(self, index: int) -> tuple[Any, ...]:
-        return tuple(x for x in self.native.iloc[index])
+        # `iloc[[index]]` keeps each column's dtype; `iloc[index]` upcasts across them.
+        return next(self._row_tuples(self.native.iloc[[index]]), ())
 
     def filter(self, predicate: PandasLikeExpr) -> Self:
         mask = self._evaluate_single_output_expr(predicate)
@@ -514,7 +537,7 @@ class PandasLikeDataFrame(
             to_concat.append(series)
         to_concat.extend(self._extract_comparand(s) for s in name_columns.values())
         namespace = self.__narwhals_namespace__()
-        df = namespace._concat_horizontal(to_concat)
+        df = namespace._concat_by_index(to_concat)
         # `concat` creates a new object, so fine to modify `.columns.name` inplace.
         df.columns.name = self.native.columns.name
         return self._with_native(df, validate_column_names=False)
@@ -608,7 +631,7 @@ class PandasLikeDataFrame(
     def _join_inner(
         self, other: Self, *, left_on: Sequence[str], right_on: Sequence[str], suffix: str
     ) -> pd.DataFrame:
-        return self.native.dropna(subset=left_on, how="any").merge(
+        return drop_null_keys(self.native, left_on).merge(
             other.native,
             left_on=left_on,
             right_on=right_on,
@@ -620,7 +643,7 @@ class PandasLikeDataFrame(
         self, other: Self, *, left_on: Sequence[str], right_on: Sequence[str], suffix: str
     ) -> pd.DataFrame:
         result_native = self.native.merge(
-            other.native.dropna(subset=right_on, how="any"),
+            drop_null_keys(other.native, right_on),
             how="left",
             left_on=left_on,
             right_on=right_on,
@@ -674,9 +697,7 @@ class PandasLikeDataFrame(
     def _join_cross(self, other: Self, *, suffix: str) -> pd.DataFrame:
         impl = self._implementation
         backend_version = impl._backend_version()
-        if (impl.is_modin() or impl.is_cudf()) or (
-            impl.is_pandas() and backend_version < (1, 4)
-        ):  # pragma: no cover
+        if impl.is_modin() or impl.is_cudf():  # pragma: no cover
             key_token = generate_temporary_column_name(
                 n_bytes=8, columns=(*self.columns, *other.columns)
             )
@@ -703,7 +724,7 @@ class PandasLikeDataFrame(
             columns_to_select=list(right_on),
             columns_mapping=dict(zip(right_on, left_on, strict=False)),
         )
-        return self.native.dropna(subset=left_on, how="any").merge(
+        return drop_null_keys(self.native, left_on).merge(
             other_native, how="inner", left_on=left_on, right_on=left_on
         )
 
@@ -714,7 +735,7 @@ class PandasLikeDataFrame(
 
         if impl.is_cudf():
             return self.native.merge(
-                other.native.dropna(subset=left_on, how="any"),
+                drop_null_keys(other.native, left_on),
                 how="leftanti",
                 left_on=left_on,
                 right_on=right_on,
@@ -730,7 +751,7 @@ class PandasLikeDataFrame(
             columns_mapping=dict(zip(right_on, left_on, strict=True)),
         )
         result_native = self.native.merge(
-            other_native.dropna(subset=left_on, how="any"),
+            drop_null_keys(other_native, left_on),
             # TODO(FBruzzesi): See https://github.com/modin-project/modin/issues/7384
             how="left" if impl.is_pandas() else "outer",
             indicator=indicator_token,
@@ -756,11 +777,7 @@ class PandasLikeDataFrame(
         """
         implementation = self._implementation
         return rename(
-            select_columns_by_name(
-                other.native,
-                column_names=columns_to_select,
-                implementation=implementation,
-            ),
+            select_columns_by_name(other.native, column_names=columns_to_select),
             columns=columns_mapping,
             implementation=implementation,
         ).drop_duplicates()
@@ -903,13 +920,9 @@ class PandasLikeDataFrame(
         if backend is Implementation.DASK:
             import dask.dataframe as dd  # ignore-banned-import
 
-            from narwhals._dask.dataframe import DaskLazyFrame
-
-            return DaskLazyFrame(
-                native_dataframe=dd.from_pandas(pandas_df),
-                validate_backend_version=True,
-                version=self._version,
-            )
+            native_dask = dd.from_pandas(pandas_df)
+            dask_ns = self._version.namespace.from_backend(Implementation.DASK)
+            return dask_ns.compliant.from_native(native_dask)
         if backend is Implementation.IBIS:
             import ibis  # ignore-banned-import
 
@@ -1198,18 +1211,9 @@ class PandasLikeDataFrame(
 
         return pa.Table.from_pandas(self.native)
 
-    def sample(
-        self,
-        n: int | None,
-        *,
-        fraction: float | None,
-        with_replacement: bool,
-        seed: int | None,
-    ) -> Self:
+    def sample(self, n: int, *, with_replacement: bool, seed: int | None) -> Self:
         return self._with_native(
-            self.native.sample(
-                n=n, frac=fraction, replace=with_replacement, random_state=seed
-            ),
+            self.native.sample(n=n, replace=with_replacement, random_state=seed),
             validate_column_names=False,
         )
 
@@ -1229,33 +1233,61 @@ class PandasLikeDataFrame(
             )
         )
 
-    def explode(self, columns: Sequence[str]) -> Self:
-        dtypes = self._version.dtypes
-
+    def _validate_explode_dtypes(self, columns: Sequence[str]) -> None:
+        list_dtype = self._version.dtypes.List
         schema = self.collect_schema()
-        for col_to_explode in columns:
-            dtype = schema[col_to_explode]
-
-            if dtype != dtypes.List:
+        for name in columns:
+            if (dtype := schema[name]) != list_dtype:
                 msg = (
                     f"`explode` operation not supported for dtype `{dtype}`, "
                     "expected List type"
                 )
                 raise InvalidOperationError(msg)
 
+    def explode(
+        self,
+        columns: Sequence[str],
+        *,
+        empty_as_null: bool = True,
+        keep_nulls: bool = True,
+    ) -> Self:
+        self._validate_explode_dtypes(columns)
+
+        native_frame = self.native
+        empty_rows = 1 if empty_as_null else 0
+        null_rows = 1 if keep_nulls else 0
+
+        def explode_shape(name: str) -> pd.Series[int]:
+            # Per-row "shape" of the explode: a real list (length >= 1) keeps its
+            # length, while an empty `[]` / null list maps to *minus* the number of rows
+            # it expands to under the flags (`0` => drops out, `-1` => a single null row).
+            # pandas<3 `list.len` resets the index, so align it back to the frame.
+            raw = set_index(
+                native_frame[name].list.len(),
+                native_frame.index,
+                implementation=self._implementation,
+            )
+            is_null = native_frame[name].isna()
+            return raw.mask(raw == 0, -empty_rows).where(~is_null, -null_rows)
+
+        # Multiple columns can only be exploded together if they share this shape per row.
+        shapes: list[pd.Series[int]] = []
+        if len(columns) > 1:
+            shapes = [explode_shape(name) for name in columns]
+            if not all((shape == shapes[0]).all() for shape in shapes[1:]):
+                msg = "exploded columns must have matching element counts"
+                raise ShapeError(msg)
+
+        # Drop cells that expand to zero rows up front, else native `explode` would emit
+        # a null row for every empty/null list.
+        if not (empty_as_null and keep_nulls):
+            anchor_shape = shapes[0] if shapes else explode_shape(columns[0])
+            native_frame = native_frame[anchor_shape != 0]
+
         if len(columns) == 1:
             return self._with_native(
-                self.native.explode(columns[0]), validate_column_names=False
+                native_frame.explode(columns[0]), validate_column_names=False
             )
-        native_frame = self.native
-        anchor_series = native_frame[columns[0]].list.len()
-
-        if not all(
-            (native_frame[col_name].list.len() == anchor_series).all()
-            for col_name in columns[1:]
-        ):
-            msg = "exploded columns must have matching element counts"
-            raise ShapeError(msg)
 
         original_columns = self.columns
         other_columns = [c for c in original_columns if c not in columns]

@@ -3,10 +3,10 @@
 ## TL;DR
 
 All dataframe tools, except for those which piggy-back off of pandas, make a clear
-distinction between NaN and null values. 
+distinction between NaN and null values.
 
 !!! tip
-    **We recommend only handling null values in applications and leaving NaN values as an 
+    **We recommend only handling null values in applications and leaving NaN values as an
     edge case resulting from users having performed undefined mathematical operations.**
 
 ## What's the difference?
@@ -32,19 +32,18 @@ Check how different tools distinguish them (or don't) in the following example:
 ```python exec="yes" source="above" session="null_handling"
 import narwhals as nw
 import numpy as np
-from narwhals.typing import IntoFrameT
+from narwhals.typing import IntoDataFrameT, IntoLazyFrameT
 
 data = {"a": [1.0, 0.0, None]}
 
 
-def check_null_behavior(df: IntoFrameT) -> IntoFrameT:
+def check_null_behavior(
+    df: IntoDataFrameT | IntoLazyFrameT,
+) -> IntoDataFrameT | IntoLazyFrameT:
     return (
         nw.from_native(df)
         .with_columns(a=nw.col("a") / nw.col("a"))
-        .with_columns(
-            a_is_null=nw.col("a").is_null(),
-            a_is_nan=nw.col("a").is_nan(),
-        )
+        .with_columns(a_is_null=nw.col("a").is_null(), a_is_nan=nw.col("a").is_nan())
     ).to_native()
 ```
 
@@ -117,5 +116,10 @@ print(duckdb.sql("from df select a, a == a as a_equals_a"))
 
 Furthermore, Polars [excludes NaN values in `max`](https://github.com/pola-rs/polars/issues/23635)
 whereas DuckDB treats them as larger than any other floating-point value.
+
+Where NaN ends up when ordering values differs too: Polars and DuckDB sort it above every
+other floating-point value, PyArrow puts it next to the nulls, and classic pandas treats it as
+null. So the position of NaN in `sort`, `top_k` and `over(order_by=...)` depends on the
+backend.
 
 For all these reasons it bears reiterating that our recommendation is to only handle null values in applications, and leave NaN values as an edge case resulting from users having performed undefined mathematical operations.

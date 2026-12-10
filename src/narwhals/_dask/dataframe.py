@@ -4,12 +4,11 @@ from typing import TYPE_CHECKING, Any
 
 import dask.dataframe as dd
 
-from narwhals._dask.utils import add_row_index, evaluate_exprs
+from narwhals._dask.utils import add_row_index, evaluate_exprs, narwhals_to_native_dtype
 from narwhals._pandas_like.utils import native_to_narwhals_dtype, select_columns_by_name
 from narwhals._typing_compat import assert_never
 from narwhals._utils import (
     Implementation,
-    ValidateBackendVersion,
     _remap_full_join_keys,
     check_column_names_are_unique,
     check_columns_exist,
@@ -25,10 +24,10 @@ if TYPE_CHECKING:
     from io import BytesIO
     from pathlib import Path
     from types import ModuleType
-    from typing import TypeAlias
+    from typing import Self, TypeAlias
 
     import dask.dataframe.dask_expr as dx
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals._compliant.typing import CompliantDataFrameAny
     from narwhals._dask.expr import DaskExpr
@@ -39,7 +38,12 @@ if TYPE_CHECKING:
     from narwhals.dataframe import LazyFrame
     from narwhals.dtypes import DType
     from narwhals.exceptions import ColumnNotFoundError
-    from narwhals.typing import AsofJoinStrategy, JoinStrategy, UniqueKeepStrategy
+    from narwhals.typing import (
+        AsofJoinStrategy,
+        IntoDType,
+        JoinStrategy,
+        UniqueKeepStrategy,
+    )
 
 Incomplete: TypeAlias = "Any"
 """Using `_pandas_like` utils with `_dask`.
@@ -50,24 +54,15 @@ Very low priority until `dask` adds typing.
 
 
 class DaskLazyFrame(
-    CompliantLazyFrame["DaskExpr", "dd.DataFrame", "LazyFrame[dd.DataFrame]"],
-    ValidateBackendVersion,
+    CompliantLazyFrame["DaskExpr", "dd.DataFrame", "LazyFrame[dd.DataFrame]"]
 ):
     _implementation = Implementation.DASK
 
-    def __init__(
-        self,
-        native_dataframe: dd.DataFrame,
-        *,
-        version: Version,
-        validate_backend_version: bool = False,
-    ) -> None:
+    def __init__(self, native_dataframe: dd.DataFrame, *, version: Version) -> None:
         self._native_frame: dd.DataFrame = native_dataframe
         self._version = version
         self._cached_schema: dict[str, DType] | None = None
         self._cached_columns: list[str] | None = None
-        if validate_backend_version:
-            self._validate_backend_version()
 
     @staticmethod
     def _is_native(obj: dd.DataFrame | Any) -> TypeIs[dd.DataFrame]:
@@ -178,7 +173,7 @@ class DaskLazyFrame(
 
     def simple_select(self, *column_names: str) -> Self:
         df: Incomplete = self.native
-        native = select_columns_by_name(df, list(column_names), self._implementation)
+        native = select_columns_by_name(df, list(column_names))
         return self._with_native(native)
 
     def aggregate(self, *exprs: DaskExpr) -> Self:
@@ -190,9 +185,7 @@ class DaskLazyFrame(
         new_series = evaluate_exprs(self, *exprs)
         df: Incomplete = self.native
         df = select_columns_by_name(
-            df.assign(**dict(new_series)),
-            [s[0] for s in new_series],
-            self._implementation,
+            df.assign(**dict(new_series)), [s[0] for s in new_series]
         )
         return self._with_native(df)
 
@@ -227,6 +220,7 @@ class DaskLazyFrame(
         # Implementation is based on the following StackOverflow reply:
         # https://stackoverflow.com/questions/60831518/in-dask-how-does-one-add-a-range-of-integersauto-increment-to-a-new-column/60852409#60852409
         if order_by is None:
+            # Keep for backcompat, Narwhals used to allow no `order_by` in Dask.
             return self._with_native(add_row_index(self.native, name))
         plx = self.__narwhals_namespace__()
         columns = self.columns
@@ -238,7 +232,15 @@ class DaskLazyFrame(
         return self.with_columns(const_expr).select(row_index_expr, plx.col(*columns))
 
     def rename(self, mapping: Mapping[str, str]) -> Self:
+        check_column_names_are_unique([mapping.get(c, c) for c in self.columns])
         return self._with_native(self.native.rename(columns=mapping))
+
+    def cast(self, dtypes: Mapping[str, IntoDType]) -> Self:
+        native_dtypes = {
+            name: narwhals_to_native_dtype(dtype, self._version)
+            for name, dtype in dtypes.items()
+        }
+        return self._with_native(self.native.astype(native_dtypes))
 
     def head(self, n: int) -> Self:
         return self._with_native(self.native.head(n=n, compute=False, npartitions=-1))
@@ -417,7 +419,7 @@ class DaskLazyFrame(
         other_native: Incomplete = other.native
         # rename to avoid creating extra columns in join
         return (
-            select_columns_by_name(other_native, columns_to_select, self._implementation)
+            select_columns_by_name(other_native, columns_to_select)
             .rename(columns=columns_mapping)
             .drop_duplicates()
         )

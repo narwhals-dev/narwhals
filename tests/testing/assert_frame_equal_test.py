@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import re
 from contextlib import AbstractContextManager, nullcontext as does_not_raise
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 from narwhals.testing import assert_frame_equal
@@ -12,7 +14,9 @@ from narwhals.testing.asserts.frame import GUARANTEES_ROW_ORDER
 from tests.utils import PANDAS_VERSION
 
 if TYPE_CHECKING:
-    from narwhals.typing import IntoSchema
+    from collections.abc import Callable, Mapping
+
+    from narwhals.typing import IntoDType
     from tests.conftest import Data
     from tests.utils import Constructor, ConstructorEager
 
@@ -43,7 +47,7 @@ def test_implementation_mismatch() -> None:
     with _assertion_error("implementation mismatch"):
         assert_frame_equal(
             nw.from_native(pd.DataFrame({"a": [1]})),
-            nw.from_native(pa.table({"a": [1]})),  # type: ignore[type-var] # pyright: ignore[reportArgumentType]
+            nw.from_native(pa.table({"a": [1]})),  # type: ignore[type-var]
         )
 
 
@@ -69,7 +73,7 @@ def test_check_same_input_type(constructor_eager: ConstructorEager) -> None:
             {"a": nw.Int32(), "b": nw.Float32()},
             True,
             True,
-            does_not_raise(),
+            does_not_raise,
         ),
         # Same order, different dtypes
         (
@@ -77,14 +81,14 @@ def test_check_same_input_type(constructor_eager: ConstructorEager) -> None:
             {"a": nw.Int32(), "b": nw.Float64()},
             False,
             True,
-            does_not_raise(),
+            does_not_raise,
         ),
         (
             {"a": nw.Int32(), "b": nw.Float32()},
             {"a": nw.Int32(), "b": nw.Float64()},
             True,
             True,
-            _assertion_error("dtypes do not match"),
+            partial(_assertion_error, "dtypes do not match"),
         ),
         # Different order, same dtype
         (
@@ -92,14 +96,14 @@ def test_check_same_input_type(constructor_eager: ConstructorEager) -> None:
             {"b": nw.Float32(), "a": nw.Int32()},
             True,
             False,
-            does_not_raise(),
+            does_not_raise,
         ),
         (
             {"a": nw.Int32(), "b": nw.Float32()},
             {"b": nw.Float32(), "a": nw.Int32()},
             True,
             True,
-            _assertion_error("columns are not in the same order"),
+            partial(_assertion_error, "columns are not in the same order"),
         ),
         # Different order, different dtype
         (
@@ -107,28 +111,28 @@ def test_check_same_input_type(constructor_eager: ConstructorEager) -> None:
             {"b": nw.Float64(), "a": nw.Int16()},
             False,
             False,
-            does_not_raise(),
+            does_not_raise,
         ),
         (
             {"a": nw.Int32(), "b": nw.Float32()},
             {"b": nw.Float64(), "a": nw.Int16()},
             True,
             False,
-            _assertion_error("dtypes do not match"),
+            partial(_assertion_error, "dtypes do not match"),
         ),
         (
             {"a": nw.Int32(), "b": nw.Float32()},
             {"b": nw.Float64(), "a": nw.Int16()},
             False,
             True,
-            _assertion_error("columns are not in the same order"),
+            partial(_assertion_error, "columns are not in the same order"),
         ),
         (
             {"a": nw.Int32(), "b": nw.Float32()},
             {"b": nw.Float64(), "a": nw.Int16()},
             True,
             True,
-            _assertion_error("columns are not in the same order"),
+            partial(_assertion_error, "columns are not in the same order"),
         ),
         # Different columns (left not in right)
         (
@@ -136,7 +140,7 @@ def test_check_same_input_type(constructor_eager: ConstructorEager) -> None:
             {"b": nw.Float64()},
             True,
             True,
-            _assertion_error("['a', 'z'] in left, but not in right"),
+            partial(_assertion_error, "['a', 'z'] in left, but not in right"),
         ),
         # Different columns (right not in left)
         (
@@ -144,18 +148,18 @@ def test_check_same_input_type(constructor_eager: ConstructorEager) -> None:
             {"z": nw.String(), "b": nw.Float64()},
             True,
             True,
-            _assertion_error("['b'] in right, but not in left"),
+            partial(_assertion_error, "['b'] in right, but not in left"),
         ),
     ],
 )
 def test_check_schema_mismatch(
     constructor: Constructor,
-    left_schema: IntoSchema,
-    right_schema: IntoSchema,
+    left_schema: Mapping[str, IntoDType],
+    right_schema: Mapping[str, IntoDType],
     *,
     check_dtypes: bool,
     check_column_order: bool,
-    context: AbstractContextManager[Any],
+    context: Callable[[], AbstractContextManager[Any]],
 ) -> None:
     data = {"a": [1, 2, 3], "b": [4.5, 6.7, 8.9], "z": ["foo", "bar", "baz"]}
     left = nw.from_native(constructor(data)).select(
@@ -165,7 +169,7 @@ def test_check_schema_mismatch(
         nw.col(name).cast(dtype) for name, dtype in right_schema.items()
     )
 
-    with context:
+    with context():
         assert_frame_equal(
             left, right, check_column_order=check_column_order, check_dtypes=check_dtypes
         )
@@ -180,18 +184,12 @@ def test_height_mismatch(constructor: Constructor) -> None:
 
 
 @pytest.mark.parametrize("check_row_order", [True, False])
-def test_check_row_order(
-    constructor: Constructor, request: pytest.FixtureRequest, *, check_row_order: bool
-) -> None:
-    if "pandas" in str(constructor):  # pragma: no cover
-        if PANDAS_VERSION < (2, 2):
+def test_check_row_order(constructor: Constructor, *, check_row_order: bool) -> None:
+    if "pandas" in str(constructor) or "dask" in str(constructor):  # pragma: no cover
+        if PANDAS_VERSION < PkgVersion("2.2"):
             reason = "Pandas too old for nested dtypes"
             pytest.skip(reason=reason)
         pytest.importorskip("pyarrow")
-
-    if "dask" in str(constructor):
-        reason = "Unsupported List type"
-        request.applymarker(pytest.mark.xfail(reason=reason))
 
     data = {"a": [1, 2], "b": [["x", "y"], ["x", "z"]]}
 
@@ -204,27 +202,21 @@ def test_check_row_order(
     )
 
     context = (
-        _assertion_error('value mismatch for column "a"')
+        partial(_assertion_error, 'value mismatch for column "a"')
         if check_row_order and left.implementation in GUARANTEES_ROW_ORDER
-        else does_not_raise()
+        else does_not_raise
     )
 
-    with context:
+    with context():
         assert_frame_equal(left, right, check_row_order=check_row_order)
 
 
-def test_check_row_order_nested_only(
-    constructor: Constructor, request: pytest.FixtureRequest
-) -> None:
-    if "pandas" in str(constructor):  # pragma: no cover
-        if PANDAS_VERSION < (2, 2):
+def test_check_row_order_nested_only(constructor: Constructor) -> None:
+    if "pandas" in str(constructor) or "dask" in str(constructor):  # pragma: no cover
+        if PANDAS_VERSION < PkgVersion("2.2"):
             reason = "Pandas too old for nested dtypes"
             pytest.skip(reason=reason)
         pytest.importorskip("pyarrow")
-
-    if "dask" in str(constructor):
-        reason = "Unsupported List type"
-        request.applymarker(pytest.mark.xfail(reason=reason))
 
     data = {"b": [["x", "y"], ["x", "z"]]}
 
@@ -243,7 +235,9 @@ def test_self_equal(constructor: Constructor, testing_data: Data) -> None:
     """
     cols_to_drop = ("categorical", "enum", "duration", "struct", "time")
 
-    if "pandas" in str(constructor) and PANDAS_VERSION < (2, 2):  # pragma: no cover
+    if "pandas" in str(constructor) and PANDAS_VERSION < PkgVersion(
+        "2.2"
+    ):  # pragma: no cover
         reason = "Pandas too old for nested dtypes"
         pytest.skip(reason=reason)
 

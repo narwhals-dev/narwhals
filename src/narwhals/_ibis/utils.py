@@ -148,6 +148,8 @@ def native_to_narwhals_dtype(ibis_dtype: IbisDataType, version: Version) -> DTyp
         return dtypes.Float64()
     if ibis_dtype.is_float32():
         return dtypes.Float32()
+    if ibis_dtype.is_float16():
+        return dtypes.Float16()
     if ibis_dtype.is_string():
         return dtypes.String()
     if ibis_dtype.is_date():
@@ -168,6 +170,11 @@ def native_to_narwhals_dtype(ibis_dtype: IbisDataType, version: Version) -> DTyp
                 ibis_dtype.length,
             )
         return dtypes.List(native_to_narwhals_dtype(ibis_dtype.value_type, version))
+    if is_map(ibis_dtype):
+        return dtypes.Map(
+            native_to_narwhals_dtype(ibis_dtype.key_type, version),
+            native_to_narwhals_dtype(ibis_dtype.value_type, version),
+        )
     if is_struct(ibis_dtype):
         return dtypes.Struct(
             [
@@ -207,6 +214,10 @@ def is_struct(obj: IbisDataType) -> TypeIs[ibis_dtypes.Struct]:
     return obj.is_struct()
 
 
+def is_map(obj: IbisDataType) -> TypeIs[ibis_dtypes.Map[Any, Any]]:
+    return obj.is_map()
+
+
 def is_floating(obj: IbisDataType) -> TypeIs[ibis_dtypes.Floating]:
     return obj.is_floating()
 
@@ -219,6 +230,7 @@ dtypes = Version.MAIN.dtypes
 NW_TO_IBIS_DTYPES: Mapping[type[DType], IbisDataType] = {
     dtypes.Float64: ibis_dtypes.Float64(),
     dtypes.Float32: ibis_dtypes.Float32(),
+    dtypes.Float16: ibis_dtypes.Float16(),
     dtypes.Binary: ibis_dtypes.Binary(),
     dtypes.String: ibis_dtypes.String(),
     dtypes.Boolean: ibis_dtypes.Boolean(),
@@ -249,6 +261,11 @@ def narwhals_to_native_dtype(dtype: IntoDType, version: Version) -> IbisDataType
     if isinstance_or_issubclass(dtype, dtypes.List):
         inner = narwhals_to_native_dtype(dtype.inner, version)
         return ibis_dtypes.Array(value_type=inner)
+    if isinstance_or_issubclass(dtype, dtypes.Map):
+        return ibis_dtypes.Map(
+            key_type=narwhals_to_native_dtype(dtype.key, version),
+            value_type=narwhals_to_native_dtype(dtype.value, version),
+        )
     if isinstance_or_issubclass(dtype, dtypes.Struct):
         fields = [
             (field.name, narwhals_to_native_dtype(field.dtype, version))

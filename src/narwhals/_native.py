@@ -104,12 +104,12 @@ They differ by checking **all** native types/protocols in a single-call and usin
 
 from __future__ import annotations
 
-import sys
 from collections.abc import Callable, Collection, Iterable, Sized
 from typing import TYPE_CHECKING, Any, Protocol, TypeVar, cast
 
 from narwhals.dependencies import (
     IMPORT_HOOKS,
+    _get_imported_module,
     get_cudf,
     get_modin,
     get_pandas,
@@ -124,14 +124,14 @@ from narwhals.dependencies import (
 )
 
 if TYPE_CHECKING:
-    from typing import TypeAlias
+    from typing import Self, TypeAlias
 
     import duckdb
     import pandas as pd
     import polars as pl
     import pyarrow as pa
     from sqlframe.base.dataframe import BaseDataFrame as _BaseDataFrame
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     SQLFrameDataFrame = _BaseDataFrame[Any, Any, Any, Any, Any]
     T = TypeVar("T")
@@ -147,7 +147,6 @@ __all__ = [
     "IntoLazyFrameT",
     "IntoSeries",
     "IntoSeriesT",
-    "NativeAny",
     "NativeArrow",
     "NativeCuDF",
     "NativeDask",
@@ -155,7 +154,6 @@ __all__ = [
     "NativeDuckDB",
     "NativeFrame",
     "NativeIbis",
-    "NativeKnown",
     "NativeLazyFrame",
     "NativeModin",
     "NativePandas",
@@ -168,7 +166,6 @@ __all__ = [
     "NativeSQLFrame",
     "NativeSeries",
     "NativeSparkLike",
-    "NativeUnknown",
     "is_native_arrow",
     "is_native_cudf",
     "is_native_dask",
@@ -290,9 +287,6 @@ NativeSQLFrame: TypeAlias = "_BaseDataFrame[Any, Any, Any, Any, Any]"
 NativePySpark: TypeAlias = _PySparkDataFrame
 NativePySparkConnect: TypeAlias = _PySparkDataFrame
 NativeSparkLike: TypeAlias = "NativeSQLFrame | NativePySpark | NativePySparkConnect"
-NativeKnown: TypeAlias = "NativePolars | NativeArrow | NativePandasLike | NativeSparkLike | NativeDuckDB | NativeDask | NativeIbis"
-NativeUnknown: TypeAlias = "NativeDataFrame | NativeSeries | NativeLazyFrame"
-NativeAny: TypeAlias = "NativeKnown | NativeUnknown"
 
 IntoDataFrame: TypeAlias = NativeDataFrame
 """Anything which can be converted to a Narwhals DataFrame.
@@ -340,13 +334,21 @@ Examples:
 IntoFrameT = TypeVar("IntoFrameT", bound=IntoFrame)
 """TypeVar bound to object convertible to Narwhals DataFrame or Narwhals LazyFrame.
 
+Warning:
+    Prefer `IntoDataFrameT | IntoLazyFrameT` over `IntoFrameT`. As `IntoFrameT` is
+    bound to a union of eager and lazy native objects, it can lead to overlapping
+    `@overload`s and cause type checkers to report ambiguous or inconsistent
+    overloads on functions which use it.
+
 Use this if your function accepts an object which is convertible to `nw.DataFrame`
 or `nw.LazyFrame` and returns an object of the same type.
 
 Examples:
     >>> import narwhals as nw
-    >>> from narwhals.typing import IntoFrameT
-    >>> def agnostic_func(df_native: IntoFrameT) -> IntoFrameT:
+    >>> from narwhals.typing import IntoDataFrameT, IntoLazyFrameT
+    >>> def agnostic_func(
+    ...     df_native: IntoDataFrameT | IntoLazyFrameT,
+    ... ) -> IntoDataFrameT | IntoLazyFrameT:
     ...     df = nw.from_native(df_native)
     ...     return df.with_columns(c=nw.col("a") + 1).to_native()
 """
@@ -407,8 +409,8 @@ def is_native_pandas(obj: Any) -> TypeIs[NativePandas]:
     return (
         (pd := get_pandas()) is not None and isinstance(obj, (pd.DataFrame, pd.Series))
     ) or any(
-        (mod := sys.modules.get(module_name, None)) is not None
-        and isinstance(obj, (mod.pandas.DataFrame, mod.pandas.Series))
+        (mod := _get_imported_module(module_name)) is not None
+        and isinstance(obj, (mod.DataFrame, mod.Series))
         for module_name in IMPORT_HOOKS
     )
 
