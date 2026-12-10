@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from datetime import date, datetime, time, timedelta, timezone
+import re
+from datetime import UTC, date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -263,6 +264,20 @@ def test_cast_raises_for_unknown_dtype(
         df.select(nw.col("a").cast(Banana))  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize("dtype", [nw.List, nw.Array, nw.Struct, nw.Map])
+def test_cast_uninstantiated_nested_dtype(
+    constructor_eager: ConstructorEager, dtype: type[nw.dtypes.NestedType]
+) -> None:
+    df = nw.from_native(constructor_eager({"a": [1]}), eager_only=True)
+    msg = f"'nw.{dtype.__name__}' is not valid in this context."
+    with pytest.raises(TypeError, match=re.escape(msg)):
+        df.select(nw.col("a").cast(dtype))  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match=re.escape(msg)):
+        df["a"].cast(dtype)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match=re.escape(msg)):
+        df.cast({"a": dtype})  # type: ignore[dict-item]
+
+
 def test_cast_datetime_tz_aware(
     constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:
@@ -278,10 +293,7 @@ def test_cast_datetime_tz_aware(
         pytest.skip()
 
     data = {
-        "date": [
-            datetime(2024, 1, 1, tzinfo=timezone.utc) + timedelta(days=i)
-            for i in range(3)
-        ]
+        "date": [datetime(2024, 1, 1, tzinfo=UTC) + timedelta(days=i) for i in range(3)]
     }
     expected = {
         "date": ["2024-01-01 01:00:00", "2024-01-02 01:00:00", "2024-01-03 01:00:00"]
@@ -297,20 +309,17 @@ def test_cast_datetime_tz_aware(
 def test_cast_datetime_utc(
     constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:
-    if (
-        "dask" in str(constructor)
+    if "dask" in str(constructor) or (
         # https://github.com/eakmanrq/sqlframe/issues/406
-        or "sqlframe" in str(constructor)
+        "sqlframe" in str(constructor)
+        and nw.Implementation.SQLFRAME._backend_version() < (4, 7)
     ):
         request.applymarker(pytest.mark.xfail)
     if is_pyarrow_windows_no_tzdata(constructor):
         pytest.skip()
 
     data = {
-        "date": [
-            datetime(2024, 1, 1, tzinfo=timezone.utc) + timedelta(days=i)
-            for i in range(3)
-        ]
+        "date": [datetime(2024, 1, 1, tzinfo=UTC) + timedelta(days=i) for i in range(3)]
     }
     expected = {
         "date": ["2024-01-01 00:00:00", "2024-01-02 00:00:00", "2024-01-03 00:00:00"]
@@ -430,11 +439,14 @@ def test_cast_typing_invalid() -> None:
     with pytest.raises(TypeError):
         df.select(a.cast(nw.Struct))  # type: ignore[arg-type]
 
-    with pytest.raises(AttributeError):
+    with pytest.raises(TypeError):
         df.select(a.cast(nw.List))  # type: ignore[arg-type]
 
-    with pytest.raises(AttributeError):
+    with pytest.raises(TypeError):
         df.select(a.cast(nw.Array))  # type: ignore[arg-type]
+
+    with pytest.raises(TypeError):
+        df.select(a.cast(nw.Map))  # type: ignore[arg-type]
 
     with pytest.raises(ValueError):  # noqa: PT011
         df.select(a.cast(nw.Enum))  # type: ignore[arg-type]
@@ -486,3 +498,22 @@ def test_cast_object_pandas() -> None:
     assert result[0] == "2"
     # Before pandas 3, `astype(str)` rendered this as the string `"None"`.
     assert result.is_null().to_list() == [False, False, True]
+
+
+@pytest.mark.parametrize("category", ["it's", "x\\y"])
+def test_cast_enum_special_characters(
+    constructor: Constructor, request: pytest.FixtureRequest, category: str
+) -> None:
+    if any(
+        backend in str(constructor)
+        for backend in ("pyarrow_table", "sqlframe", "pyspark", "ibis")
+    ):
+        reason = "These backends do not support the Enum dtype yet"
+        exceptions = (NotImplementedError, UnsupportedDTypeError)
+        request.applymarker(pytest.mark.xfail(reason=reason, raises=exceptions))
+    # Already sorted, as Modin sorts Enum categories.
+    categories = [category, "z"]
+    df = nw.from_native(constructor({"a": categories}))
+    result = df.select(nw.col("a").cast(nw.Enum(categories)))
+    assert result.collect_schema() == {"a": nw.Enum(categories)}
+    assert_equal_data(result, {"a": categories})

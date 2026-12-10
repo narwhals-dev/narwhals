@@ -94,11 +94,7 @@ class PandasLikeSeriesDateTimeNamespace(
         # Pandas is 0-6 while Polars is 1-7
         impl = self.compliant._implementation
         native = self.native
-        result = (
-            native.dt.day_of_week
-            if impl.is_pandas() and impl._backend_version() >= (1, 5)
-            else native.dt.weekday
-        )
+        result = native.dt.day_of_week if impl.is_pandas() else native.dt.weekday
         return self.with_native(result) + 1
 
     def _is_pyarrow(self) -> bool:
@@ -161,12 +157,12 @@ class PandasLikeSeriesDateTimeNamespace(
 
     def to_string(self, format: str) -> PandasLikeSeries:
         # Polars' parser treats `'%.f'` as pandas does `'.%f'`
-        # PyArrow interprets `'%S'` as "seconds, plus fractional seconds"
-        # and doesn't support `%f`
-        if not self._is_pyarrow():
-            format = format.replace("%S%.f", "%S.%f")
-        else:
+        if self._is_pyarrow() and self.backend_version < (3, 2):  # pragma: no cover
+            # PyArrow interprets `'%S'` as "seconds, plus fractional seconds"
+            # and doesn't support `%f`, until pandas 3.2 (pandas-dev/pandas#55001)
             format = format.replace("%S.%f", "%S").replace("%S%.f", "%S")
+        else:
+            format = format.replace("%S%.f", "%S.%f")
         return self.with_native(self.native.dt.strftime(format))
 
     def replace_time_zone(self, time_zone: str | None) -> PandasLikeSeries:
@@ -231,11 +227,23 @@ class PandasLikeSeriesDateTimeNamespace(
                     np_unit = "M"
                 else:
                     np_unit = "Y"
-                arr = native.values  # noqa: PD011
-                arr_dtype = arr.dtype
+                # NOTE: `.values` holds UTC instants, so truncate the local wall time.
+                pdx = self.compliant.__native_namespace__()
+                dtype = native.dtype
+                time_zone = dtype.tz if isinstance(dtype, pdx.DatetimeTZDtype) else None
+                naive = native.dt.tz_localize(None) if time_zone is not None else native
+                arr = naive.values  # noqa: PD011
                 result_arr = arr.astype(f"datetime64[{multiple}{np_unit}]").astype(
-                    arr_dtype
+                    arr.dtype
                 )
+                result_native = type(native)(
+                    result_arr, index=native.index, name=native.name
+                )
+                if time_zone is not None:
+                    result_native = result_native.dt.tz_localize(
+                        time_zone, nonexistent="shift_forward"
+                    )
+                return self.with_native(result_native)
             result_native = type(native)(
                 result_arr, dtype=native.dtype, index=native.index, name=native.name
             )

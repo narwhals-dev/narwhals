@@ -4,8 +4,10 @@ import pytest
 from packaging.version import Version as PkgVersion
 
 import narwhals as nw
+from narwhals._utils import _is_eager_namespace
 from narwhals.exceptions import ColumnNotFoundError, ShapeError
 from tests.utils import (
+    PANDAS_VERSION,
     PYARROW_VERSION,
     Constructor,
     ConstructorEager,
@@ -113,3 +115,37 @@ def test_with_columns_missing_column(
 
     with pytest.raises(ColumnNotFoundError, match=msg):
         maybe_collect(df.with_columns(d=nw.col("c") + 1))
+
+
+def test_with_columns_numpy_array(constructor: Constructor) -> None:
+    pytest.importorskip("numpy")
+    import numpy as np
+
+    df = nw.from_native(constructor({"a": [1, 2, 3]}))
+    arr = np.array([4, 5, 6])
+    # Eager backends, Polars lazy frames, and lazy frames of plugins with an eager
+    # namespace can build a Series.
+    namespace = df._compliant_frame.__narwhals_namespace__()
+    if (
+        df.implementation.is_polars()
+        or isinstance(df, nw.DataFrame)
+        or _is_eager_namespace(namespace)
+    ):
+        assert_equal_data(df.with_columns(b=arr), {"a": [1, 2, 3], "b": [4, 5, 6]})
+    else:
+        with pytest.raises(ValueError, match="lazy-only, but `new_series`"):
+            df.with_columns(b=arr)
+
+
+@pytest.mark.skipif(
+    PANDAS_VERSION < PkgVersion("2"), reason="pandas<2 copies in `Series.rename`"
+)
+def test_with_columns_numpy_array_pandas_no_copy() -> None:
+    pytest.importorskip("pandas")
+    import numpy as np
+    import pandas as pd
+
+    df = nw.from_native(pd.DataFrame({"a": [1, 2, 3]}), eager_only=True)
+    arr = np.array([4, 5, 6])
+    result = df.with_columns(b=arr)
+    assert np.shares_memory(result["b"].to_numpy(), arr)

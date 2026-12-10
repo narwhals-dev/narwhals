@@ -189,6 +189,40 @@ def test_first_expr_over_order_by_partition_by(
     assert_equal_data(result, expected)
 
 
+@pytest.mark.parametrize(
+    ("groups", "expected_first", "expected_last"),
+    [
+        (["x", "y", "x", "z", "y", "x"], [1, 0, 1, -7, 0, 1], [3, 5, 3, -7, 5, 3]),
+        (["x", None, "x", "z", None, "x"], [1, 0, 1, -7, 0, 1], [3, 5, 3, -7, 5, 3]),
+    ],
+)
+def test_first_last_over_partition_by_order_by_preserves_row_order(
+    constructor_eager: ConstructorEager,
+    groups: list[str | None],
+    expected_first: list[int],
+    expected_last: list[int],
+) -> None:
+    if "polars" in str(constructor_eager) and POLARS_VERSION < PkgVersion("1.10"):
+        pytest.skip()
+    if "pyarrow_table" in str(constructor_eager) and PYARROW_VERSION < PkgVersion("14"):
+        pytest.skip()
+
+    df = nw.from_native(
+        constructor_eager({"g": groups, "i": [3, 5, 1, -7, 0, 3]}), eager_only=True
+    )
+    result = df.with_columns(
+        first=nw.col("i").first().over("g", order_by="i"),
+        last=nw.col("i").last().over("g", order_by="i"),
+    )
+    expected = {
+        "g": groups,
+        "i": [3, 5, 1, -7, 0, 3],
+        "first": expected_first,
+        "last": expected_last,
+    }
+    assert_equal_data(result, expected)
+
+
 def test_first_expr_in_group_by(
     constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:
@@ -206,13 +240,14 @@ def test_first_expr_in_group_by(
         "c": [9, None, 10, 8],
         "idx": [9, None, None, 7],
         "idx2": [9, 8, 7, 7],
+        "idx_unique": [9, None, 8, 7],
     }
     df = nw.from_native(constructor(data))
     result = (
         df.group_by("grp")
         .agg(
-            nw.col("a", "b", "c").first(order_by="idx").name.suffix("_first"),
-            nw.col("a", "b", "c").last(order_by="idx").name.suffix("_last"),
+            nw.col("a", "b", "c").first(order_by="idx_unique").name.suffix("_first"),
+            nw.col("a", "b", "c").last(order_by="idx_unique").name.suffix("_last"),
         )
         .sort("grp")
     )

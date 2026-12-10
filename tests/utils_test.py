@@ -35,10 +35,10 @@ import pandas as pd
 from pandas.testing import assert_frame_equal, assert_index_equal, assert_series_equal
 
 if TYPE_CHECKING:
+    import builtins
     from collections.abc import Callable, Iterable, Iterator
     from types import ModuleType
-
-    from typing_extensions import Self
+    from typing import Self
 
     from narwhals._compliant.typing import Accessor
     from narwhals._utils import _SupportsVersion
@@ -125,6 +125,8 @@ def test_maybe_set_index_polars_column_names(
     ("narwhals_index", "pandas_index"),
     [
         (nw.from_native(pd.Series([1, 2, 0]), series_only=True), pd.Series([1, 2, 0])),
+        # A one-element list gives a flat index, as in `DataFrame.set_index`.
+        ([nw.from_native(pd.Series([1, 2, 0]), series_only=True)], pd.Series([1, 2, 0])),
         (
             [
                 nw.from_native(pd.Series([0, 1, 2]), series_only=True),
@@ -148,7 +150,7 @@ def test_maybe_set_index_pandas_direct_index(
         assert_series_equal(nw.to_native(result), native_df_or_series)
     else:
         assert isinstance(result, nw.DataFrame)
-        expected = native_df_or_series.set_index(pandas_index)
+        expected = native_df_or_series.set_axis(pandas_index, axis=0)
         assert_frame_equal(nw.to_native(result), expected)
 
 
@@ -353,7 +355,7 @@ def test_generate_temporary_column_name_pr_3118_example() -> None:
 
     df = nw.from_native(conn.table("df"))
     sql = df.unique("b", keep="any").select("a").to_native().sql_query()
-    assert "AS row_index_" in sql
+    assert re.search(r'AS "?row_index_', sql)
 
 
 @pytest.mark.parametrize(
@@ -431,7 +433,7 @@ def test_not_implemented() -> None:
         def __init__(self) -> None:
             self._implementation = nw.Implementation.POLARS
 
-        def alias(self, name: str) -> str:
+        def alias(self, name: builtins.str) -> builtins.str:
             return name
 
         unique = not_implemented()
@@ -575,12 +577,14 @@ def test_requires() -> None:
     class ProbablyCompliant:
         _implementation: Implementation = Implementation.POLARS
 
-        def __init__(self, native_obj: str, backend_version: tuple[int, ...]) -> None:
+        def __init__(
+            self, native_obj: builtins.str, backend_version: tuple[int, ...]
+        ) -> None:
             self._native_obj: str = native_obj
             self._backend_version: tuple[int, ...] = backend_version
 
         @property
-        def native(self) -> str:
+        def native(self) -> builtins.str:
             return self._native_obj
 
         @requires.backend_version((1, 0, 0))
@@ -588,11 +592,13 @@ def test_requires() -> None:
             return int(self.native)
 
         @requires.backend_version((2,), hint="Something helpful I suppose")
-        def concat(self, *strings: str, separator: str = "") -> str:
+        def concat(
+            self, *strings: builtins.str, separator: builtins.str = ""
+        ) -> builtins.str:
             return separator.join((self.native, *strings))
 
         @requires.backend_version((3, 0, 0))
-        def repeat(self, n: int) -> str:
+        def repeat(self, n: int) -> builtins.str:
             return self.native * n
 
         @property

@@ -8,10 +8,13 @@ import pyarrow.compute as pc
 from narwhals._arrow.series_cat import ArrowSeriesCatNamespace
 from narwhals._arrow.series_dt import ArrowSeriesDateTimeNamespace
 from narwhals._arrow.series_list import ArrowSeriesListNamespace
+from narwhals._arrow.series_map import ArrowSeriesMapNamespace
 from narwhals._arrow.series_str import ArrowSeriesStringNamespace
 from narwhals._arrow.series_struct import ArrowSeriesStructNamespace
 from narwhals._arrow.utils import (
+    BACKEND_VERSION,
     arange,
+    bin_interval_indices,
     cast_for_truediv,
     chunked_array,
     extract_native,
@@ -22,6 +25,7 @@ from narwhals._arrow.utils import (
     native_to_narwhals_dtype,
     nulls_like,
     pad_series,
+    repeat,
     sortable,
     zeros,
 )
@@ -30,21 +34,25 @@ from narwhals._typing_compat import assert_never
 from narwhals._utils import (
     NO_DEFAULT,
     Implementation,
+    bin_search_edges,
     generate_temporary_column_name,
     is_list_of,
     not_implemented,
+    qualified_type_name,
+    supports_arrow_c_array,
+    supports_arrow_c_stream,
 )
 from narwhals.dependencies import is_numpy_array_1d
-from narwhals.exceptions import InvalidOperationError, ShapeError
+from narwhals.exceptions import ComputeError, InvalidOperationError, ShapeError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Sequence
     from types import ModuleType
-    from typing import TypeAlias
+    from typing import Self, TypeAlias
 
     import pandas as pd
     import polars as pl
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals._arrow.dataframe import ArrowDataFrame
     from narwhals._arrow.namespace import ArrowNamespace
@@ -62,6 +70,7 @@ if TYPE_CHECKING:
         _BasicDataType,
     )
     from narwhals._compliant.series import HistData
+    from narwhals._translate import IntoArrowSeries
     from narwhals._typing import NoDefault
     from narwhals._utils import Version, _LimitedContext
     from narwhals.dtypes import DType
@@ -206,6 +215,28 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         )
 
     @classmethod
+    def from_arrow(cls, data: IntoArrowSeries, /, *, context: _LimitedContext) -> Self:
+        # NOTE: The stubs don't accept PyCapsule objects in `pa.array` and `pa.chunked_array`
+        array_from_capsule: Incomplete = pa.array
+        chunked_array_from_capsule: Incomplete = pa.chunked_array
+        if isinstance(data, (pa.Array, pa.ChunkedArray)):
+            native = chunked_array(data)
+        # Prefer the stream: it keeps chunks zero-copy, while `__arrow_c_array__`
+        # may combine them (e.g. `nw.Series` exposes both).
+        elif supports_arrow_c_stream(data) and BACKEND_VERSION >= (16,):
+            native = chunked_array_from_capsule(data)
+        elif supports_arrow_c_array(data) and BACKEND_VERSION >= (14,):
+            native = chunked_array(array_from_capsule(data))
+        elif supports_arrow_c_array(data) or supports_arrow_c_stream(data):
+            msg = f"'pyarrow>=14.0.0' (`__arrow_c_array__`) or 'pyarrow>=16.0.0' (`__arrow_c_stream__`) is required for `Series.from_arrow` for object of type {qualified_type_name(data)!r}."
+            raise ModuleNotFoundError(msg)
+        else:  # pragma: no cover
+            # Unreachable via the public API: `nw.Series.from_arrow` validates `data` first.
+            msg = f"`Series.from_arrow` is not supported for object of type {qualified_type_name(data)!r}."
+            raise TypeError(msg)
+        return cls.from_native(native, context=context)
+
+    @classmethod
     def _align_full_broadcast(cls, *series: Self) -> Sequence[Self]:
         lengths = [len(s) for s in series]
         target_length = max(
@@ -260,6 +291,12 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
 
     def __ror__(self, other: Any) -> Self:
         return self._with_binary_right(pc.or_kleene, other)
+
+    def __xor__(self, other: Any) -> Self:
+        return self._with_binary(pc.xor, other)
+
+    def __rxor__(self, other: Any) -> Self:
+        return self._with_binary_right(pc.xor, other)
 
     def __add__(self, other: Any) -> Self:
         return self._with_binary(pc.add, other)
@@ -476,10 +513,43 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         return self._with_native(self.native.slice(start, stop - start))
 
     def scatter(self, indices: Self, values: Self) -> Self:
-        mask = pc.is_in(arange(start=0, end=len(self), step=1), indices.native)
-        sorted_indices = pc.sort_indices(indices.native)
-        replacements = values.native.take(sorted_indices).combine_chunks()
-        return self._with_native(pc.replace_with_mask(self.native, mask, replacements))
+        n_values, n_indices = len(values), len(indices)
+        if n_values not in {1, n_indices}:
+            msg = f"Expected object of length {n_indices}, got length: {n_values}"
+            raise ShapeError(msg)
+        values_native = (
+            values.native.cast(self._type)
+            if values.native.type != self._type
+            else values.native
+        )
+        if indices.native.null_count:
+            msg = "Index values should not be null"
+            raise ComputeError(msg)
+        n = len(self)
+        indices_native = pc.if_else(
+            pc.less(indices.native, lit(0)),
+            pc.add(indices.native, lit(n)),
+            indices.native,
+        )
+        min_max = pc.min_max(indices_native)
+        if min_max["min"].as_py() < 0 or min_max["max"].as_py() >= n:
+            msg = f"Scatter indices are out of bounds for Series of length {n}."
+            raise IndexError(msg)
+        # `replace_with_mask` fills masked slots in ascending order, so sort (stably)
+        # by index and keep only the last occurrence of each, matching Polars.
+        order = pc.sort_indices(indices_native)
+        sorted_indices = indices_native.take(order)
+        next_indices = pa.concat_arrays(
+            [*sorted_indices[1:].chunks, pa.nulls(1, sorted_indices.type)]
+        )
+        keep = pc.not_equal(sorted_indices, next_indices).fill_null(True)
+        if n_values == n_indices:
+            replacements = values_native.take(order).filter(keep).combine_chunks()
+        else:
+            replacements = repeat(values_native[0], pc.sum(keep).as_py())
+        return self._with_native(
+            _replace_sorted(self.native, indices_native, replacements)
+        )
 
     def to_list(self) -> list[Any]:
         return self.native.to_pylist()
@@ -748,10 +818,14 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         if not isinstance(descending, bool):
             msg = f"argument 'descending' should be boolean, found {type(descending)}"
             raise TypeError(msg)
+        # `min_count=0`: a series with less than two values has nothing to compare, and
+        # is sorted, but `pc.all` would return null.
         if descending:
-            result = pc.all(pc.greater_equal(self.native[:-1], self.native[1:]))
+            result = pc.all(
+                pc.greater_equal(self.native[:-1], self.native[1:]), min_count=0
+            )
         else:
-            result = pc.all(pc.less_equal(self.native[:-1], self.native[1:]))
+            result = pc.all(pc.less_equal(self.native[:-1], self.native[1:]), min_count=0)
         return maybe_extract_py_scalar(result, return_py_scalar=True)
 
     def unique(self, *, maintain_order: bool = True) -> Self:
@@ -841,6 +915,16 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
             validate_column_names=True,
         ).simple_select(*output_order)
 
+    def approx_quantile(
+        self, quantile: float, *, _return_py_scalar: bool = True
+    ) -> float:
+        native = self.native
+        if pa.types.is_null(native.type):
+            native = native.cast(pa.float64())
+        return maybe_extract_py_scalar(
+            pc.tdigest(native, q=quantile)[0], _return_py_scalar
+        )
+
     def quantile(
         self,
         quantile: float,
@@ -900,21 +984,28 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         dtypes = self._version.dtypes
         return (~self.is_null()).cast(dtypes.UInt32()).cum_sum(reverse=reverse)
 
-    def cum_min(self, *, reverse: bool) -> Self:
-        result = (
-            pc.cumulative_min(self.native, skip_nulls=True)
-            if not reverse
-            else pc.cumulative_min(self.native[::-1], skip_nulls=True)[::-1]
+    def _cum_min_max(
+        self, func: Callable[..., ChunkedArrayAny], inf: float, *, reverse: bool
+    ) -> Self:
+        native = self.native
+        # PyArrow<26 seeds float accumulators with finite values instead of `±inf`:
+        # https://github.com/apache/arrow/issues/51194
+        start = (
+            pa.scalar(inf, native.type)
+            if BACKEND_VERSION < (26,) and pa.types.is_floating(native.type)
+            else None
         )
-        return self._with_native(result)
+        if reverse:
+            return self._with_native(
+                func(native[::-1], start=start, skip_nulls=True)[::-1]
+            )
+        return self._with_native(func(native, start=start, skip_nulls=True))
+
+    def cum_min(self, *, reverse: bool) -> Self:
+        return self._cum_min_max(pc.cumulative_min, float("inf"), reverse=reverse)
 
     def cum_max(self, *, reverse: bool) -> Self:
-        result = (
-            pc.cumulative_max(self.native, skip_nulls=True)
-            if not reverse
-            else pc.cumulative_max(self.native[::-1], skip_nulls=True)[::-1]
-        )
-        return self._with_native(result)
+        return self._cum_min_max(pc.cumulative_max, float("-inf"), reverse=reverse)
 
     def cum_prod(self, *, reverse: bool) -> Self:
         result = (
@@ -1031,29 +1122,56 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         )
 
     def rank(self, method: RankMethod, *, descending: bool) -> Self:
-        if method == "average":
-            msg = (
-                "`rank` with `method='average' is not supported for pyarrow backend. "
-                "The available methods are {'min', 'max', 'dense', 'ordinal'}."
-            )
-            raise ValueError(msg)
-
         sort_keys: Order = "descending" if descending else "ascending"
-        tiebreaker: TieBreaker = "first" if method == "ordinal" else method
 
         native_series: ArrayOrChunkedArray
         sortable_series = sortable(self.native)
-        if self._backend_version < (14, 0, 0):  # pragma: no cover
+        # `pc.rank` on zero chunks raises on pyarrow<20, and segfaults with `max` on <26
+        if self._backend_version < (14, 0, 0) or not sortable_series.num_chunks:
             native_series = sortable_series.combine_chunks()
         else:
             native_series = sortable_series
 
         null_mask = pc.is_null(native_series)
 
-        rank = pc.rank(native_series, sort_keys=sort_keys, tiebreaker=tiebreaker)
+        if method == "average":
+            # Arrow arrays only support `+` and `/` from pyarrow 24
+            rank_min = pc.rank(native_series, sort_keys=sort_keys, tiebreaker="min")
+            rank_max = pc.rank(native_series, sort_keys=sort_keys, tiebreaker="max")
+            rank = pc.divide(pc.add(rank_min, rank_max), 2.0)
+        else:
+            tiebreaker: TieBreaker = "first" if method == "ordinal" else method
+            rank = pc.rank(native_series, sort_keys=sort_keys, tiebreaker=tiebreaker)
 
         result = pc.if_else(null_mask, lit(None, rank.type), rank)
         return self._with_native(result)
+
+    def bin_intervals(
+        self,
+        intervals: Sequence[float],
+        *,
+        labels: Sequence[str] | Literal[False],
+        right_closed: bool,
+    ) -> Self:
+        search = bin_search_edges(
+            self.dtype, self._version, intervals, right_closed=right_closed
+        )
+        values = self.native.cast(narwhals_to_native_dtype(search.dtype, self._version))
+        edges = pa.array(search.edges, type=values.type)
+        result = bin_interval_indices(
+            values, edges, offset=search.offset, right_closed=right_closed
+        )
+        if labels is not False:
+            dictionary = pa.array(labels, pa.string())
+            index_type = pa.int64()
+            result = chunked_array(
+                [
+                    pa.DictionaryArray.from_arrays(chunk.cast(index_type), dictionary)
+                    for chunk in chunked_array(result).chunks
+                ],
+                pa.dictionary(index_type, dictionary.type),
+            )
+        return self._with_native(result, preserve_broadcast=True)
 
     def hist_from_bins(
         self, bins: list[float], *, include_breakpoint: bool
@@ -1131,6 +1249,13 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         return ArrowSeriesListNamespace(self)
 
     @property
+    def map(self) -> ArrowSeriesMapNamespace:
+        if not pa.types.is_map(self.native.type):
+            msg = "Series must be of PyArrow Map type to support map namespace."
+            raise TypeError(msg)
+        return ArrowSeriesMapNamespace(self)
+
+    @property
     def struct(self) -> ArrowSeriesStructNamespace:
         return ArrowSeriesStructNamespace(self)
 
@@ -1201,7 +1326,7 @@ class _ArrowHist(
             is_between_bins = pc.and_(
                 pc.greater_equal(ser, lit(bins[0])), pc.less_equal(ser, lit(bins[1]))
             )
-            count = pc.sum(is_between_bins.cast(pa.uint8()))
+            count = pc.sum(is_between_bins.cast(pa.uint8())).cast(pa.int64())
             if self._breakpoint:
                 return {"breakpoint": [bins[-1]], "count": [count]}
             return {"count": [count]}
@@ -1222,3 +1347,22 @@ class _ArrowHist(
         if self._breakpoint:
             return {"breakpoint": bins[1:], "count": counts}
         return {"count": counts}
+
+
+def _replace_sorted(
+    native: ChunkedArrayAny, indices: ChunkedArrayAny, replacements: ArrayAny
+) -> ChunkedArrayAny:
+    """Replace `native` at unique, non-negative `indices` (`replacements` sorted by index)."""
+    n = len(native)
+    positions = arange(start=0, end=n, step=1)
+    mask = pc.is_in(positions, indices)
+    try:
+        return pc.replace_with_mask(native, mask, replacements)
+    except pa.ArrowNotImplementedError:
+        # No `replace_with_mask` kernel for dictionary, duration and nested types:
+        # append the replacements and `take` each masked slot's replacement from the
+        # tail instead.
+        offsets = pc.add(pc.cumulative_sum(mask.cast(pa.int64())), lit(n - 1))
+        return pa.chunked_array([*native.chunks, replacements], type=native.type).take(
+            pc.if_else(mask, offsets, positions)
+        )

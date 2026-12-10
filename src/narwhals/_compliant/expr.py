@@ -2,13 +2,13 @@ from __future__ import annotations
 
 from functools import partial
 from itertools import islice
-from operator import methodcaller
 from typing import TYPE_CHECKING, Any, Generic, Literal, Protocol
 
 from narwhals._compliant.any_namespace import (
     CatNamespace,
     DateTimeNamespace,
     ListNamespace,
+    MapNamespace,
     NameNamespace,
     StringNamespace,
     StructNamespace,
@@ -27,19 +27,15 @@ from narwhals._compliant.typing import (
     LazyExprT,
     NativeExprT,
 )
-from narwhals._utils import (
-    _resolve_sample_size,
-    _StoresCompliant,
-    not_implemented,
-    qualified_type_name,
-)
+from narwhals._utils import _resolve_sample_size, not_implemented, qualified_type_name
 from narwhals.dependencies import is_numpy_array, is_numpy_scalar
 from narwhals.exceptions import MultiOutputExpressionError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
+    from typing import Self
 
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals._compliant.namespace import CompliantNamespace, EagerNamespace
     from narwhals._compliant.series import CompliantSeries
@@ -154,6 +150,7 @@ class CompliantExpr(
     def null_count(self) -> Self: ...
     def len(self) -> Self: ...
     def over(self, partition_by: Sequence[str], order_by: Sequence[str]) -> Self: ...
+    def approx_quantile(self, quantile: float) -> Self: ...
     def quantile(
         self, quantile: float, interpolation: RollingInterpolationMethod
     ) -> Self: ...
@@ -373,11 +370,13 @@ class EagerExpr(
             else value
             for name, value in kwargs.items()
         }
-        method = methodcaller(
-            method_name,
-            **self._reuse_series_extra_kwargs(returns_scalar=returns_scalar),
-            **kwargs,
-        )
+        kwargs |= self._reuse_series_extra_kwargs(returns_scalar=returns_scalar)
+
+        # NOTE: Not `operator.methodcaller`: the GC freeing one from a reference cycle (e.g. this
+        # frame, in an exception's traceback) crashes Pyodide without cpython#156762's fix.
+        def method(series: EagerSeriesT) -> Any:
+            return getattr(series, method_name)(**kwargs)
+
         out: Sequence[EagerSeriesT] = [
             series._from_scalar(method(series)) if returns_scalar else method(series)
             for series in self(df)
@@ -395,7 +394,7 @@ class EagerExpr(
 
     def _reuse_series_namespace(
         self,
-        series_namespace: Literal["cat", "dt", "list", "name", "str", "struct"],
+        series_namespace: Literal["cat", "dt", "list", "map", "name", "str", "struct"],
         method_name: str,
         **expressifiable_args: Any,
     ) -> Self:
@@ -481,6 +480,9 @@ class EagerExpr(
 
     def __or__(self, other: Self) -> Self:
         return self._with_binary("__or__", other)
+
+    def __xor__(self, other: Self) -> Self:
+        return self._with_binary("__xor__", other)
 
     def __add__(self, other: Self) -> Self:
         return self._with_binary("__add__", other)
@@ -575,6 +577,17 @@ class EagerExpr(
         return self._reuse_series("arg_max", returns_scalar=True)
 
     # Other
+
+    def bin_intervals(
+        self,
+        intervals: Sequence[float],
+        *,
+        labels: Sequence[str] | Literal[False],
+        right_closed: bool,
+    ) -> Self:
+        return self._reuse_series(
+            "bin_intervals", intervals=intervals, labels=labels, right_closed=right_closed
+        )
 
     def clip(self, lower_bound: Self, upper_bound: Self) -> Self:
         return self._reuse_series(
@@ -698,6 +711,11 @@ class EagerExpr(
 
     def is_last_distinct(self) -> Self:
         return self._reuse_series("is_last_distinct")
+
+    def approx_quantile(self, quantile: float) -> Self:
+        return self._reuse_series(
+            "approx_quantile", returns_scalar=True, quantile=quantile
+        )
 
     def quantile(
         self, quantile: float, interpolation: RollingInterpolationMethod
@@ -908,6 +926,10 @@ class EagerExpr(
         return EagerExprListNamespace(self)
 
     @property
+    def map(self) -> EagerExprMapNamespace[Self]:
+        return EagerExprMapNamespace(self)
+
+    @property
     def name(self) -> EagerExprNameNamespace[Self]:
         return EagerExprNameNamespace(self)
 
@@ -943,24 +965,22 @@ class LazyExpr(  # type: ignore[misc]
     cat: not_implemented = not_implemented()  # type: ignore[assignment]
 
 
-class _ExprNamespace(  # type: ignore[misc]
-    _StoresCompliant[CompliantExprT_co], Protocol[CompliantExprT_co]
-):
-    _compliant_expr: CompliantExprT_co
-
-    @property
-    def compliant(self) -> CompliantExprT_co:
-        return self._compliant_expr
-
-
-class EagerExprNamespace(_ExprNamespace[EagerExprT], Generic[EagerExprT]):
+class EagerExprNamespace(Generic[EagerExprT]):
     def __init__(self, expr: EagerExprT, /) -> None:
         self._compliant_expr = expr
 
+    @property
+    def compliant(self) -> EagerExprT:
+        return self._compliant_expr
 
-class LazyExprNamespace(_ExprNamespace[LazyExprT], Generic[LazyExprT]):
+
+class LazyExprNamespace(Generic[LazyExprT]):
     def __init__(self, expr: LazyExprT, /) -> None:
         self._compliant_expr = expr
+
+    @property
+    def compliant(self) -> LazyExprT:
+        return self._compliant_expr
 
 
 class EagerExprCatNamespace(
@@ -1087,10 +1107,8 @@ class EagerExprListNamespace(
         )
 
 
-class CompliantExprNameNamespace(  # type: ignore[misc]
-    _ExprNamespace[CompliantExprT_co],
-    NameNamespace[CompliantExprT_co],
-    Protocol[CompliantExprT_co],
+class CompliantExprNameNamespace(
+    NameNamespace[CompliantExprT_co], Protocol[CompliantExprT_co]
 ):
     def keep(self) -> CompliantExprT_co:
         return self._from_callable(None)
@@ -1225,6 +1243,13 @@ class EagerExprStringNamespace(
         return self.compliant._reuse_series_namespace(
             "str", "pad_end", length=length, fill_char=fill_char
         )
+
+
+class EagerExprMapNamespace(
+    EagerExprNamespace[EagerExprT], MapNamespace[EagerExprT], Generic[EagerExprT]
+):
+    def get(self, key: NonNestedLiteral) -> EagerExprT:
+        return self.compliant._reuse_series_namespace("map", "get", key=key)
 
 
 class EagerExprStructNamespace(

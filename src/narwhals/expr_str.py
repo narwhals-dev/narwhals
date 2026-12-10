@@ -397,10 +397,11 @@ class ExprStringNamespace(Generic[ExprT]):
         r"""Take the last n elements of each string.
 
         Arguments:
-            n: Number of elements to take. Negative indexing is **not** supported.
+            n: Number of elements to take. A negative `n` takes all but the first
+                `abs(n)` characters, so `n=-3` drops the first three.
 
         Notes:
-            If the length of the string has fewer than `n` characters, the full string is returned.
+            If the string has fewer than `n` characters, the full string is returned.
 
         Examples:
             >>> import pyarrow as pa
@@ -416,7 +417,9 @@ class ExprStringNamespace(Generic[ExprT]):
             lyrics_tail: [["taata","atata","kkyun"]]
         """
         return self._expr._append_node(
-            ExprNode(ExprKind.ELEMENTWISE, "str.slice", offset=-n, length=None)
+            ExprNode(
+                ExprKind.ELEMENTWISE, "str.slice", offset=-n, length=0 if n == 0 else None
+            )
         )
 
     def to_datetime(self, format: str | None = None) -> ExprT:

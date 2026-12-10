@@ -2,11 +2,13 @@ from __future__ import annotations
 
 # Using pyright's assert type instead
 # mypy: disable-error-code="assert-type"
+from types import ModuleType
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
 import narwhals as nw
+from narwhals._utils import _MODULE_NAME_TO_IMPLEMENTATION
 
 if TYPE_CHECKING:
     from narwhals._typing import (
@@ -70,7 +72,31 @@ def test_implementation_polars() -> None:
     ],
 )
 def test_implementation_new(member: str, value: str) -> None:
-    assert nw.Implementation(value) is getattr(nw.Implementation, member)
+    expected = getattr(nw.Implementation, member)
+    assert nw.Implementation(value) is expected
+    assert nw.Implementation.from_string(value) is expected
+
+
+@pytest.mark.parametrize(
+    "backend_name", ["", "pizzlies", "no-such-backend", "PANDAS", "polars "]
+)
+def test_implementation_from_string_unknown(backend_name: str) -> None:
+    assert nw.Implementation.from_string(backend_name) is nw.Implementation.UNKNOWN
+
+
+def test_implementation_from_native_namespace_identity() -> None:
+    pytest.importorskip("pandas")
+    import pandas as pd
+
+    assert nw.Implementation.from_native_namespace(pd) is nw.Implementation.PANDAS
+    imposter = ModuleType("pandas")
+    assert nw.Implementation.from_native_namespace(imposter) is nw.Implementation.UNKNOWN
+
+
+def test_implementation_module_names_exhaustive() -> None:
+    assert set(_MODULE_NAME_TO_IMPLEMENTATION.values()) == set(nw.Implementation) - {
+        nw.Implementation.UNKNOWN
+    }
 
 
 _TYPING_ONLY_TESTS = "_"
@@ -109,6 +135,8 @@ We still need to use [`assert_type`] to verify which `Implementation`(s) were re
 [`assert_type`]: https://typing-extensions.readthedocs.io/en/latest/#typing_extensions.assert_type
 """
 if TYPE_CHECKING:
+    from typing import assert_type
+
     import dask.dataframe as dd
     import duckdb
     import ibis
@@ -116,7 +144,6 @@ if TYPE_CHECKING:
     import polars as pl
     import pyarrow as pa
     from sqlframe.base.dataframe import BaseDataFrame
-    from typing_extensions import assert_type
 
     import tests._modin_stub as mpd
 
