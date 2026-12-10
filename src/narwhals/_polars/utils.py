@@ -424,14 +424,14 @@ class PolarsListNamespace(PolarsAnyNamespace[CompliantT, NativeT_co]):
     sum: Method[CompliantT]
 
 
-class PolarsMapNamespace(PolarsAnyNamespace[CompliantT_co, NativeT_co]):
+class PolarsMapNamespace(PolarsAnyNamespace[CompliantT, NativeT_co]):
     _accessor: ClassVar[Accessor] = "map"
 
-    get: Method[CompliantT_co]
-    len: Method[CompliantT_co]
+    get: Method[CompliantT]
+    len: Method[CompliantT]
 
     def __getattr__(self, attr: str) -> Callable[..., Any]:
-        if not HAS_MAP:  # pragma: no cover - Map is unavailable before Polars 2.0.
+        if not HAS_MAP:  # pragma: no cover
             msg = f"`Map` dtype is only supported for 'polars>=2.0', found version {BACKEND_VERSION}."
             raise NotImplementedError(msg)
         return super().__getattr__(attr)
