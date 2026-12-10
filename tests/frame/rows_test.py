@@ -106,8 +106,8 @@ def test_rows_with_nulls_unnamed(
     constructor_eager: ConstructorEager, request: pytest.FixtureRequest
 ) -> None:
     if "cudf" in str(constructor_eager):
-        # cudf intentionally doesn't support itertuples / iter_rows
-        request.applymarker(pytest.mark.xfail)
+        reason = "cuDF doesn't support iter_rows"
+        request.applymarker(pytest.mark.xfail(reason=reason))
     df = nw.from_native(constructor_eager(data_na), eager_only=True)
     result = list(df.iter_rows(named=False))
     expected = [(None, 4, 7.0), (3, 4, None), (2, 6, 9.0)]
@@ -126,8 +126,8 @@ def test_rows_with_nulls_named(
     constructor_eager: ConstructorEager, request: pytest.FixtureRequest
 ) -> None:
     if "cudf" in str(constructor_eager):
-        # cudf intentionally doesn't support itertuples / iter_rows
-        request.applymarker(pytest.mark.xfail)
+        reason = "cuDF doesn't support iter_rows"
+        request.applymarker(pytest.mark.xfail(reason=reason))
     df = nw.from_native(constructor_eager(data_na), eager_only=True)
     result = list(df.iter_rows(named=True))
     expected: list[dict[str, Any]] = [
@@ -146,21 +146,29 @@ def test_rows_with_nulls_named(
                 assert value_in_result == value
 
 
+def rows_per_api(df: nw.DataFrame[Any]) -> list[list[tuple[Any, ...]]]:
+    return [
+        df.rows(named=False),
+        list(df.iter_rows(named=False)),
+        [tuple(row.values()) for row in df.rows(named=True)],
+        [tuple(row.values()) for row in df.iter_rows(named=True)],
+        [df.row(i) for i in range(len(df))],
+    ]
+
+
+@pytest.mark.filterwarnings(
+    "ignore:.*all arguments of to_dict except for the argument:FutureWarning"
+)
 def test_rows_python_scalars(
     constructor_eager: ConstructorEager, request: pytest.FixtureRequest
 ) -> None:
     # https://github.com/narwhals-dev/narwhals/issues/4091
     if "cudf" in str(constructor_eager):
-        # cudf intentionally doesn't support itertuples / iter_rows
-        request.applymarker(pytest.mark.xfail)
+        reason = "cuDF doesn't support iter_rows"
+        request.applymarker(pytest.mark.xfail(reason=reason))
     df = nw.from_native(constructor_eager(data), eager_only=True)
-    unnamed = [*df.rows(named=False), *df.iter_rows(named=False)]
-    named = [*df.rows(named=True), *df.iter_rows(named=True)]
-    values = [
-        *(v for row in unnamed for v in row),
-        *(v for row in named for v in row.values()),
-    ]
-    assert {type(v) for v in values} == {int, float}
+    for rows in rows_per_api(df):
+        assert [tuple(type(v) for v in row) for row in rows] == [(int, int, float)] * 3
 
 
 def test_rows_pandas_nullable_dtypes() -> None:
@@ -173,12 +181,7 @@ def test_rows_pandas_nullable_dtypes() -> None:
         }
     )
     df = nw.from_native(native, eager_only=True)
-    for rows in (
-        df.rows(named=False),
-        list(df.iter_rows(named=False)),
-        [tuple(row.values()) for row in df.rows(named=True)],
-        [tuple(row.values()) for row in df.iter_rows(named=True)],
-    ):
+    for rows in rows_per_api(df):
         (a, b), (a_missing, b_missing) = rows
         assert type(a) is int
         assert type(b) is bool
@@ -186,20 +189,22 @@ def test_rows_pandas_nullable_dtypes() -> None:
         assert is_pd_na(b_missing)
 
 
+@pytest.mark.filterwarnings(
+    "ignore:.*all arguments of to_dict except for the argument:FutureWarning"
+)
 def test_rows_temporal(
     constructor_eager: ConstructorEager, request: pytest.FixtureRequest
 ) -> None:
     if "cudf" in str(constructor_eager):
-        # cudf intentionally doesn't support itertuples / iter_rows
-        request.applymarker(pytest.mark.xfail)
+        reason = "cuDF doesn't support iter_rows"
+        request.applymarker(pytest.mark.xfail(reason=reason))
     data: dict[str, list[Any]] = {
         "date": [datetime(2026, 1, 1)],
         "duration": [timedelta(days=1)],
     }
     df = nw.from_native(constructor_eager(data), eager_only=True)
-    unnamed = [*df.rows(named=False), *df.iter_rows(named=False)]
-    named = [*df.rows(named=True), *df.iter_rows(named=True)]
-    for date, duration in [*unnamed, *(tuple(row.values()) for row in named)]:
+    for rows in rows_per_api(df):
+        [(date, duration)] = rows
         assert isinstance(date, datetime)
         assert date == data["date"][0]
         assert isinstance(duration, timedelta)
