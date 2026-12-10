@@ -1277,6 +1277,9 @@ class DataFrame(BaseFrame[IntoDataFrameT]):
         Notes:
             cuDF doesn't support this method.
 
+            Missing values are not converted to `None`: pandas-like backends may
+            return `pd.NA`, `NaN` or `NaT`.
+
         Examples:
             >>> import pyarrow as pa
             >>> import narwhals as nw
@@ -1433,6 +1436,10 @@ class DataFrame(BaseFrame[IntoDataFrameT]):
                 in the same order as the frame columns. Setting named=True will
                 return rows of dictionaries instead.
 
+        Notes:
+            Missing values are not converted to `None`: pandas-like backends may
+            return `pd.NA`, `NaN` or `NaT`.
+
         Examples:
             >>> import pyarrow as pa
             >>> import narwhals as nw
@@ -1498,11 +1505,15 @@ class DataFrame(BaseFrame[IntoDataFrameT]):
                 in the same order as the frame columns. Setting named=True will
                 return rows of dictionaries instead.
             buffer_size: Determines the number of rows that are buffered
-                internally while iterating over the data.
+                internally while iterating over the data. Set to 0 to yield one
+                row at a time.
                 See https://docs.pola.rs/api/python/stable/reference/dataframe/api/polars.DataFrame.iter_rows.html
 
         Notes:
             cuDF doesn't support this method.
+
+            Missing values are not converted to `None`: pandas-like backends may
+            return `pd.NA`, `NaN` or `NaT`.
 
         Examples:
             >>> import pyarrow as pa
