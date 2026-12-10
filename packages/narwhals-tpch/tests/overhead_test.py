@@ -115,7 +115,8 @@ def _q2_native(
         by=["s_acctbal", "n_name", "s_name", "p_partkey"],
         ascending=[False, True, True, True],
     )
-    return sort.head(100)
+    result: pd.DataFrame = sort.head(100)
+    return result
 
 
 def _q3_native(

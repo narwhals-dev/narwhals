@@ -203,7 +203,8 @@ class TPCHGen:
 
 
 def to_polars(rel: Rel) -> pl.LazyFrame:
-    return rel.pl(lazy=True).cast(cast_map())
+    result: pl.LazyFrame = rel.pl(lazy=True).cast(cast_map())
+    return result
 
 
 def _configure_logger(

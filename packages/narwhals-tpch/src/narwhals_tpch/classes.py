@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
     import polars as pl
 
-    from narwhals._typing import _EagerAllowedImpl, _LazyAllowedImpl
+    from narwhals._typing import Backend as NwBackend, _EagerAllowedImpl, _LazyAllowedImpl
     from narwhals.typing import FileSource
     from narwhals_tpch.typing_ import (
         DBTableName,
@@ -33,7 +33,7 @@ class Backend:
 
     def __init__(self, name: TPCHBackend, /, **kwds: Any) -> None:
         backend = name.partition("[")[0]
-        impl = nw.Implementation.from_backend(backend)
+        impl = nw.Implementation.from_backend(cast("NwBackend", backend))
         assert impl is not nw.Implementation.UNKNOWN, f"{name!r} -> {backend!r}"  # noqa: S101
         self.name = name
         self.implementation = impl

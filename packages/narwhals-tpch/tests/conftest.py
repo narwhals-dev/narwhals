@@ -61,7 +61,7 @@ def iter_backends() -> Iterator[Backend]:
             with suppress(Exception):
                 pd.options.mode.copy_on_write = True
             with suppress(Exception):
-                pd.options.future.infer_string = True  # type: ignore[union-attr]  # pyright: ignore[reportAttributeAccessIssue, reportOptionalMemberAccess]
+                pd.options.future.infer_string = True  # pyright: ignore[reportAttributeAccessIssue, reportOptionalMemberAccess]
             yield Backend("pandas[pyarrow]", engine="pyarrow", dtype_backend="pyarrow")
         if find_spec("dask") and find_spec("dask.dataframe"):
             yield Backend("dask", engine="pyarrow", dtype_backend="pyarrow")
