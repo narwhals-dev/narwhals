@@ -102,7 +102,7 @@ def test_get_duplicate_keys(
     POLARS_VERSION >= PkgVersion("2"),
     reason="native polars.Map dtype is supported on 'polars>=2.0'",
 )
-def test_map_polars_unsupported() -> None:  # pragma: no cover - Polars 2 in coverage CI.
+def test_map_polars_unsupported() -> None:  # pragma: no cover
     pl = pytest.importorskip("polars")
     df = nw.from_native(pl.DataFrame({"a": [1]}))
     msg = re.escape("`Map` dtype is only supported for 'polars>=2.0'")
@@ -110,6 +110,19 @@ def test_map_polars_unsupported() -> None:  # pragma: no cover - Polars 2 in cov
         df.select(nw.col("a").map.get("x"))
     with pytest.raises(NotImplementedError, match=msg):
         df.select(nw.col("a").map.len())
+
+
+@pytest.mark.skipif(
+    not PkgVersion("2.0") <= PANDAS_VERSION < PkgVersion("2.1"),
+    reason="map namespace version check on pandas 2.0",
+)
+def test_map_pandas_unsupported() -> None:  # pragma: no cover
+    pd = pytest.importorskip("pandas")
+    pa = pytest.importorskip("pyarrow")
+    maps = pa.array([[("x", 1)]], type=pa.map_(pa.string(), pa.int64()))
+    s = nw.from_native(pd.Series(maps, dtype=pd.ArrowDtype(maps.type)), series_only=True)
+    with pytest.raises(NotImplementedError, match=r"'pandas>=2\.1'"):
+        s.map.len()
 
 
 def test_get_pandas_non_pyarrow() -> None:

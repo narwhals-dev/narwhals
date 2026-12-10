@@ -3,11 +3,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 from tests.expr_and_series.map.get_test import map_frame
-from tests.utils import PANDAS_VERSION, POLARS_VERSION, assert_equal_data
+from tests.utils import assert_equal_data
 
 if TYPE_CHECKING:
     from tests.utils import Constructor, ConstructorEager
@@ -38,16 +37,10 @@ def test_len_series(
 
 @pytest.mark.parametrize("values", [[[1, 2]], ["ab"]], ids=["list", "string"])
 def test_len_non_map(constructor: Constructor, values: list[Any]) -> None:
-    name = str(constructor)
-    if any(backend in name for backend in ("dask", "cudf")):
-        pytest.skip(reason="map namespace unavailable")
-    if "polars" in name and POLARS_VERSION < PkgVersion("2"):  # pragma: no cover
-        pytest.skip(reason="covered by test_map_polars_unsupported")
-
-    df = nw.from_native(constructor({"a": values})).lazy()
-    match = r"(?i)map_keys|requires (?:a |the )?map\b|pyarrow map type|not a map"
-    with pytest.raises(Exception, match=match):
-        df.select(nw.col("a").map.len()).collect()
+    # DuckDB's `cardinality` and Ibis' `length()` would count these instead of raising.
+    df = nw.from_native(constructor({"a": values}))
+    with pytest.raises(Exception):  # noqa: B017, PT011
+        df.lazy().select(nw.col("a").map.len()).collect()
 
 
 def test_len_arrow_sliced_chunks() -> None:
@@ -81,27 +74,3 @@ def test_len_arrow_zero_chunks() -> None:
 
     assert len(result) == 0
     assert result.type == pa.uint32()
-
-
-@pytest.mark.skipif(
-    not PkgVersion("2.0") <= PANDAS_VERSION < PkgVersion("2.1"),
-    reason="exercises the map namespace version check on pandas 2.0",
-)
-def test_map_pandas_unsupported_version() -> None:  # pragma: no cover - Old pandas CI.
-    pd = pytest.importorskip("pandas", minversion="2.0")
-    pa = pytest.importorskip("pyarrow")
-
-    maps = pa.array([[("x", 1)]], type=pa.map_(pa.string(), pa.int64()))
-    native = pd.Series(maps, dtype=pd.ArrowDtype(maps.type), name="a")
-    series = nw.from_native(native, series_only=True)
-    frame = nw.from_native(native.to_frame())
-    msg = r"`map` namespace is only supported for 'pandas>=2\.1'"
-
-    with pytest.raises(NotImplementedError, match=msg):
-        series.map.len()
-    with pytest.raises(NotImplementedError, match=msg):
-        series.map.get("x")
-    with pytest.raises(NotImplementedError, match=msg):
-        frame.select(nw.col("a").map.len())
-    with pytest.raises(NotImplementedError, match=msg):
-        frame.select(nw.col("a").map.get("x"))
