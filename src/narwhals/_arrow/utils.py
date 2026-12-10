@@ -585,14 +585,13 @@ def map_get(array: ChunkedArrayAny, key: NonNestedLiteral) -> ChunkedArrayAny:
 
 
 def map_len(array: ChunkedArrayAny) -> ChunkedArrayAny:
-    lengths_by_chunk = []
-    for chunk in cast("list[pa.ListArray[Any]]", array.chunks):
-        offsets = chunk.offsets
-        lengths = pc.subtract(offsets.slice(1), offsets.slice(0, len(chunk)))
-        # Offsets omit the validity bitmap, even when a null map spans entries.
-        masked_lengths = pc.if_else(chunk.is_valid(), lengths, None)
-        lengths_by_chunk.append(masked_lengths.cast(pa.uint32()))
-    return pa.chunked_array(lengths_by_chunk, type=pa.uint32())
+    """Return each map's entry count as `uint32`, with nulls for null maps."""
+    map_type = cast("pa.MapType[Any, Any]", array.type)
+    entries = pa.struct([map_type.key_field, map_type.item_field])
+    # `list_value_length` has no Map kernel. Sliced maps can allocate new offsets.
+    as_list: ChunkedArrayAny = array.cast(pa.list_(entries))
+    lengths = pc.list_value_length(as_list).cast(pa.uint32())
+    return cast("ChunkedArrayAny", lengths)
 
 
 _LIST_BLOCK_VALUES = 1 << 21

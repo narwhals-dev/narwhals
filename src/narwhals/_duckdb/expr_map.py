@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 class DuckDBExprMapNamespace(LazyExprNamespace["DuckDBExpr"], MapNamespace["DuckDBExpr"]):
     def len(self) -> DuckDBExpr:
-        # DuckDB's cardinality also accepts lists and arrays starting in 2.0.
+        # Not `cardinality`: it accepts lists and arrays from DuckDB 2.0.
         return self.compliant._with_elementwise(
             lambda expr: F("len", F("map_keys", expr)).cast("UINTEGER")
         )
