@@ -46,6 +46,18 @@ def test_iter_rows(
     assert list(df.iter_rows(named=named, buffer_size=0)) == expected
 
 
+def test_iter_rows_across_chunks(
+    constructor_eager: ConstructorEager, request: pytest.FixtureRequest
+) -> None:
+    if "cudf" in str(constructor_eager):
+        reason = "cuDF doesn't support iter_rows"
+        request.applymarker(pytest.mark.xfail(reason=reason))
+    # More cells than one pandas-like chunk holds (65_536).
+    data = {"a": list(range(70_000))}
+    df = nw.from_native(constructor_eager(data), eager_only=True)
+    assert [a for (a,) in df.iter_rows()] == data["a"]
+
+
 @pytest.mark.filterwarnings(
     "ignore:.*all arguments of to_dict except for the argument:FutureWarning"
 )

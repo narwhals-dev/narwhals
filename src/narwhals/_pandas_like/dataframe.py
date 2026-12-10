@@ -99,6 +99,10 @@ CLASSICAL_NUMPY_DTYPES: frozenset[np.dtype[Any]] = frozenset(
     ]
 )
 
+# Each `iter_rows` chunk pays a fixed cost per column, so chunks hold at least this
+# many cells: tiny `buffer_size` or categorical frames stay fast, wide ones bounded.
+ITER_ROWS_MIN_CHUNK_CELLS = 65_536
+
 
 class PandasLikeDataFrame(
     EagerDataFrame["PandasLikeSeries", "PandasLikeExpr", "Any", "pd.Series[Any]"]
@@ -431,7 +435,9 @@ class PandasLikeDataFrame(
     ) -> Iterator[tuple[Any, ...]] | Iterator[dict[str, Any]]:
         native = self.native
         columns = self.columns
-        chunk_size = max(buffer_size, 1)
+        chunk_size = max(
+            buffer_size, 1, ITER_ROWS_MIN_CHUNK_CELLS // max(len(columns), 1)
+        )
         for offset in range(0, len(native), chunk_size):
             rows = self._row_tuples(native.iloc[offset : offset + chunk_size])
             if named:

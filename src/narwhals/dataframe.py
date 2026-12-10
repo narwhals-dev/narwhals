@@ -1505,8 +1505,7 @@ class DataFrame(BaseFrame[IntoDataFrameT]):
                 in the same order as the frame columns. Setting named=True will
                 return rows of dictionaries instead.
             buffer_size: Determines the number of rows that are buffered
-                internally while iterating over the data. Set to 0 to yield one
-                row at a time.
+                internally while iterating over the data.
                 See https://docs.pola.rs/api/python/stable/reference/dataframe/api/polars.DataFrame.iter_rows.html
 
         Notes:
