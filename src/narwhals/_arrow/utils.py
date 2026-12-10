@@ -584,6 +584,15 @@ def map_get(array: ChunkedArrayAny, key: NonNestedLiteral) -> ChunkedArrayAny:
     return pc.map_lookup(array, pa.scalar(key, type=map_type.key_type), "last")
 
 
+def map_len(array: ChunkedArrayAny) -> ChunkedArrayAny:
+    map_type = cast("pa.MapType[Any, Any]", array.type)
+    entries = pa.struct([map_type.key_field, map_type.item_field])
+    # `list_value_length` has no Map kernel; a Map array has the layout of this list type.
+    as_list: ChunkedArrayAny = array.cast(pa.list_(entries))
+    lengths = pc.list_value_length(as_list).cast(pa.uint32())
+    return cast("ChunkedArrayAny", lengths)
+
+
 _LIST_BLOCK_VALUES = 1 << 21
 _LIST_MIN_BLOCK_VALUES = _LIST_BLOCK_VALUES >> 4
 
