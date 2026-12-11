@@ -243,9 +243,16 @@ class PandasLikeNamespace(
         )
 
     def mean_horizontal(self, *exprs: PandasLikeExpr) -> PandasLikeExpr:
+        float_64 = self._version.dtypes.Float64()
+
         def func(df: PandasLikeDataFrame) -> list[PandasLikeSeries]:
             expr_results = [s for _expr in exprs for s in _expr(df)]
-            series = (s.fill_null(0, strategy=None, limit=None) for s in expr_results)
+            series = (
+                (s.cast(float_64) if s.dtype.is_integer() else s).fill_null(
+                    0, strategy=None, limit=None
+                )
+                for s in expr_results
+            )
             non_na = (1 - s.is_null() for s in expr_results)
             count = reduce(operator.add, non_na)
             mean = reduce(operator.add, series) / count

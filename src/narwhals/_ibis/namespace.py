@@ -127,7 +127,15 @@ class IbisNamespace(
             cols = list(cols)
             numerator = reduce(
                 operator.add,
-                (cast("ir.NumericValue", col.fill_null(lit(0))) for col in cols),
+                (
+                    cast(
+                        "ir.NumericValue",
+                        (
+                            col.cast("float64") if col.type().is_integer() else col
+                        ).fill_null(lit(0)),
+                    )
+                    for col in cols
+                ),
             )
             denominator = reduce(
                 operator.add,
