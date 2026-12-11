@@ -123,6 +123,13 @@ Which should you use? In general we recommend:
 
 ## `main` vs `stable.v2` differences
 
+- Since Narwhals 2.32:
+
+    - `Expr.is_in` and `Series.is_in` raise a `TypeError` when `other` is a one-shot iterator
+      (such as a generator), without consuming it. Pass a collection (list, tuple, set, Series, ...)
+      instead. In `narwhals.stable.v1` and `narwhals.stable.v2` iterators are still passed
+      through to the backend.
+
 - Since Narwhals 2.26:
 
     - `Expr.cat.get_categories` and `Series.cat.get_categories` are deprecated in the main
