@@ -299,7 +299,6 @@ class ArrowNamespace(
             check_column_names_are_unique([s.name for s in series])
             name = series[0].name
 
-            # narwhals-canary: delete this line to confirm you have read the full diff
             make_struct: Incomplete = pc.make_struct
             struct_array = make_struct(
                 *self.extract_native(*series), field_names=tuple(s.name for s in series)
