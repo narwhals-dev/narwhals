@@ -36,6 +36,33 @@ if TYPE_CHECKING:
     IntoRhs: TypeAlias = int
 
 
+def strftime(native: ChunkedArrayAny, format: str) -> ChunkedArrayAny:
+    """`pc.strftime`, with `%s` (seconds since the epoch) computed by hand."""
+    # PyArrow differs from other libraries in that %S also prints out
+    # the fractional part of the second...:'(
+    # https://arrow.apache.org/docs/python/generated/pyarrow.compute.strftime.html
+    format = format.replace("%S.%f", "%S").replace("%S%.f", "%S")
+    parts = [""]
+    for i, chunk in enumerate(format.split("%%")):
+        first, *rest = chunk.split("%s")
+        parts[-1] += f"%%{first}" if i else first
+        parts.extend(rest)
+    if len(parts) == 1:
+        return cast("ChunkedArrayAny", pc.strftime(native, format))
+    # `pc.strftime` prints `%s` as literal text.
+    if pa.types.is_timestamp(native.type):
+        per_second = ArrowSeriesDateTimeNamespace._TIMESTAMP_DATE_FACTOR[native.type.unit]
+        epoch = floordiv_compat(native.cast(pa.int64()), lit(per_second))
+    else:
+        epoch = pc.multiply(native.cast(pa.int32()), lit(SECONDS_PER_DAY))
+    epoch = epoch.cast(pa.string())
+    args: list[Any] = []
+    for part in parts:
+        args += (pc.strftime(native, part) if "%" in part else part, epoch)
+    args[-1] = ""  # `binary_join_element_wise` takes the separator last
+    return pc.binary_join_element_wise(*args)
+
+
 class ArrowSeriesDateTimeNamespace(
     ArrowSeriesNamespace, DateTimeNamespace["ArrowSeries"]
 ):
@@ -68,11 +95,7 @@ class ArrowSeriesDateTimeNamespace(
         return cast("Datetime", self.compliant.dtype).time_zone
 
     def to_string(self, format: str) -> ArrowSeries:
-        # PyArrow differs from other libraries in that %S also prints out
-        # the fractional part of the second...:'(
-        # https://arrow.apache.org/docs/python/generated/pyarrow.compute.strftime.html
-        format = format.replace("%S.%f", "%S").replace("%S%.f", "%S")
-        return self.with_native(pc.strftime(self.native, format))
+        return self.with_native(strftime(self.native, format))
 
     def replace_time_zone(self, time_zone: str | None) -> ArrowSeries:
         if time_zone is not None:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from narwhals._compliant.any_namespace import DateTimeNamespace
@@ -156,6 +157,15 @@ class PandasLikeSeriesDateTimeNamespace(
         return self.with_native(s_abs * s_sign)
 
     def to_string(self, format: str) -> PandasLikeSeries:
+        if self._is_pyarrow() and "%s" in format.replace("%%", ""):
+            # pandas' ArrowDtype `strftime` calls `pc.strftime`, which prints `%s` as is.
+            from narwhals._arrow.series_dt import strftime
+
+            return self.with_native(
+                self.compliant._apply_pyarrow_compute_func(
+                    self.native, partial(strftime, format=format)
+                )
+            )
         # Polars' parser treats `'%.f'` as pandas does `'.%f'`
         if self._is_pyarrow() and self.backend_version < (3, 2):  # pragma: no cover
             # PyArrow interprets `'%S'` as "seconds, plus fractional seconds"
