@@ -201,79 +201,505 @@ class Expr:
         node = ExprNode(ExprKind.ELEMENTWISE, attr, exprs=(other,), str_as_lit=True)
         return self._append_node(node)
 
-    def __eq__(self, other: Self | Any) -> Self:  # type: ignore[override]
+    def __eq__(self, other: Self | Any, /) -> Self:  # type: ignore[override]
+        """Check whether each element is equal to `other`.
+
+        Equivalent to `expr == other`.
+
+        Arguments:
+            other: Value or expression to compare with. Strings are treated as literals,
+                not column names.
+
+        Examples:
+            >>> import polars as pl
+            >>> import narwhals as nw
+            >>> df_native = pl.DataFrame({"a": [1, 2, 3], "b": [1, 5, 3]})
+            >>> df = nw.from_native(df_native)
+            >>> df.with_columns(a_eq_b=nw.col("a").eq(nw.col("b")))
+            ┌──────────────────────┐
+            |  Narwhals DataFrame  |
+            |----------------------|
+            |shape: (3, 3)         |
+            |┌─────┬─────┬────────┐|
+            |│ a   ┆ b   ┆ a_eq_b │|
+            |│ --- ┆ --- ┆ ---    │|
+            |│ i64 ┆ i64 ┆ bool   │|
+            |╞═════╪═════╪════════╡|
+            |│ 1   ┆ 1   ┆ true   │|
+            |│ 2   ┆ 5   ┆ false  │|
+            |│ 3   ┆ 3   ┆ true   │|
+            |└─────┴─────┴────────┘|
+            └──────────────────────┘
+        """
         return self._with_binary("__eq__", other)
 
-    def __ne__(self, other: Self | Any) -> Self:  # type: ignore[override]
+    def __ne__(self, other: Self | Any, /) -> Self:  # type: ignore[override]
+        """Check whether each element is not equal to `other`.
+
+        Equivalent to `expr != other`.
+
+        Arguments:
+            other: Value or expression to compare with. Strings are treated as literals,
+                not column names.
+
+        Examples:
+            >>> import pandas as pd
+            >>> import narwhals as nw
+            >>> df_native = pd.DataFrame({"a": [1, 2, 3], "b": [1, 5, 3]})
+            >>> df = nw.from_native(df_native)
+            >>> df.with_columns(a_ne_b=nw.col("a").ne(nw.col("b")))
+            ┌──────────────────┐
+            |Narwhals DataFrame|
+            |------------------|
+            |    a  b  a_ne_b  |
+            | 0  1  1   False  |
+            | 1  2  5    True  |
+            | 2  3  3   False  |
+            └──────────────────┘
+        """
         return self._with_binary("__ne__", other)
 
-    def __and__(self, other: Any) -> Self:
+    def __and__(self, other: Any, /) -> Self:
+        """Compute the AND of each element and `other`.
+
+        Equivalent to `expr & other`.
+
+        Arguments:
+            other: Value or expression to combine with.
+
+        Examples:
+            >>> import pandas as pd
+            >>> import narwhals as nw
+            >>> df_native = pd.DataFrame(
+            ...     {"a": [True, True, False], "b": [True, False, False]}
+            ... )
+            >>> df = nw.from_native(df_native)
+            >>> df.with_columns(a_and_b=nw.col("a").and_(nw.col("b")))
+            ┌────────────────────────┐
+            |   Narwhals DataFrame   |
+            |------------------------|
+            |       a      b  a_and_b|
+            |0   True   True     True|
+            |1   True  False    False|
+            |2  False  False    False|
+            └────────────────────────┘
+        """
         return self._with_binary("__and__", other)
 
     def __rand__(self, other: Any) -> Self:
         return self._with_binary("__and__", other).alias("literal")
 
-    def __or__(self, other: Any) -> Self:
+    def __or__(self, other: Any, /) -> Self:
+        """Compute the OR of each element and `other`.
+
+        Equivalent to `expr | other`.
+
+        Arguments:
+            other: Value or expression to combine with.
+
+        Examples:
+            >>> import pyarrow as pa
+            >>> import narwhals as nw
+            >>> df_native = pa.table(
+            ...     {"a": [True, True, False], "b": [True, False, False]}
+            ... )
+            >>> df = nw.from_native(df_native)
+            >>> df.with_columns(a_or_b=nw.col("a").or_(nw.col("b")))
+            ┌───────────────────────────┐
+            |    Narwhals DataFrame     |
+            |---------------------------|
+            |pyarrow.Table              |
+            |a: bool                    |
+            |b: bool                    |
+            |a_or_b: bool               |
+            |----                       |
+            |a: [[true,true,false]]     |
+            |b: [[true,false,false]]    |
+            |a_or_b: [[true,true,false]]|
+            └───────────────────────────┘
+        """
         return self._with_binary("__or__", other)
 
     def __ror__(self, other: Any) -> Self:
         return self._with_binary("__or__", other).alias("literal")
 
-    def __xor__(self, other: Any) -> Self:
+    def __xor__(self, other: Any, /) -> Self:
+        """Compute the exclusive OR of each element and `other`.
+
+        Equivalent to `expr ^ other`.
+
+        Arguments:
+            other: Value or expression to combine with.
+
+        Examples:
+            >>> import polars as pl
+            >>> import narwhals as nw
+            >>> df_native = pl.DataFrame(
+            ...     {"a": [True, True, False], "b": [True, False, False]}
+            ... )
+            >>> df = nw.from_native(df_native)
+            >>> df.with_columns(a_xor_b=nw.col("a").xor(nw.col("b")))
+            ┌───────────────────────────┐
+            |    Narwhals DataFrame     |
+            |---------------------------|
+            |shape: (3, 3)              |
+            |┌───────┬───────┬─────────┐|
+            |│ a     ┆ b     ┆ a_xor_b │|
+            |│ ---   ┆ ---   ┆ ---     │|
+            |│ bool  ┆ bool  ┆ bool    │|
+            |╞═══════╪═══════╪═════════╡|
+            |│ true  ┆ true  ┆ false   │|
+            |│ true  ┆ false ┆ true    │|
+            |│ false ┆ false ┆ false   │|
+            |└───────┴───────┴─────────┘|
+            └───────────────────────────┘
+        """
         return self._with_binary("__xor__", other)
 
     def __rxor__(self, other: Any) -> Self:
         return self._with_binary("__xor__", other).alias("literal")
 
-    def __add__(self, other: Any) -> Self:
+    def __add__(self, other: Any, /) -> Self:
+        """Add `other` to each element.
+
+        Equivalent to `expr + other`.
+
+        Arguments:
+            other: Value or expression to use as the right operand. Strings are treated as
+                literals, not column names.
+
+        Examples:
+            >>> import polars as pl
+            >>> import narwhals as nw
+            >>> df_native = pl.DataFrame({"a": [1, 2, 3], "b": [4, 5, 6]})
+            >>> df = nw.from_native(df_native)
+            >>> df.with_columns(a_plus_b=nw.col("a").add(nw.col("b")))
+            ┌────────────────────────┐
+            |   Narwhals DataFrame   |
+            |------------------------|
+            |shape: (3, 3)           |
+            |┌─────┬─────┬──────────┐|
+            |│ a   ┆ b   ┆ a_plus_b │|
+            |│ --- ┆ --- ┆ ---      │|
+            |│ i64 ┆ i64 ┆ i64      │|
+            |╞═════╪═════╪══════════╡|
+            |│ 1   ┆ 4   ┆ 5        │|
+            |│ 2   ┆ 5   ┆ 7        │|
+            |│ 3   ┆ 6   ┆ 9        │|
+            |└─────┴─────┴──────────┘|
+            └────────────────────────┘
+        """
         return self._with_binary("__add__", other)
 
     def __radd__(self, other: Any) -> Self:
         return self._with_binary("__add__", other).alias("literal")
 
-    def __sub__(self, other: Any) -> Self:
+    def __sub__(self, other: Any, /) -> Self:
+        """Subtract `other` from each element.
+
+        Equivalent to `expr - other`.
+
+        Arguments:
+            other: Value or expression to use as the right operand. Strings are treated as
+                literals, not column names.
+
+        Examples:
+            >>> import pandas as pd
+            >>> import narwhals as nw
+            >>> df_native = pd.DataFrame({"a": [1, 2, 3], "b": [4, 5, 6]})
+            >>> df = nw.from_native(df_native)
+            >>> df.with_columns(b_minus_a=nw.col("b").sub(nw.col("a")))
+            ┌──────────────────┐
+            |Narwhals DataFrame|
+            |------------------|
+            |   a  b  b_minus_a|
+            |0  1  4          3|
+            |1  2  5          3|
+            |2  3  6          3|
+            └──────────────────┘
+        """
         return self._with_binary("__sub__", other)
 
     def __rsub__(self, other: Any) -> Self:
         return self._with_binary("__rsub__", other)
 
-    def __truediv__(self, other: Any) -> Self:
+    def __truediv__(self, other: Any, /) -> Self:
+        """Divide each element by `other`.
+
+        Equivalent to `expr / other`.
+
+        Arguments:
+            other: Value or expression to use as the right operand. Strings are treated as
+                literals, not column names.
+
+        Examples:
+            >>> import polars as pl
+            >>> import narwhals as nw
+            >>> df_native = pl.DataFrame({"a": [1, 2, 3], "b": [4, 5, 6]})
+            >>> df = nw.from_native(df_native)
+            >>> df.with_columns(b_div_a=nw.col("b").truediv(nw.col("a")))
+            ┌───────────────────────┐
+            |  Narwhals DataFrame   |
+            |-----------------------|
+            |shape: (3, 3)          |
+            |┌─────┬─────┬─────────┐|
+            |│ a   ┆ b   ┆ b_div_a │|
+            |│ --- ┆ --- ┆ ---     │|
+            |│ i64 ┆ i64 ┆ f64     │|
+            |╞═════╪═════╪═════════╡|
+            |│ 1   ┆ 4   ┆ 4.0     │|
+            |│ 2   ┆ 5   ┆ 2.5     │|
+            |│ 3   ┆ 6   ┆ 2.0     │|
+            |└─────┴─────┴─────────┘|
+            └───────────────────────┘
+        """
         return self._with_binary("__truediv__", other)
 
     def __rtruediv__(self, other: Any) -> Self:
         return self._with_binary("__rtruediv__", other)
 
-    def __mul__(self, other: Any) -> Self:
+    def __mul__(self, other: Any, /) -> Self:
+        """Multiply each element by `other`.
+
+        Equivalent to `expr * other`.
+
+        Arguments:
+            other: Value or expression to use as the right operand. Strings are treated as
+                literals, not column names.
+
+        Examples:
+            >>> import pyarrow as pa
+            >>> import narwhals as nw
+            >>> df_native = pa.table({"a": [1, 2, 3], "b": [4, 5, 6]})
+            >>> df = nw.from_native(df_native)
+            >>> df.with_columns(a_times_2=nw.col("a").mul(2))
+            ┌────────────────────┐
+            | Narwhals DataFrame |
+            |--------------------|
+            |pyarrow.Table       |
+            |a: int64            |
+            |b: int64            |
+            |a_times_2: int64    |
+            |----                |
+            |a: [[1,2,3]]        |
+            |b: [[4,5,6]]        |
+            |a_times_2: [[2,4,6]]|
+            └────────────────────┘
+        """
         return self._with_binary("__mul__", other)
 
     def __rmul__(self, other: Any) -> Self:
         return self._with_binary("__mul__", other).alias("literal")
 
-    def __le__(self, other: Any) -> Self:
+    def __le__(self, other: Any, /) -> Self:
+        """Check whether each element is less than or equal to `other`.
+
+        Equivalent to `expr <= other`.
+
+        Arguments:
+            other: Value or expression to compare with. Strings are treated as literals,
+                not column names.
+
+        Examples:
+            >>> import polars as pl
+            >>> import narwhals as nw
+            >>> df_native = pl.DataFrame({"a": [1, 2, 3], "b": [1, 5, 3]})
+            >>> df = nw.from_native(df_native)
+            >>> df.with_columns(a_le_2=nw.col("a").le(2))
+            ┌──────────────────────┐
+            |  Narwhals DataFrame  |
+            |----------------------|
+            |shape: (3, 3)         |
+            |┌─────┬─────┬────────┐|
+            |│ a   ┆ b   ┆ a_le_2 │|
+            |│ --- ┆ --- ┆ ---    │|
+            |│ i64 ┆ i64 ┆ bool   │|
+            |╞═════╪═════╪════════╡|
+            |│ 1   ┆ 1   ┆ true   │|
+            |│ 2   ┆ 5   ┆ true   │|
+            |│ 3   ┆ 3   ┆ false  │|
+            |└─────┴─────┴────────┘|
+            └──────────────────────┘
+        """
         return self._with_binary("__le__", other)
 
-    def __lt__(self, other: Any) -> Self:
+    def __lt__(self, other: Any, /) -> Self:
+        """Check whether each element is less than `other`.
+
+        Equivalent to `expr < other`.
+
+        Arguments:
+            other: Value or expression to compare with. Strings are treated as literals,
+                not column names.
+
+        Examples:
+            >>> import pyarrow as pa
+            >>> import narwhals as nw
+            >>> df_native = pa.table({"a": [1, 2, 3], "b": [1, 5, 3]})
+            >>> df = nw.from_native(df_native)
+            >>> df.with_columns(a_lt_2=nw.col("a").lt(2))
+            ┌────────────────────────────┐
+            |     Narwhals DataFrame     |
+            |----------------------------|
+            |pyarrow.Table               |
+            |a: int64                    |
+            |b: int64                    |
+            |a_lt_2: bool                |
+            |----                        |
+            |a: [[1,2,3]]                |
+            |b: [[1,5,3]]                |
+            |a_lt_2: [[true,false,false]]|
+            └────────────────────────────┘
+        """
         return self._with_binary("__lt__", other)
 
-    def __gt__(self, other: Any) -> Self:
+    def __gt__(self, other: Any, /) -> Self:
+        """Check whether each element is greater than `other`.
+
+        Equivalent to `expr > other`.
+
+        Arguments:
+            other: Value or expression to compare with. Strings are treated as literals,
+                not column names.
+
+        Examples:
+            >>> import pandas as pd
+            >>> import narwhals as nw
+            >>> df_native = pd.DataFrame({"a": [1, 2, 3], "b": [1, 5, 3]})
+            >>> df = nw.from_native(df_native)
+            >>> df.with_columns(a_gt_b=nw.col("a").gt(nw.col("b")))
+            ┌──────────────────┐
+            |Narwhals DataFrame|
+            |------------------|
+            |    a  b  a_gt_b  |
+            | 0  1  1   False  |
+            | 1  2  5   False  |
+            | 2  3  3   False  |
+            └──────────────────┘
+        """
         return self._with_binary("__gt__", other)
 
-    def __ge__(self, other: Any) -> Self:
+    def __ge__(self, other: Any, /) -> Self:
+        """Check whether each element is greater than or equal to `other`.
+
+        Equivalent to `expr >= other`.
+
+        Arguments:
+            other: Value or expression to compare with. Strings are treated as literals,
+                not column names.
+
+        Examples:
+            >>> import pyarrow as pa
+            >>> import narwhals as nw
+            >>> df_native = pa.table({"a": [1, 2, 3], "b": [1, 5, 3]})
+            >>> df = nw.from_native(df_native)
+            >>> df.with_columns(a_ge_b=nw.col("a").ge(nw.col("b")))
+            ┌───────────────────────────┐
+            |    Narwhals DataFrame     |
+            |---------------------------|
+            |pyarrow.Table              |
+            |a: int64                   |
+            |b: int64                   |
+            |a_ge_b: bool               |
+            |----                       |
+            |a: [[1,2,3]]               |
+            |b: [[1,5,3]]               |
+            |a_ge_b: [[true,false,true]]|
+            └───────────────────────────┘
+        """
         return self._with_binary("__ge__", other)
 
-    def __pow__(self, other: Any) -> Self:
+    def __pow__(self, other: Any, /) -> Self:
+        """Raise each element to the power of `other`.
+
+        Equivalent to `expr ** other`.
+
+        Arguments:
+            other: Exponent, as a value or expression.
+
+        Examples:
+            >>> import polars as pl
+            >>> import narwhals as nw
+            >>> df_native = pl.DataFrame({"a": [1, 2, 3], "b": [4, 5, 6]})
+            >>> df = nw.from_native(df_native)
+            >>> df.with_columns(a_squared=nw.col("a").pow(2))
+            ┌─────────────────────────┐
+            |   Narwhals DataFrame    |
+            |-------------------------|
+            |shape: (3, 3)            |
+            |┌─────┬─────┬───────────┐|
+            |│ a   ┆ b   ┆ a_squared │|
+            |│ --- ┆ --- ┆ ---       │|
+            |│ i64 ┆ i64 ┆ i64       │|
+            |╞═════╪═════╪═══════════╡|
+            |│ 1   ┆ 4   ┆ 1         │|
+            |│ 2   ┆ 5   ┆ 4         │|
+            |│ 3   ┆ 6   ┆ 9         │|
+            |└─────┴─────┴───────────┘|
+            └─────────────────────────┘
+        """
         return self._with_binary("__pow__", other)
 
     def __rpow__(self, other: Any) -> Self:
         return self._with_binary("__rpow__", other)
 
-    def __floordiv__(self, other: Any) -> Self:
+    def __floordiv__(self, other: Any, /) -> Self:
+        """Divide each element by `other` and round down to the nearest integer.
+
+        Equivalent to `expr // other`.
+
+        Arguments:
+            other: Value or expression to use as the right operand. Strings are treated as
+                literals, not column names.
+
+        Examples:
+            >>> import pandas as pd
+            >>> import narwhals as nw
+            >>> df_native = pd.DataFrame({"a": [1, 2, 3], "b": [4, 5, 6]})
+            >>> df = nw.from_native(df_native)
+            >>> df.with_columns(b_floordiv_2=nw.col("b").floordiv(2))
+            ┌─────────────────────┐
+            | Narwhals DataFrame  |
+            |---------------------|
+            |   a  b  b_floordiv_2|
+            |0  1  4             2|
+            |1  2  5             2|
+            |2  3  6             3|
+            └─────────────────────┘
+        """
         return self._with_binary("__floordiv__", other)
 
     def __rfloordiv__(self, other: Any) -> Self:
         return self._with_binary("__rfloordiv__", other)
 
-    def __mod__(self, other: Any) -> Self:
+    def __mod__(self, other: Any, /) -> Self:
+        """Compute the remainder of dividing each element by `other`.
+
+        Equivalent to `expr % other`.
+
+        Arguments:
+            other: Value or expression to use as the right operand. Strings are treated as
+                literals, not column names.
+
+        Examples:
+            >>> import pyarrow as pa
+            >>> import narwhals as nw
+            >>> df_native = pa.table({"a": [1, 2, 3], "b": [4, 5, 6]})
+            >>> df = nw.from_native(df_native)
+            >>> df.with_columns(b_mod_2=nw.col("b").mod(2))
+            ┌──────────────────┐
+            |Narwhals DataFrame|
+            |------------------|
+            |pyarrow.Table     |
+            |a: int64          |
+            |b: int64          |
+            |b_mod_2: int64    |
+            |----              |
+            |a: [[1,2,3]]      |
+            |b: [[4,5,6]]      |
+            |b_mod_2: [[0,1,0]]|
+            └──────────────────┘
+        """
         return self._with_binary("__mod__", other)
 
     def __rmod__(self, other: Any) -> Self:
@@ -281,10 +707,71 @@ class Expr:
 
     # --- unary ---
     def __invert__(self) -> Self:
+        """Invert each element.
+
+        For booleans, this is logical NOT. Equivalent to `~expr`.
+
+        Examples:
+            >>> import pandas as pd
+            >>> import narwhals as nw
+            >>> df_native = pd.DataFrame(
+            ...     {"a": [True, True, False], "b": [True, False, False]}
+            ... )
+            >>> df = nw.from_native(df_native)
+            >>> df.with_columns(not_a=nw.col("a").not_())
+            ┌──────────────────────┐
+            |  Narwhals DataFrame  |
+            |----------------------|
+            |       a      b  not_a|
+            |0   True   True  False|
+            |1   True  False  False|
+            |2  False  False   True|
+            └──────────────────────┘
+        """
         return self._append_node(ExprNode(ExprKind.ELEMENTWISE, "__invert__"))
 
     def __neg__(self) -> Self:
+        """Negate each numeric element.
+
+        Equivalent to `-expr`.
+
+        Examples:
+            >>> import pyarrow as pa
+            >>> import narwhals as nw
+            >>> df_native = pa.table({"a": [1, -2, 3]})
+            >>> df = nw.from_native(df_native)
+            >>> df.with_columns(neg_a=nw.col("a").neg())
+            ┌──────────────────┐
+            |Narwhals DataFrame|
+            |------------------|
+            |pyarrow.Table     |
+            |a: int64          |
+            |neg_a: int64      |
+            |----              |
+            |a: [[1,-2,3]]     |
+            |neg_a: [[-1,2,-3]]|
+            └──────────────────┘
+        """
         return self._append_node(ExprNode(ExprKind.ELEMENTWISE, "__neg__"))
+
+    eq = __eq__
+    ne = __ne__
+    lt = __lt__
+    le = __le__
+    gt = __gt__
+    ge = __ge__
+    add = __add__
+    sub = __sub__
+    mul = __mul__
+    truediv = __truediv__
+    floordiv = __floordiv__
+    mod = __mod__
+    pow = __pow__
+    and_ = __and__
+    or_ = __or__
+    xor = __xor__
+    not_ = __invert__
+    neg = __neg__
 
     def any(self) -> Self:
         """Return whether any of the values in the column are `True`.

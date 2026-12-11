@@ -20,25 +20,21 @@ if TYPE_CHECKING:
 
 LOWERCASE = tuple(string.ascii_lowercase)
 
-if sys.version_info >= (3, 13):
 
-    def _is_public_method_or_property(obj: Any) -> bool:
-        return (
-            isfunction(obj)
-            or (isinstance(obj, (MethodType, property)) or ismethoddescriptor(obj))
-        ) and obj.__name__.startswith(LOWERCASE)
-else:
-
-    def _is_public_method_or_property(obj: Any) -> bool:
-        return (
-            (isfunction(obj) or (isinstance(obj, MethodType) or ismethoddescriptor(obj)))
-            and obj.__name__.startswith(LOWERCASE)
-        ) or (isinstance(obj, property) and obj.fget.__name__.startswith(LOWERCASE))
+def _is_method_or_property(obj: Any) -> bool:
+    return (
+        isfunction(obj)
+        or isinstance(obj, (MethodType, property))
+        or ismethoddescriptor(obj)
+    )
 
 
 def iter_api_reference_names(tp: type[Any]) -> Iterator[str]:
-    for name, _ in inspect.getmembers(tp, _is_public_method_or_property):
-        yield name
+    # Filter on the attribute name, not `obj.__name__`, so aliases such as
+    # `Expr.eq = Expr.__eq__` are treated as public methods.
+    for name, _ in inspect.getmembers(tp, _is_method_or_property):
+        if name.startswith(LOWERCASE):
+            yield name
 
 
 def iter_api_reference_names_dtypes(module: ModuleType) -> Iterator[str]:
@@ -74,7 +70,20 @@ def read_documented_members(source: str | Path) -> list[str]:
 ret = 0
 
 NAMESPACES = {"dt", "str", "cat", "name", "list", "map", "struct"}
-EXPR_ONLY_METHODS = {"over", "map_batches"}
+EXPR_ONLY_METHODS = {
+    "add",
+    "and_",
+    "floordiv",
+    "map_batches",
+    "mod",
+    "mul",
+    "neg",
+    "or_",
+    "over",
+    "sub",
+    "truediv",
+    "xor",
+}
 SERIES_ONLY_METHODS = {
     "arg_max",
     "arg_min",
