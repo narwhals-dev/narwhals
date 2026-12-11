@@ -26,6 +26,7 @@ from narwhals_dask.expr_str import DaskExprStringNamespace
 from narwhals_dask.utils import (
     add_row_index,
     align_series_full_broadcast,
+    evaluate_exprs,
     narwhals_to_native_dtype,
     native_to_narwhals_dtype,
 )
@@ -77,6 +78,24 @@ def simple_binary(attr: str) -> Any:
 def trivial_binary_right(op: Callable[..., dx.Series]) -> Any:
     # Translate a (right) binary method which differs from Dask in name only.
     return lambda self, other: self._reverse_binary_op(op, other)
+
+
+def _window_input_frame(
+    df: DaskLazyFrame, prev: DaskExpr, partition_by: Sequence[str]
+) -> tuple[dx.DataFrame, Sequence[str]]:
+    native = df.native
+    columns = dict(evaluate_exprs(df, prev))
+    if collisions := columns.keys() & partition_by:
+        # Group by the original values, not the expressions that replace them.
+        occupied = set(df.columns) | columns.keys()
+        original_keys = {}
+        for key in collisions:
+            name = generate_temporary_column_name(n_bytes=8, columns=occupied)
+            occupied.add(name)
+            original_keys[key] = name
+            columns[name] = native[key]
+        partition_by = [original_keys.get(key, key) for key in partition_by]
+    return native.assign(**columns), partition_by
 
 
 class DaskExpr(CompliantExpr["DaskLazyFrame", "dx.Series"]):  # pyright: ignore[reportInvalidTypeArguments]
@@ -613,10 +632,12 @@ class DaskExpr(CompliantExpr["DaskLazyFrame", "dx.Series"]):  # pyright: ignore[
         dask_kwargs = window_kwargs_to_pandas_equivalent(function_name, leaf_node.kwargs)
 
         def func(df: DaskLazyFrame) -> Sequence[dx.Series]:
-            plx = self.__narwhals_namespace__()
+            native = df.native
+            grouping_keys = partition_by
             if meta.prev is not None:
+                plx = self.__narwhals_namespace__()
                 prev = cast("DaskExpr", Expr(*nodes[:-1])._to_compliant_expr(plx))
-                df = df.with_columns(prev)
+                native, grouping_keys = _window_input_frame(df, prev, partition_by)
             _, aliases = evaluate_output_names_and_aliases(self, df, [])
 
             with warnings.catch_warnings():
@@ -625,7 +646,7 @@ class DaskExpr(CompliantExpr["DaskLazyFrame", "dx.Series"]):  # pyright: ignore[
                     "ignore", message=".*`meta` is not specified", category=UserWarning
                 )
                 group_by_kwargs = make_group_by_kwargs(drop_null_keys=False)
-                grouped = df.native.groupby(partition_by, **group_by_kwargs)
+                grouped = native.groupby(grouping_keys, **group_by_kwargs)
                 if dask_function_name == "size":
                     if len(aliases) != 1:  # pragma: no cover
                         msg = "Safety check failed, please report a bug."
