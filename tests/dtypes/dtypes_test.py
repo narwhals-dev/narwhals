@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import enum
 import re
+import sys
 from contextlib import AbstractContextManager, nullcontext as does_not_warn
 from datetime import UTC, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Literal
@@ -216,6 +217,10 @@ def test_array_inner_recursive() -> None:
         dtype = dtype.inner
 
 
+@pytest.mark.skipif(
+    sys.platform == "emscripten",
+    reason="Pyodide can overflow the WebAssembly stack before `RecursionError` (pyodide#5959)",
+)
 def test_array_inner_recursive_repr() -> None:
     dtype_1 = nw.Array(nw.Int64, 2)
     dtype_2 = nw.Array(dtype_1, 1)

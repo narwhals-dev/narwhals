@@ -669,12 +669,12 @@ class DataFrame(BaseFrame[IntoDataFrameT]):
         """Instantiate DataFrame from a sequence of dictionaries representing rows.
 
         Notes:
-            Keys missing from some (or all) rows are filled with null.
+            For columns in the schema (passed or inferred), missing keys are filled
+            with null.
 
             For pandas-like dataframes, conversion to schema is applied after dataframe
-            creation. A `schema` requesting a dtype which cannot hold null values (e.g.
-            `Int64` or `Boolean` with the default numpy dtypes) will therefore coerce or
-            raise on those missing values.
+            creation. This conversion can coerce missing values or raise. For example,
+            `Int64` and `Boolean` with the default NumPy dtypes cannot hold nulls.
 
         Arguments:
             data: Sequence with dictionaries mapping column name to value.
@@ -699,6 +699,9 @@ class DataFrame(BaseFrame[IntoDataFrameT]):
             - pandas uses all rows
             - polars uses the first 100 rows
             - pyarrow uses only the first row
+
+            See [schema inference from row dictionaries](../concepts/schema_inference.md)
+            for an example of a key that first appears in a later row.
 
         Examples:
             >>> import polars as pl
@@ -1274,6 +1277,9 @@ class DataFrame(BaseFrame[IntoDataFrameT]):
         Notes:
             cuDF doesn't support this method.
 
+            Missing values are not converted to `None`: pandas-like backends may
+            return `pd.NA`, `NaN` or `NaT`.
+
         Examples:
             >>> import pyarrow as pa
             >>> import narwhals as nw
@@ -1430,6 +1436,10 @@ class DataFrame(BaseFrame[IntoDataFrameT]):
                 in the same order as the frame columns. Setting named=True will
                 return rows of dictionaries instead.
 
+        Notes:
+            Missing values are not converted to `None`: pandas-like backends may
+            return `pd.NA`, `NaN` or `NaT`.
+
         Examples:
             >>> import pyarrow as pa
             >>> import narwhals as nw
@@ -1500,6 +1510,9 @@ class DataFrame(BaseFrame[IntoDataFrameT]):
 
         Notes:
             cuDF doesn't support this method.
+
+            Missing values are not converted to `None`: pandas-like backends may
+            return `pd.NA`, `NaN` or `NaT`.
 
         Examples:
             >>> import pyarrow as pa

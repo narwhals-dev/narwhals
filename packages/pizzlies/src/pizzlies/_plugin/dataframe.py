@@ -693,9 +693,10 @@ class DictDataFrame(
         columns = self.native.values()
         names = self.columns
         num_rows = len(self)
+        chunk_size = max(buffer_size, 1)
 
-        for idx in range(0, num_rows, buffer_size):
-            buffer = (column[idx : idx + buffer_size] for column in columns)
+        for idx in range(0, num_rows, chunk_size):
+            buffer = (column[idx : idx + chunk_size] for column in columns)
             if named:
                 for row in zip(*buffer, strict=True):
                     yield dict(zip(names, row, strict=True))

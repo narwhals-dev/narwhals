@@ -295,7 +295,7 @@ class SeriesStringNamespace(Generic[SeriesT]):
         r"""Split the string values of a Series by a substring.
 
         Arguments:
-            by: Substring to split by.
+            by: Substring to split by, matched literally rather than as a regex.
 
         Examples:
             >>> import polars as pl
@@ -348,12 +348,11 @@ class SeriesStringNamespace(Generic[SeriesT]):
         r"""Take the last n elements of each string.
 
         Arguments:
-            n: Number of elements to take. Negative indexing is supported (see note (1.))
+            n: Number of elements to take. A negative `n` takes all but the first
+                `abs(n)` characters, so `n=-3` drops the first three.
 
         Notes:
-            1. When the `n` input is negative, `tail` returns characters starting from the n-th from the beginning of
-            the string. For example, if `n = -3`, then all characters except the first three are returned.
-            2. If the length of the string has fewer than `n` characters, the full string is returned.
+            If the string has fewer than `n` characters, the full string is returned.
 
         Examples:
             >>> import pyarrow as pa
