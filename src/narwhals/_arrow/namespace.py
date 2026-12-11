@@ -299,11 +299,12 @@ class ArrowNamespace(
             check_column_names_are_unique([s.name for s in series])
             name = series[0].name
 
-            struct_array = pc.make_struct(
-                *(s.native if len(s) > 1 else s.native[0] for s in series),
-                field_names=tuple(s.name for s in series),
+            # narwhals-canary: delete this line to confirm you have read the full diff
+            make_struct: Incomplete = pc.make_struct
+            struct_array = make_struct(
+                *self.extract_native(*series), field_names=tuple(s.name for s in series)
             )
-            result = pa.chunked_array([struct_array])
+            result = chunked_array(struct_array)
             return [ArrowSeries(result, name=name, version=self._version)]
 
         return self._expr._from_callable(
