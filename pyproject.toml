@@ -71,6 +71,9 @@ core = [
 plugins = [
   "pizzlies",
 ]
+tpch = [
+  "narwhals-tpch",
+]
 tests = [
   "covdefaults",
   "pytest>=9.0.3",
@@ -239,16 +242,19 @@ conflicts = [
   ],
 ]
 
+# Members share this lock, the root environment, and its `requires-python` and `conflicts`.
+# A package joins only if all of that holds: installing it changes no narwhals behaviour,
+# its dependencies resolve alongside every root group, and its tests need no isolated env.
+# Packages under `packages/` that are not listed here are standalone, with their own
+# environment and lock file: installing `narwhals-dask` replaces the built-in Dask backend
+# and its `dask` requirement conflicts with the `extreme-*` groups, and `pizzlies` runs the
+# test suite in a minimal environment (the `plugins` group installs it from source below).
 [tool.uv.workspace]
-members = ["packages/*"]
-# NOTE: the standalone plugins have their own environment and lock file. Installing
-# `narwhals-dask` replaces the built-in Dask backend, and its `dask` requirement conflicts
-# with the `extreme-*` groups. `pizzlies` is released on its own; the `plugins` group
-# installs it from source below.
-exclude = ["packages/narwhals-dask", "packages/pizzlies"]
+members = ["packages/narwhals-tpch"]
 
 [tool.uv.sources]
 pizzlies = { path = "packages/pizzlies", editable = true }
+narwhals-tpch = { workspace = true }
 
 [tool.ruff]
 line-length = 90
@@ -344,18 +350,8 @@ extend-ignore-names = [
   "SIM300",  # yoda-conditions (flips `PANDAS_VERSION < PkgVersion("2.2")`)
 ]
 
-"tpch/tests/*" = ["S101"]
-"tpch/execute/*" = ["T201"]
-"tpch/queries/*" = ["PLR0917"]
-"tpch/notebooks/*" = [
-  "ANN001",
-  "ANN201",
-  "EM101",
-  "EXE002",
-  "PTH123",
-  "T203",
-  "TRY003",
-]
+"packages/narwhals-tpch/tests/*" = ["S101"]
+"packages/narwhals-tpch/src/narwhals_tpch/queries/*" = ["PLR0917"]
 "utils/*" = ["S311", "T201"]
 "utils/bump_version.py" = ["S603", "S607"]
 
@@ -502,6 +498,7 @@ files = [
   "src",
   "tests",
   "packages/narwhals-dask/src",
+  "packages/narwhals-tpch/src",
   "packages/pizzlies/src",
 ]
 # NOTE: `narwhals-dask` is resolved from source, since installing it replaces the built-in
@@ -558,6 +555,7 @@ include = [
   "src",
   "tests",
   "packages/narwhals-dask/src",
+  "packages/narwhals-tpch",
   "packages/pizzlies/src",
 ]
 ignore = [
@@ -565,7 +563,7 @@ ignore = [
   "../../../**/Lib",      # stdlib
   "../../../**/typeshed*" # typeshed-fallback
 ]
-extraPaths = ["packages/narwhals-dask/src"]
+extraPaths = ["packages/narwhals-dask/src", "packages/narwhals-tpch/src"]
 
 [tool.pyrefly]
 search-path = ["src", ".", "packages/narwhals-dask/src"]

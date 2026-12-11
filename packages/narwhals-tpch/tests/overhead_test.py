@@ -5,7 +5,7 @@ Adapted from the benchmark notebook referenced in `docs/overhead.md`
 compares hand-written pandas queries against their Narwhals equivalents. We don't
 require Narwhals to be faster, just that it doesn't add significant overhead.
 
-To see timing results, run as `pytest tpch/tests/overhead_test.py -s`.
+To see timing results, run as `pytest packages/narwhals-tpch/tests/overhead_test.py -s`.
 """
 
 from __future__ import annotations
@@ -20,15 +20,15 @@ import pytest
 pytest.importorskip("pandas")
 pytest.importorskip("pyarrow")
 import pandas as pd
+from narwhals_tpch import constants
+from narwhals_tpch.queries import q1 as _q1, q2 as _q2, q3 as _q3, q4 as _q4
 
 import narwhals as nw
-from tpch import constants
-from tpch.queries import q1 as _q1, q2 as _q2, q3 as _q3, q4 as _q4
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tpch.typing_ import ScaleFactor
+    from narwhals_tpch.typing_ import ScaleFactor
 
 MAX_SLOWDOWN_FACTOR = 1.5
 N_REPEATS = 5
@@ -115,7 +115,8 @@ def _q2_native(
         by=["s_acctbal", "n_name", "s_name", "p_partkey"],
         ascending=[False, True, True, True],
     )
-    return sort.head(100)
+    result: pd.DataFrame = sort.head(100)
+    return result
 
 
 def _q3_native(
