@@ -36,6 +36,7 @@ from narwhals._utils import (
     _into_arrow_chunked_array,
     bin_search_edges,
     is_list_of,
+    isinstance_or_issubclass,
 )
 from narwhals.dependencies import is_numpy_array_1d, is_pandas_like_series
 from narwhals.dtypes import String
@@ -124,6 +125,14 @@ PANDAS_TO_NUMPY_DTYPE_MISSING = {
     "float32[pyarrow]": "float32",
     "halffloat[pyarrow]": "float16",
 }
+
+
+def _has_strings(native: pd.Series[Any]) -> bool:
+    try:
+        # `str.len` is only non-null for strings.
+        return bool(native.str.len().notna().any())
+    except AttributeError:  # `.str` refuses values without any string
+        return False
 
 
 class PandasLikeSeries(EagerSeries[Any]):
@@ -784,29 +793,24 @@ class PandasLikeSeries(EagerSeries[Any]):
         return_dtype: IntoDType | None,
     ) -> PandasLikeSeries:
         namespace = self.__native_namespace__()
-        array_funcs = self._array_funcs
         native = self.native
-        impl = self._implementation
-
-        dtype_backend = get_dtype_backend(native.dtype, impl)
-        dtype = (
-            narwhals_to_native_dtype(return_dtype, dtype_backend, impl, self._version)
-            if return_dtype
-            else None
-        )
+        dtype_backend = get_dtype_backend(native.dtype, self._implementation)
+        dtypes = self._version.dtypes
+        if (
+            return_dtype is not None
+            and dtype_backend == "pyarrow"
+            # Categoricals are pandas' own, not pyarrow-backed.
+            and not isinstance_or_issubclass(
+                return_dtype, (dtypes.Categorical, dtypes.Enum)
+            )
+        ):
+            return self._replace_strict_via_arrow(default, old, new, return_dtype)
 
         # Use pandas Index.get_indexer to find positions of values in old
         idxs = namespace.Index(old).get_indexer(native)
         was_matched = idxs >= 0
 
-        new_series = namespace.Series(new, dtype=dtype, name=self.name)
-        if return_dtype is None and dtype_backend is not None:
-            new_series = new_series.convert_dtypes(dtype_backend=dtype_backend)
-
-        # Take values from new_series, using index or 0 (will be masked for unmatched)
-        native_result = new_series.iloc[array_funcs.where(was_matched, idxs, 0)]
-        native_result.index = native.index
-
+        default_native: pd.Series[Any] | object = None
         if default is NO_DEFAULT:
             # Check that all non-null input values were matched
             unmatched_mask = native.notna() & (~was_matched)
@@ -821,14 +825,140 @@ class PandasLikeSeries(EagerSeries[Any]):
                     f"The following did not get replaced: {unmatched_values}"
                 )
                 raise InvalidOperationError(msg)
-            # For unmatched values (nulls in original), set to null
-            native_result = native_result.where(was_matched, None)
         else:
-            # For unmatched values, use default
-            _, default_native = align_and_extract_native(self, default)
-            native_result = native_result.where(was_matched, default_native)
+            default_native = align_and_extract_native(self, default)[1]
 
-        return self._with_native(native_result)
+        # Take values from new_series, using index or 0 (will be masked for unmatched)
+        positions = self._array_funcs.where(was_matched, idxs, 0)
+
+        def take_and_fill(new_series: pd.Series[Any]) -> pd.Series[Any]:
+            result = new_series.iloc[positions]
+            result.index = native.index
+            return result.where(was_matched, default_native)
+
+        new_series = namespace.Series(new, name=self.name)
+        if return_dtype is None:
+            if dtype_backend is not None:
+                new_series = new_series.convert_dtypes(dtype_backend=dtype_backend)
+            return self._with_native(take_and_fill(new_series))
+
+        # NumPy turns ints into inexact floats next to nulls (and 10 into "10.0" for
+        # String): when nulls come in, use nullable dtypes, which keep them exact.
+        keep_ints = not return_dtype.is_float() and not self._implementation.is_cudf()
+        native_result = (
+            None if keep_ints and default_native is None else take_and_fill(new_series)
+        )
+        if native_result is None or (keep_ints and native_result.dtype.kind == "f"):
+            new_series = namespace.Series(new, name=self.name, dtype=object)
+            try:
+                native_result = take_and_fill(new_series.convert_dtypes())
+            except (TypeError, ValueError):
+                # They reject mixed values, like ints with a float `default`.
+                native_result = take_and_fill(new_series)
+        # Cast after `take` and `where`, so only the values in use must fit.
+        return self._with_native(self._cast_in_use(native_result, return_dtype))
+
+    def _replace_strict_via_arrow(
+        self,
+        default: PandasLikeSeries | NoDefault,
+        old: Sequence[Any],
+        new: Sequence[Any],
+        return_dtype: IntoDType,
+    ) -> PandasLikeSeries:
+        """Delegate to `ArrowSeries`, as pyarrow can't build mixed values like `[10, "x"]`."""
+        from narwhals._arrow.series import ArrowSeries
+
+        native = self.native
+        arrow_default: ArrowSeries | object = default
+        if default is not NO_DEFAULT:
+            default_native = align_and_extract_native(self, default)[1]
+            if self._is_native(default_native):
+                arrow_default = ArrowSeries.from_arrow(
+                    self._with_native(default_native).to_arrow(), context=self
+                )
+            else:
+                # `pd.NA` can't be a pyarrow scalar.
+                is_null = self.__native_namespace__().isna(default_native)
+                arrow_default = None if is_null else default_native
+        # `__arrow_array__`, as pandas<2.1 has no `_pa_array`.
+        result = ArrowSeries.from_native(
+            native.array.__arrow_array__(), context=self
+        ).replace_strict(arrow_default, old, new, return_dtype=return_dtype)
+        native_dtype = narwhals_to_native_dtype(
+            return_dtype, "pyarrow", self._implementation, self._version
+        )
+        return self._with_native(
+            type(native)(
+                result.native, dtype=native_dtype, index=native.index, name=self.name
+            )
+        )
+
+    def _cast_in_use(self, values: Any, return_dtype: IntoDType) -> Any:
+        """Cast like `astype`, but raise where it would silently change a value."""
+        ns = self.__native_namespace__()
+        impl = self._implementation
+        is_null = values.isna()
+        has_nulls = bool(is_null.any())
+        dtype_backend = get_dtype_backend(self.native.dtype, impl)
+        if (
+            dtype_backend is None
+            and has_nulls
+            and not impl.is_cudf()
+            and (return_dtype.is_integer() or return_dtype.is_boolean())
+        ):
+            # NumPy ints and bools can't hold nulls.
+            dtype_backend = "numpy_nullable"
+        native_dtype = narwhals_to_native_dtype(
+            return_dtype, dtype_backend, impl, self._version
+        )
+        if (return_dtype.is_numeric() or return_dtype.is_boolean()) and _has_strings(
+            values
+        ):
+            if return_dtype.is_boolean():
+                # pandas>=3.2 casts any truthy value to `True` ("False" included).
+                msg = "replace_strict can't cast strings in use to Boolean."
+                raise InvalidOperationError(msg)
+            # Nullable dtypes can't parse strings mixed with numbers.
+            values = ns.to_numeric(values)
+        if isinstance(return_dtype, self._version.dtypes.Enum):
+            # `astype` nulls values outside the categories (and pandas>=3 warns).
+            unknown = values[~(values.isin(return_dtype.categories) | is_null)]
+            if len(unknown):
+                unknown_values = self._with_native(unknown).unique().to_list()
+                msg = (
+                    "replace_strict has values in use that are not in the categories "
+                    f"of {return_dtype}: {unknown_values}"
+                )
+                raise InvalidOperationError(msg)
+        if return_dtype.is_boolean() and values.dtype.kind != "b" and not impl.is_cudf():
+            # Nullable bools reject numbers other than 0 and 1: cast by truthiness.
+            # Old pandas can't turn `pd.NA` objects into floats, so go through NaN.
+            floats = values.to_numpy(dtype=object, na_value=float("nan"))
+            values = ns.Series(
+                floats.astype("float64") != 0,
+                dtype=native_dtype,
+                index=values.index,
+                name=values.name,
+            ).mask(is_null)
+        if native_dtype is str:
+            # Modin's `astype(str)` returns a NumPy `<U0` dtype, and its constructor
+            # ignores `dtype` for a Series.
+            result = ns.Series(
+                values.to_numpy(dtype=object),
+                dtype=str,
+                index=values.index,
+                name=values.name,
+            )
+            if has_nulls:
+                # pandas<3 renders nulls as strings.
+                result = result.mask(is_null)
+        else:
+            result = values.astype(native_dtype)
+        # `astype` wraps ints around (1000 becomes -24 for Int8) and truncates floats.
+        if return_dtype.is_integer() and ((result != values) & ~is_null).any():
+            msg = f"replace_strict has values in use that don't fit {return_dtype}."
+            raise InvalidOperationError(msg)
+        return result
 
     def sort(self, *, descending: bool, nulls_last: bool) -> PandasLikeSeries:
         na_position = "last" if nulls_last else "first"

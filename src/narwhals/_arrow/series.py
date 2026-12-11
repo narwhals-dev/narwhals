@@ -844,11 +844,15 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         idxs = pc.index_in(self.native, pa.array(old))
         # Tracks which values were found in the mapping (even if mapped to None)
         was_matched = pc.is_valid(idxs)
+        native_dtype = (
+            narwhals_to_native_dtype(return_dtype, self._version)
+            if return_dtype is not None
+            else None
+        )
         result_native = pc.take(pa.array(new), idxs)
-        if return_dtype is not None:
-            result_native = result_native.cast(
-                narwhals_to_native_dtype(return_dtype, self._version)
-            )
+        # Cast after `take`, so only the replacements in use must fit `return_dtype`.
+        if native_dtype is not None:
+            result_native = result_native.cast(native_dtype)
         result = self._with_native(result_native)
         if default is NO_DEFAULT:
             # Check that all non-null input values were matched
@@ -868,10 +872,23 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
                 )
                 raise InvalidOperationError(msg)
         else:
-            result_native, default = extract_native(result, default)
+            result_native, default_native = extract_native(result, default)
+            # Uncast, `if_else` promotes to the supertype (Int8, Int64 -> Int64).
+            # Only the defaults in use must fit, so unused ones are never cast.
+            if native_dtype is not None and isinstance(default_native, pa.Scalar):
+                default_native = (
+                    lit(None, native_dtype)
+                    if pc.all(was_matched, min_count=0).as_py()
+                    else default_native.cast(native_dtype)
+                )
+            elif native_dtype is not None:
+                default_native = pc.if_else(was_matched, None, default_native).cast(
+                    native_dtype
+                )
             # Only fill with default where the value wasn't matched (not where result is null due to mapping)
-            # If was_matched, keep result.native; otherwise use default
-            result = self._with_native(pc.if_else(was_matched, result.native, default))
+            result = self._with_native(
+                pc.if_else(was_matched, result_native, default_native)
+            )
         return result
 
     def sort(self, *, descending: bool, nulls_last: bool) -> Self:
