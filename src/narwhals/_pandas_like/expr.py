@@ -324,7 +324,15 @@ class PandasLikeExpr(EagerExpr["PandasLikeDataFrame", PandasLikeSeries]):
                 columns = list(set(partition_by).union(aliases))
                 df = df.simple_select(*columns)._gather_slice(slice(None, None, -1))
             group_by_kwargs = make_group_by_kwargs(drop_null_keys=False)
-            grouped = df._native_frame.groupby(partition_by, **group_by_kwargs)
+            native = df._native_frame
+            # `rolling` and `ewm` return the rows group by group, so they need
+            # a unique index to put them back in their original order.
+            group_major = function_name.startswith(("rolling", "ewm"))
+            if group_major:
+                positional = native.reset_index(drop=True)
+            grouped = (positional if group_major else native).groupby(
+                partition_by, **group_by_kwargs
+            )
             if function_name.startswith("rolling"):
                 rolling = grouped[list(aliases)].rolling(**pandas_kwargs)
                 if pandas_function_name in {"std", "var"}:
@@ -377,6 +385,9 @@ class PandasLikeExpr(EagerExpr["PandasLikeDataFrame", PandasLikeSeries]):
                 res_native = grouped[list(aliases)].transform(
                     pandas_function_name, **pandas_kwargs
                 )
+            if group_major:
+                res_native = res_native.droplevel(list(range(len(partition_by))))
+                res_native = res_native.reindex(positional.index).set_axis(native.index)
             result_frame = df._with_native(res_native)
             results = [result_frame.get_column(name) for name in aliases]
             if order_by:

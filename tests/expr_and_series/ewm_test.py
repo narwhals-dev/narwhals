@@ -129,3 +129,16 @@ def test_ewm_mean_cudf_raise() -> None:  # pragma: no cover
         match="cuDF only supports `ewm_mean` when there are no missing values",
     ):
         df.select(nw.col("a").ewm_mean(com=1))
+
+
+def test_ewm_mean_expr_interleaved_groups(
+    request: pytest.FixtureRequest, constructor_eager: ConstructorEager
+) -> None:
+    if any(x in str(constructor_eager) for x in ("pyarrow_table_", "modin")):
+        request.applymarker(pytest.mark.xfail)
+
+    data = {"g": ["x", "y", "x", "y", "x", "x"], "a": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]}
+    df = nw.from_native(constructor_eager(data))
+    result = df.with_columns(nw.col("a").ewm_mean(alpha=0.5, adjust=False).over("g"))
+    expected = {"g": data["g"], "a": [1.0, 2.0, 2.0, 3.0, 3.5, 4.75]}
+    assert_equal_data(result, expected)
