@@ -251,3 +251,11 @@ def test_scatter_pyarrow_types_without_replace_with_mask(
     if expected is None:
         expected = [value, data[1], value]
     assert result.to_list() == expected
+
+
+def test_scatter_values_with_nulls(constructor_eager: ConstructorEager) -> None:
+    # pandas-dev/pandas#62473: pandas' nullable dtypes raised when the values had
+    # missing entries and were not in index order.
+    s = series(constructor_eager, "a", [1, None, 3, 4])
+    values = series(constructor_eager, "v", [None, 8])
+    assert_equal_series(s.scatter([1, 0], values), [8, None, 3, 4], "a")
