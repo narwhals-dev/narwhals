@@ -42,3 +42,15 @@ def test_row_out_of_range_pyarrow(index: int) -> None:
     df = nw.from_native(pa.table({"a": [1, 2, 3, 4, 5, 6]}), eager_only=True)
     with pytest.raises(IndexError):
         df.row(index)
+
+
+@pytest.mark.parametrize("index", [-4, 3])
+def test_row_out_of_range_pyarrow_without_columns(index: int) -> None:
+    pytest.importorskip("pyarrow")
+    import pyarrow as pa
+
+    table = pa.table({"a": [1, 2, 3]}).select([])
+    df = nw.from_native(table, eager_only=True)
+    with pytest.raises(IndexError):
+        df.row(index)
+    assert df.row(-1) == ()

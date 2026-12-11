@@ -237,6 +237,10 @@ class ArrowDataFrame(
         return len(self.native)
 
     def row(self, index: int) -> tuple[Any, ...]:
+        n_rows = len(self)
+        if not -n_rows <= index < n_rows:
+            msg = f"index {index} is out of bounds for a DataFrame with {n_rows} rows"
+            raise IndexError(msg)
         return tuple(column[index].as_py() for column in self.native.columns)
 
     @overload
