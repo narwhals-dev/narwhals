@@ -32,3 +32,13 @@ def test_row_negative_index(
     }
     result = nw.from_native(constructor_eager(data), eager_only=True).row(index)
     assert result == (data["a"][index], data["b"][index])
+
+
+@pytest.mark.parametrize("index", [-7, 6])
+def test_row_out_of_range_pyarrow(index: int) -> None:
+    pytest.importorskip("pyarrow")
+    import pyarrow as pa
+
+    df = nw.from_native(pa.table({"a": [1, 2, 3, 4, 5, 6]}), eager_only=True)
+    with pytest.raises(IndexError):
+        df.row(index)
