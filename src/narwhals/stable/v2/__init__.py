@@ -281,6 +281,9 @@ class LazyFrame(NwLazyFrame[IntoLazyFrameT]):
     ) -> DataFrame[Any]:
         return _stableify(super().collect(backend=backend, **kwargs))
 
+    # Too unstable to consider including here.
+    collect_batches: Any = not_implemented()
+
 
 class Series(NwSeries[IntoSeriesT]):
     _version = Version.V2

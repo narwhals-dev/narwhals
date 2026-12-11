@@ -302,6 +302,9 @@ class LazyFrame(NwLazyFrame[IntoLazyFrameT]):
     ) -> DataFrame[Any]:
         return _stableify(super().collect(backend=backend, **kwargs))
 
+    # Too unstable to consider including here.
+    collect_batches: Any = not_implemented()
+
     def _l1_norm(self) -> Self:
         # Private, just used to test the stable API.
         return self.select(all()._l1_norm())
