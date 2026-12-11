@@ -142,6 +142,21 @@ def test_struct_with_literals(
     assert_equal_data(result, expected)
 
 
+@pytest.mark.parametrize("values", [[], [1]])
+def test_struct_pyarrow_with_zero_or_one_row(values: list[int]) -> None:
+    pa = pytest.importorskip("pyarrow")
+    df = nw.from_native(pa.table({"value": pa.array(values, type=pa.int64())}))
+
+    result = df.select(nw.struct("value", flag=nw.lit(False)).alias("packed"))
+
+    assert result.schema["packed"] == nw.Struct(
+        {"value": nw.Int64(), "flag": nw.Boolean()}
+    )
+    assert_equal_data(
+        result, {"packed": [{"value": value, "flag": False} for value in values]}
+    )
+
+
 def test_struct_raise_no_exprs(constructor: Constructor) -> None:
     df = nw.from_native(constructor(data))
     with pytest.raises(ValueError, match="expected at least 1 expression in 'struct'"):
