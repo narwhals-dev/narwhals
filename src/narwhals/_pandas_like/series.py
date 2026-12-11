@@ -362,7 +362,12 @@ class PandasLikeSeries(EagerSeries[Any]):
         if impl.is_pandas() and in_place and NUMPY_VERSION < (2,):  # pragma: no cover
             values_native = values_native.copy()
 
-        series.iloc[indices_native] = values_native
+        if impl.is_pandas():
+            # `iloc` aligns a Series on its index, which raises for nullable dtypes
+            # with missing values (pandas-dev/pandas#62473), so assign positionally.
+            series.iloc[indices_native] = values_native.array
+        else:  # pragma: no cover
+            series.iloc[indices_native] = values_native
 
         return None if in_place else self._with_native(series)
 
