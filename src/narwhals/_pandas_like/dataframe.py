@@ -9,12 +9,14 @@ import numpy as np
 from narwhals._compliant import EagerDataFrame
 from narwhals._pandas_like.series import PANDAS_TO_NUMPY_DTYPE_MISSING, PandasLikeSeries
 from narwhals._pandas_like.utils import (
+    PANDAS_VERSION,
     align_and_extract_native,
     broadcast_series_to_index,
     drop_null_keys,
     get_dtype_backend,
     import_array_module,
     is_dtype_numpy_nullable,
+    is_pandas_or_modin,
     iter_dtype_backends,
     narwhals_to_native_dtype,
     native_to_narwhals_dtype,
@@ -230,11 +232,23 @@ class PandasLikeDataFrame(
                 for ((key, dtype), backend) in zip(schema.items(), backends, strict=False)
                 if dtype is not None
             }
-            native = (
-                native.astype(native_schema, copy=False)  # type: ignore[call-arg]
-                if use_copy_flag
-                else native.astype(native_schema)
-            )
+            if is_pandas_or_modin(impl) and PANDAS_VERSION < (3,):
+                string_names = [
+                    name for name, dtype in native_schema.items() if dtype is str
+                ]
+                for name in string_names:
+                    native[name] = (
+                        PandasLikeSeries.from_native(native[name], context=context)
+                        .cast(context._version.dtypes.String)
+                        .native
+                    )
+                    del native_schema[name]
+            if native_schema:
+                native = (
+                    native.astype(native_schema, copy=False)  # type: ignore[call-arg]
+                    if use_copy_flag
+                    else native.astype(native_schema)
+                )
         return cls.from_native(native, context=context)
 
     @staticmethod
