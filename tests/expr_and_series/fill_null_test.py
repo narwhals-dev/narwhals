@@ -69,6 +69,32 @@ def test_fill_null_large_integer_with_float_pandas(dtype: str) -> None:
         ser.fill_null(1.5)
 
 
+@pytest.mark.parametrize("dtype", ["Int64", "int64[pyarrow]"])
+@pytest.mark.parametrize(
+    ("other", "expected"),
+    [([0, 0, 0], [1, 0, 3]), ([1.5, 2.5, 3.5], [1.0, 2.5, 3.0]), (7, [1, 7, 3])],
+)
+def test_fill_null_pandas_duplicate_index(
+    dtype: str, other: Any, expected: list[Any]
+) -> None:
+    pd = pytest.importorskip("pandas")
+    pytest.importorskip("pyarrow")
+    index = [0, 0, 1]
+    ser = nw.from_native(
+        pd.Series([1, None, 3], dtype=dtype, index=index), series_only=True
+    )
+    value = (
+        nw.from_native(pd.Series(other, index=index), series_only=True)
+        if isinstance(other, list)
+        else other
+    )
+
+    result = ser.fill_null(value).to_native()
+
+    assert result.tolist() == expected
+    assert list(result.index) == index
+
+
 def test_fill_null_exact_integer_with_float_pandas() -> None:
     pd = pytest.importorskip("pandas")
     ser = nw.from_native(pd.Series([2**53, None], dtype="Int64"), series_only=True)

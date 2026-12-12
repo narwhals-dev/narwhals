@@ -693,6 +693,17 @@ class PandasLikeSeries(EagerSeries[Any]):
         # TODO(Unassigned): If/when pandas exposes an API which distinguishes NaN vs null, use that.
         return self._with_native(ser != ser, preserve_broadcast=True)  # noqa: PLR0124
 
+    def _combine_first_positional(self, ser: Any, other: Any) -> Any:
+        # `combine_first` aligns on labels, which fails for duplicate indexes.
+        if len(ser) != len(other):  # a length-1 receiver is broadcast by the union
+            return ser.combine_first(other)
+        impl = self._implementation
+        positions = self.__native_namespace__().RangeIndex(len(ser))
+        result = set_index(ser, positions, implementation=impl).combine_first(
+            set_index(other, positions, implementation=impl)
+        )
+        return set_index(result, ser.index, implementation=impl)
+
     def fill_null(
         self,
         value: Self | NonNestedLiteral,
@@ -720,7 +731,8 @@ class PandasLikeSeries(EagerSeries[Any]):
                         native_value = ser.__class__(native_value, index=ser.index)
                     _validate_lossless_float_promotion(ser, native_value)
                     res_ser = self._with_native(
-                        ser.combine_first(native_value), preserve_broadcast=True
+                        self._combine_first_positional(ser, native_value),
+                        preserve_broadcast=True,
                     )
                 else:
                     res_ser = self._with_native(
