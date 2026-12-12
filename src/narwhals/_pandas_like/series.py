@@ -126,6 +126,34 @@ PANDAS_TO_NUMPY_DTYPE_MISSING = {
 }
 
 
+def _validate_lossless_float_promotion(ser: Any, other: Any) -> None:
+    """Raise if promoting integer `ser` to the floating dtype of `other` would round values."""
+    if other.dtype.kind != "f":
+        return
+    import numpy as np  # ignore-banned-import
+
+    # pandas promotes like NumPy, e.g. int64 with float32 gives float64.
+    promoted = np.result_type(
+        getattr(ser.dtype, "numpy_dtype", ser.dtype),
+        getattr(other.dtype, "numpy_dtype", other.dtype),
+    )
+    int_dtype = np.dtype("int64" if ser.dtype.kind == "i" else "uint64")
+    values = ser.dropna().to_numpy(dtype=int_dtype)
+    with np.errstate(all="ignore"):
+        as_float = values.astype(promoted)
+        # A float at or above the integer maximum rounded up past it, and casting it
+        # back would overflow, so it can't be compared in the round trip.
+        lossy = (as_float >= float(np.iinfo(int_dtype).max)) | (
+            as_float.astype(int_dtype) != values
+        )
+    if lossy.any():
+        msg = (
+            "Cannot fill an integer column with floating-point values: some "
+            f"integers cannot be represented exactly as {promoted}."
+        )
+        raise InvalidOperationError(msg)
+
+
 class PandasLikeSeries(EagerSeries[Any]):
     def __init__(
         self, native_series: Any, *, implementation: Implementation, version: Version
@@ -678,6 +706,23 @@ class PandasLikeSeries(EagerSeries[Any]):
         # TODO(Unassigned): If/when pandas exposes an API which distinguishes NaN vs null, use that.
         return self._with_native(ser != ser, preserve_broadcast=True)  # noqa: PLR0124
 
+    def _combine_first_positional(self, ser: Any, other: Any) -> Any:
+        # `combine_first` aligns on labels, which fails for duplicate indexes.
+        impl = self._implementation
+        positions = self.__native_namespace__().RangeIndex(len(ser))
+        result = set_index(ser, positions, implementation=impl).combine_first(
+            set_index(other, positions, implementation=impl)
+        )
+        return set_index(result, ser.index, implementation=impl)
+
+    def _fill_integer_nulls(self, ser: Any, native_value: Any) -> Any:
+        if not ser.isna().any():
+            return ser
+        if not isinstance(native_value, type(ser)):
+            native_value = ser.__class__(native_value, index=ser.index)
+        _validate_lossless_float_promotion(ser, native_value)
+        return self._combine_first_positional(ser, native_value)
+
     def fill_null(
         self,
         value: Self | NonNestedLiteral,
@@ -697,9 +742,18 @@ class PandasLikeSeries(EagerSeries[Any]):
             )
             if value is not None:
                 _, native_value = align_and_extract_native(self, value)
-                res_ser = self._with_native(
-                    ser.fillna(value=native_value, **kwargs), preserve_broadcast=True
-                )
+                if (
+                    self._implementation is Implementation.PANDAS
+                    and ser.dtype.kind in "iu"
+                ):
+                    res_ser = self._with_native(
+                        self._fill_integer_nulls(ser, native_value),
+                        preserve_broadcast=True,
+                    )
+                else:
+                    res_ser = self._with_native(
+                        ser.fillna(value=native_value, **kwargs), preserve_broadcast=True
+                    )
             else:
                 res_ser = self._with_native(
                     ser.ffill(limit=limit, **kwargs)

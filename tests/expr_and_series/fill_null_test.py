@@ -8,9 +8,11 @@ import pytest
 from packaging.version import Version as PkgVersion
 
 import narwhals as nw
+from narwhals.exceptions import InvalidOperationError
 from tests.utils import (
     DASK_VERSION,
     DUCKDB_VERSION,
+    PANDAS_VERSION,
     POLARS_VERSION,
     Constructor,
     ConstructorEager,
@@ -36,6 +38,110 @@ def test_fill_null(constructor: Constructor) -> None:
         "c": [5.0, 99, 3, 2, 1],
     }
     assert_equal_data(result, expected)
+
+
+def test_fill_null_integer_with_float(constructor: Constructor) -> None:
+    data = {"a": [1, None, 2]}
+    df = nw.from_native(constructor(data))
+
+    result = df.with_columns(nw.col("a").fill_null(1.5))
+
+    expected = {"a": [1.0, 1.5, 2.0]}
+    assert_equal_data(result, expected)
+
+
+def test_fill_null_integer_with_float_column(constructor: Constructor) -> None:
+    data = {"a": [None, 2, None], "b": [1.5, 2.0, 3.25]}
+    df = nw.from_native(constructor(data))
+
+    result = df.with_columns(nw.col("a").fill_null(nw.col("b")))
+
+    expected = {"a": [1.5, 2.0, 3.25], "b": [1.5, 2.0, 3.25]}
+    assert_equal_data(result, expected)
+
+
+# The pandas 1.x CI jobs can't promote nullable integers when filling with floats.
+nullable_integers_need_pandas_2 = pytest.mark.skipif(
+    PANDAS_VERSION < PkgVersion("2"),
+    reason="nullable integer columns can't be filled with floats on pandas<2",
+)
+
+
+@nullable_integers_need_pandas_2
+@pytest.mark.parametrize("dtype", ["Int64", "int64[pyarrow]"])
+@pytest.mark.parametrize("value", [2**60 + 1, 2**63 - 1])
+def test_fill_null_inexact_integer_with_float_pandas(dtype: str, value: int) -> None:
+    pd = pytest.importorskip("pandas")
+    pytest.importorskip("pyarrow")
+    ser = nw.from_native(pd.Series([value, None], dtype=dtype), series_only=True)
+
+    with pytest.raises(InvalidOperationError, match="represented exactly"):
+        ser.fill_null(1.5)
+
+
+@nullable_integers_need_pandas_2
+@pytest.mark.parametrize(
+    ("dtype", "value"), [("Int64", 2**53), ("Int64", 2**60), ("int64[pyarrow]", 2**53)]
+)
+def test_fill_null_exact_integer_with_float_pandas(dtype: str, value: int) -> None:
+    pd = pytest.importorskip("pandas")
+    pytest.importorskip("pyarrow")
+    ser = nw.from_native(pd.Series([value, None], dtype=dtype), series_only=True)
+
+    result = ser.fill_null(1.5)
+
+    assert_equal_data({"a": result}, {"a": [float(value), 1.5]})
+
+
+@pytest.mark.parametrize("dtype", ["int64", "Int64", "int64[pyarrow]"])
+def test_fill_null_integer_without_nulls_is_unchanged_pandas(dtype: str) -> None:
+    pd = pytest.importorskip("pandas")
+    pytest.importorskip("pyarrow")
+    ser = nw.from_native(pd.Series([2**60 + 1, 2], dtype=dtype), series_only=True)
+
+    result = ser.fill_null(1.5)
+
+    assert result.dtype == ser.dtype
+    assert_equal_data({"a": result}, {"a": [2**60 + 1, 2]})
+
+
+@nullable_integers_need_pandas_2
+def test_fill_null_integer_with_float32_series_pandas() -> None:
+    # `Int64` with `float32` is promoted to `Float64`, which holds 2**24 + 1 exactly.
+    pd = pytest.importorskip("pandas")
+    ser = nw.from_native(pd.Series([2**24 + 1, None], dtype="Int64"), series_only=True)
+    other = nw.from_native(pd.Series([1.0, 1.0], dtype="float32"), series_only=True)
+
+    result = ser.fill_null(other)
+
+    assert_equal_data({"a": result}, {"a": [float(2**24 + 1), 1.0]})
+
+
+@nullable_integers_need_pandas_2
+@pytest.mark.parametrize("dtype", ["Int64", "int64[pyarrow]"])
+@pytest.mark.parametrize(
+    ("other", "expected"),
+    [([0, 0, 0], [1, 0, 3]), ([1.5, 2.5, 3.5], [1.0, 2.5, 3.0]), (7, [1, 7, 3])],
+)
+def test_fill_null_pandas_duplicate_index(
+    dtype: str, other: Any, expected: list[Any]
+) -> None:
+    pd = pytest.importorskip("pandas")
+    pytest.importorskip("pyarrow")
+    index = [0, 0, 1]
+    ser = nw.from_native(
+        pd.Series([1, None, 3], dtype=dtype, index=index), series_only=True
+    )
+    value = (
+        nw.from_native(pd.Series(other, index=index), series_only=True)
+        if isinstance(other, list)
+        else other
+    )
+
+    result = ser.fill_null(value).to_native()
+
+    assert result.tolist() == expected
+    assert list(result.index) == index
 
 
 def test_fill_null_scalar_receiver(
