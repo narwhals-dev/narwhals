@@ -130,13 +130,22 @@ def _validate_lossless_float_promotion(ser: Any, other: Any) -> None:
     """Raise if promoting integer `ser` to the floating dtype of `other` would round values."""
     if other.dtype.kind != "f":
         return
-    float_dtype = getattr(other.dtype, "numpy_dtype", other.dtype)
-    limit = 1 << {2: 11, 4: 24, 8: 53}.get(float_dtype.itemsize, 64)
-    if (ser > limit).any() or (ser < -limit).any():
+    import numpy as np  # ignore-banned-import
+
+    float_dtype = np.dtype(getattr(other.dtype, "numpy_dtype", other.dtype))
+    int_dtype = np.dtype("int64" if ser.dtype.kind == "i" else "uint64")
+    values = ser.dropna().to_numpy(dtype=int_dtype)
+    with np.errstate(all="ignore"):
+        as_float = values.astype(float_dtype)
+        # A float at or above the integer maximum rounded up past it, and casting it
+        # back would overflow, so it can't be compared in the round trip.
+        lossy = (as_float >= float(np.iinfo(int_dtype).max)) | (
+            as_float.astype(int_dtype) != values
+        )
+    if lossy.any():
         msg = (
-            "Cannot fill an integer column with floating-point values without "
-            f"losing precision: values beyond ±{limit} cannot be represented "
-            f"exactly as {other.dtype}."
+            "Cannot fill an integer column with floating-point values: some "
+            f"integers cannot be represented exactly as {other.dtype}."
         )
         raise InvalidOperationError(msg)
 

@@ -12,6 +12,7 @@ from narwhals.exceptions import InvalidOperationError
 from tests.utils import (
     DASK_VERSION,
     DUCKDB_VERSION,
+    PANDAS_VERSION,
     POLARS_VERSION,
     Constructor,
     ConstructorEager,
@@ -59,16 +60,40 @@ def test_fill_null_integer_with_float_column(constructor: Constructor) -> None:
     assert_equal_data(result, expected)
 
 
+# The pandas 1.x CI jobs can't promote nullable integers when filling with floats.
+nullable_integers_need_pandas_2 = pytest.mark.skipif(
+    PANDAS_VERSION < PkgVersion("2"),
+    reason="nullable integer columns can't be filled with floats on pandas<2",
+)
+
+
+@nullable_integers_need_pandas_2
 @pytest.mark.parametrize("dtype", ["Int64", "int64[pyarrow]"])
-def test_fill_null_large_integer_with_float_pandas(dtype: str) -> None:
+@pytest.mark.parametrize("value", [2**60 + 1, 2**63 - 1])
+def test_fill_null_inexact_integer_with_float_pandas(dtype: str, value: int) -> None:
     pd = pytest.importorskip("pandas")
     pytest.importorskip("pyarrow")
-    ser = nw.from_native(pd.Series([2**60 + 1, None], dtype=dtype), series_only=True)
+    ser = nw.from_native(pd.Series([value, None], dtype=dtype), series_only=True)
 
-    with pytest.raises(InvalidOperationError, match="without losing precision"):
+    with pytest.raises(InvalidOperationError, match="represented exactly"):
         ser.fill_null(1.5)
 
 
+@nullable_integers_need_pandas_2
+@pytest.mark.parametrize(
+    ("dtype", "value"), [("Int64", 2**53), ("Int64", 2**60), ("int64[pyarrow]", 2**53)]
+)
+def test_fill_null_exact_integer_with_float_pandas(dtype: str, value: int) -> None:
+    pd = pytest.importorskip("pandas")
+    pytest.importorskip("pyarrow")
+    ser = nw.from_native(pd.Series([value, None], dtype=dtype), series_only=True)
+
+    result = ser.fill_null(1.5)
+
+    assert_equal_data({"a": result}, {"a": [float(value), 1.5]})
+
+
+@nullable_integers_need_pandas_2
 @pytest.mark.parametrize("dtype", ["Int64", "int64[pyarrow]"])
 @pytest.mark.parametrize(
     ("other", "expected"),
@@ -93,15 +118,6 @@ def test_fill_null_pandas_duplicate_index(
 
     assert result.tolist() == expected
     assert list(result.index) == index
-
-
-def test_fill_null_exact_integer_with_float_pandas() -> None:
-    pd = pytest.importorskip("pandas")
-    ser = nw.from_native(pd.Series([2**53, None], dtype="Int64"), series_only=True)
-
-    result = ser.fill_null(1.5)
-
-    assert_equal_data({"a": result}, {"a": [float(2**53), 1.5]})
 
 
 def test_fill_null_scalar_receiver(
