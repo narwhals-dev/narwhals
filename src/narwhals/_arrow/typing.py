@@ -14,7 +14,7 @@ if TYPE_CHECKING:
         AggregateOptions,  # noqa: F401
         Aggregation,  # noqa: F401
     )
-    from pyarrow._stubs_typing import (  # pyright: ignore[reportMissingModuleSource]  # pyright: ignore[reportMissingModuleSource]  # pyright: ignore[reportMissingModuleSource]
+    from pyarrow._stubs_typing import (
         Indices,
         Mask,  # noqa: F401
         Order,  # noqa: F401

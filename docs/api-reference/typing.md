@@ -21,6 +21,7 @@ Narwhals comes fully statically typed. In addition to `nw.DataFrame`, `nw.Expr`,
         - Backend
         - EagerAllowed
         - LazyAllowed
+        - NoDefault
         - IntoDType
         - IntoSchema
         - SizeUnit
@@ -62,7 +63,7 @@ def func(df_native: IntoDataFrameT) -> IntoDataFrameT:
 reveal_type(func(df))
 
 
-@nw.narwhalify(strict=True)
+@nw.narwhalify(pass_through=False)
 def func_2(df: DataFrameT) -> DataFrameT:
     return df.select(b=nw.col("a"))
 

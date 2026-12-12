@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from importlib.util import find_spec
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -14,8 +13,7 @@ from narwhals.stable.v2.dependencies import is_into_lazyframe as v2_is_into_lazy
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
-
-    from typing_extensions import Self
+    from typing import Self
 
     from tests.dependencies.conftest import AlwaysHasAttr
     from tests.utils import Constructor
@@ -77,11 +75,9 @@ def test_is_into_lazyframe_numpy() -> None:
 
 
 def test_is_into_lazyframe_other(always_has_attr: AlwaysHasAttr) -> None:
-    # If `test_plugin` is installed, a plain `dict` is convertible to a LazyFrame.
-    expected = find_spec("test_plugin") is not None
-    assert is_into_lazyframe(data) is expected
-    assert v1_is_into_lazyframe(data) is expected
-    assert v2_is_into_lazyframe(data) is expected
+    assert not is_into_lazyframe(data)
+    assert not v1_is_into_lazyframe(data)
+    assert not v2_is_into_lazyframe(data)
 
     assert is_into_lazyframe(DictLazyFrame(data))
     assert v1_is_into_lazyframe(DictLazyFrame(data))

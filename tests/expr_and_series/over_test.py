@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import random
+from collections import Counter
 from contextlib import nullcontext as does_not_raise
 
 import pytest
@@ -249,8 +251,7 @@ def test_over_anonymous_cumulative(
         if df.implementation.is_pyarrow()
         else pytest.raises(KeyError)
         if df.implementation.is_modin()
-        or (df.implementation.is_pandas() and PANDAS_VERSION < PkgVersion("1.3"))
-        # TODO(unassigned): bug in old pandas + modin.
+        # TODO(unassigned): bug in modin.
         # df.groupby('a')[['a', 'b']].cum_sum() excludes `'a'` from result
         else does_not_raise()
     )
@@ -466,8 +467,6 @@ def test_aggregation_over_without_partition_by(
 def test_len_over_2369(constructor: Constructor, request: pytest.FixtureRequest) -> None:
     if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
         pytest.skip()
-    if "pandas" in str(constructor) and PANDAS_VERSION < PkgVersion("1.5"):
-        pytest.skip()
     if any(x in str(constructor) for x in ("modin", "cudf")):
         # https://github.com/modin-project/modin/issues/7508
         # https://github.com/rapidsai/cudf/issues/18491
@@ -617,3 +616,19 @@ def test_mutability(constructor: Constructor) -> None:
     assert_equal_data(result, {"a": [2.0, 2.0, 4.0], "b": [1, 2, 3]})
     result = df.select(expr)
     assert_equal_data(result, {"a": [16 / 3]})
+
+
+@pytest.mark.parametrize("null_keys", [False, True])
+def test_over_partition_by_keeps_row_order_many_rows(*, null_keys: bool) -> None:
+    # PyArrow's join reorders a table that spans several batches.
+    pytest.importorskip("pyarrow")
+    import pyarrow as pa
+
+    rng = random.Random(0)  # noqa: S311
+    keys: list[int | None] = [rng.randrange(1_000) for _ in range(200_000)]
+    if null_keys:
+        keys = [None if key is not None and key < 100 else key for key in keys]
+    df = nw.from_native(pa.table({"g": keys, "x": [1] * len(keys)}), eager_only=True)
+    result = df.select(nw.col("x").sum().over("g"))["x"].to_list()
+    counts = Counter(keys)
+    assert result == [counts[key] for key in keys]

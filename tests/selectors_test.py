@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Literal
 
 import pytest
@@ -9,6 +9,7 @@ from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 import narwhals.selectors as ncs
+from narwhals.exceptions import InvalidOperationError
 from tests.utils import (
     PANDAS_VERSION,
     POLARS_VERSION,
@@ -253,7 +254,7 @@ def test_datetime(constructor: Constructor, request: pytest.FixtureRequest) -> N
     assert df.with_columns(
         nw.col("ts_ms").dt.replace_time_zone("UTC").alias("ts_utc")
     ).select(
-        ncs.datetime(time_unit=["ms", "us"], time_zone=[None, timezone.utc])
+        ncs.datetime(time_unit=["ms", "us"], time_zone=[None, UTC])
     ).collect_schema().names() == ["ts_ms", "ts_us", "ts_utc"]
 
 
@@ -283,22 +284,26 @@ def test_datetime_no_tz(constructor: Constructor) -> None:
         (ncs.boolean() & True, ["d"]),
         (ncs.boolean() | True, ["d"]),
         (ncs.numeric() - 1, ["a", "c"]),
+        (ncs.numeric() ^ ncs.boolean(), ["a", "c", "d"]),
+        (ncs.boolean() ^ ncs.numeric(), ["a", "c", "d"]),
+        (ncs.numeric() ^ ncs.by_dtype(nw.Int64), ["c"]),
+        (ncs.by_dtype(nw.Int64) ^ ncs.numeric(), ["c"]),
+        (ncs.numeric() ^ ncs.numeric(), []),
         (ncs.all(), ["a", "b", "c", "d"]),
     ],
 )
 def test_set_ops(
-    constructor: Constructor,
-    selector: nw.selectors.Selector,
-    expected: list[str],
-    request: pytest.FixtureRequest,
+    constructor: Constructor, selector: nw.selectors.Selector, expected: list[str]
 ) -> None:
-    if (
-        any(x in str(constructor) for x in ("duckdb", "sqlframe", "ibis"))
-        and not expected
-    ):
-        # https://github.com/narwhals-dev/narwhals/issues/2469
-        request.applymarker(pytest.mark.xfail)
     df = nw.from_native(constructor(data))
+    if not expected and df.implementation in {
+        nw.Implementation.DUCKDB,
+        nw.Implementation.IBIS,
+        nw.Implementation.SQLFRAME,
+    }:
+        with pytest.raises(InvalidOperationError, match="zero columns"):
+            df.select(selector)
+        return
     result = df.select(selector).collect_schema().names()
     assert result == expected
 
@@ -315,6 +320,13 @@ def test_subtract_expr(constructor: Constructor) -> None:
     assert_equal_data(result, expected)
 
 
+def test_xor_expr(constructor: Constructor) -> None:
+    df = nw.from_native(constructor(data))
+    result = df.select(ncs.boolean() ^ nw.col("d"))
+    expected = {"d": [False, False, False]}
+    assert_equal_data(result, expected)
+
+
 def test_set_ops_invalid(constructor: Constructor) -> None:
     df = nw.from_native(constructor(data))
     with pytest.raises((NotImplementedError, ValueError)):
@@ -323,6 +335,8 @@ def test_set_ops_invalid(constructor: Constructor) -> None:
         df.select(1 | ncs.numeric())
     with pytest.raises((NotImplementedError, ValueError)):
         df.select(1 & ncs.numeric())
+    with pytest.raises((NotImplementedError, ValueError)):
+        df.select(1 ^ ncs.numeric())
 
     with pytest.raises(
         TypeError,

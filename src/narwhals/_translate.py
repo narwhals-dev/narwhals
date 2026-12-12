@@ -69,14 +69,20 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 from narwhals._typing_compat import TypeVar
 
 if TYPE_CHECKING:
-    from typing import TypeAlias
+    from typing import Required, Self, TypeAlias
 
     import pyarrow as pa
-    from typing_extensions import Required, Self, TypedDict, TypeIs
+    from typing_extensions import TypedDict, TypeIs
 
 
 class ArrowStreamExportable(Protocol):
     def __arrow_c_stream__(self, requested_schema: object | None = None) -> object: ...
+
+
+class ArrowArrayExportable(Protocol):
+    def __arrow_c_array__(
+        self, requested_schema: object | None = None
+    ) -> tuple[object, object]: ...
 
 
 ToNumpyT_co = TypeVar("ToNumpyT_co", covariant=True)
@@ -145,6 +151,15 @@ IntoArrowTable: TypeAlias = "ArrowStreamExportable | pa.Table"
 
 [Arrow PyCapsule Interface]: https://arrow.apache.org/docs/format/CDataInterface/PyCapsuleInterface.html#arrowstream-export
 [`pyarrow.Table`]: https://arrow.apache.org/docs/python/generated/pyarrow.Table.html
+"""
+IntoArrowSeries: TypeAlias = (
+    "ArrowArrayExportable | ArrowStreamExportable | pa.Array[Any] | pa.ChunkedArray[Any]"
+)
+"""An object supporting the [Arrow PyCapsule Interface], or a native [`pyarrow.Array`] or [`pyarrow.ChunkedArray`].
+
+[Arrow PyCapsule Interface]: https://arrow.apache.org/docs/format/CDataInterface/PyCapsuleInterface.html#arrowarray-export
+[`pyarrow.Array`]: https://arrow.apache.org/docs/python/generated/pyarrow.Array.html
+[`pyarrow.ChunkedArray`]: https://arrow.apache.org/docs/python/generated/pyarrow.ChunkedArray.html
 """
 ToArrowT_co = TypeVar("ToArrowT_co", covariant=True)
 FromArrowDT_contra = TypeVar(

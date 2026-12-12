@@ -22,8 +22,7 @@ from narwhals.exceptions import InvalidOperationError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
-
-    from typing_extensions import Self
+    from typing import Self
 
     from narwhals._compliant.typing import AliasNames, WindowFunction
     from narwhals._sql.expr_dt import SQLExprDateTimeNamesSpace
@@ -394,6 +393,15 @@ class SQLExpr(LazyExpr[SQLLazyFrameT, NativeExprT], Protocol[SQLLazyFrameT, Nati
 
     def __or__(self, other: Self) -> Self:
         return self._with_binary(lambda expr, other: expr.__or__(other), other)
+
+    def __xor__(self, other: Self) -> Self:
+        # SQL-like backends lack a boolean xor; `a != b` would accept integers.
+        return self._with_binary(
+            lambda expr, other: expr.__or__(other).__and__(
+                expr.__and__(other).__invert__()
+            ),
+            other,
+        )
 
     def __floordiv__(self, other: Self) -> Self:
         def func(expr: NativeExprT, other: NativeExprT) -> NativeExprT:
@@ -978,6 +986,8 @@ class SQLExpr(LazyExpr[SQLLazyFrameT, NativeExprT], Protocol[SQLLazyFrameT, Nati
 
     @property
     def dt(self) -> SQLExprDateTimeNamesSpace[Self]: ...
+
+    bin_intervals = not_implemented()  # type: ignore[misc]
 
     # Length-changing expressions can't be expressed in SQL, but the equivalent
     # frame-level methods can, so point users at those.

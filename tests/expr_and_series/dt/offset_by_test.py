@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from contextlib import nullcontext as does_not_raise
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from typing import Any
 
 import pytest
@@ -21,9 +21,9 @@ data = {
     "a": [datetime(2021, 3, 1, 12, 34, 56, 49012), datetime(2020, 1, 2, 2, 4, 14, 715123)]
 }
 
-data_tz = {"a": [datetime(2024, 1, 1, tzinfo=timezone.utc)]}
+data_tz = {"a": [datetime(2024, 1, 1, tzinfo=UTC)]}
 
-data_dst = {"a": [datetime(2020, 10, 25, tzinfo=timezone.utc)]}
+data_dst = {"a": [datetime(2020, 10, 25, tzinfo=UTC)]}
 
 
 @pytest.mark.parametrize(

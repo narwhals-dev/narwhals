@@ -12,6 +12,7 @@ from narwhals._polars.utils import (
     PolarsCatNamespace,
     PolarsDateTimeNamespace,
     PolarsListNamespace,
+    PolarsMapNamespace,
     PolarsStringNamespace,
     PolarsStructNamespace,
     extract_args_kwargs,
@@ -23,8 +24,7 @@ from narwhals._utils import NO_DEFAULT, Implementation, floor_mod, requires
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
-
-    from typing_extensions import Self
+    from typing import Literal, Self
 
     from narwhals._compliant.typing import Accessor
     from narwhals._expression_parsing import ExprMetadata
@@ -104,6 +104,14 @@ class PolarsExpr:
     def _renamed_min_periods(self, min_samples: int, /) -> dict[str, Any]:
         name = "min_periods" if self._backend_version < (1, 21, 0) else "min_samples"
         return {name: min_samples}
+
+    def approx_quantile(self, quantile: float) -> Self:
+        result = (
+            self.native.quantile(quantile, "linear")
+            if BACKEND_VERSION < (2,)
+            else self.native.approx_quantile(quantile)
+        )
+        return self._with_native(result)
 
     def cast(self, dtype: IntoDType) -> Self:
         dtype_pl = narwhals_to_native_dtype(dtype, self._version)
@@ -239,6 +247,33 @@ class PolarsExpr:
         native = self.native.map_batches(function, return_dtype_pl, **kwargs)
         return self._with_native(native)
 
+    @requires.backend_version((0, 20, 8))
+    def bin_intervals(
+        self,
+        intervals: Sequence[float],
+        *,
+        labels: Sequence[str] | Literal[False],
+        right_closed: bool,
+    ) -> Self:
+        if BACKEND_VERSION < (2,):
+            bin_labels = (
+                [str(i) for i in range(len(intervals) + 1)] if labels is False else labels
+            )
+            # Polars cut maps NaN to null. Positive infinity belongs to the last bin.
+            native = (
+                self.native.fill_nan(float("inf"))
+                .cut(intervals, labels=bin_labels, left_closed=not right_closed)
+                .cast(pl.Enum(bin_labels))
+            )
+            if labels is False:
+                native = native.to_physical().cast(pl.UInt32)
+        else:
+            breaks = pl.Series(intervals, dtype=pl.Float64)
+            native = self.native.bin_intervals(
+                breaks, labels=labels, right_closed=right_closed
+            )
+        return self._with_native(native)
+
     @requires.backend_version((1,))
     def replace_strict(
         self,
@@ -288,6 +323,20 @@ class PolarsExpr:
             # Polars < 1.0 orders selector unions left to right instead of by schema.
             native = pl.selectors.all() & native
         return self._with_native(native)
+
+    def __xor__(self, other: PolarsExpr) -> Self:
+        other_native = extract_native(other)
+        if is_selector(self.native):
+            if not is_selector(other_native):
+                # Polars < 2.0 turns `selector ^ pl.col(...)` into a set operation.
+                return self._with_native(self.native.as_expr() ^ other_native)
+            if BACKEND_VERSION < (1,):
+                # No selector `^` before 1.0; `all() &` restores schema order, as in `__or__`.
+                return self._with_native(
+                    pl.selectors.all()
+                    & ((self.native - other_native) | (other_native - self.native))
+                )
+        return self._with_native(self.native ^ other_native)
 
     def __add__(self, other: Any) -> Self:
         return self._with_native(self.native.__add__(extract_native(other)))
@@ -366,6 +415,10 @@ class PolarsExpr:
     @property
     def list(self) -> PolarsExprListNamespace:
         return PolarsExprListNamespace(self)
+
+    @property
+    def map(self) -> PolarsExprMapNamespace:
+        return PolarsExprMapNamespace(self)
 
     @property
     def struct(self) -> PolarsExprStructNamespace:
@@ -574,6 +627,11 @@ class PolarsExprListNamespace(
         if self.compliant._backend_version < (1, 28):
             contains = pl.when(native.is_not_null()).then(contains)
         return self.compliant._with_native(contains)
+
+
+class PolarsExprMapNamespace(
+    PolarsExprNamespace, PolarsMapNamespace[PolarsExpr, pl.Expr]
+): ...
 
 
 class PolarsExprStructNamespace(

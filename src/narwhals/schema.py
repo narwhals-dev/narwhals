@@ -25,12 +25,12 @@ from narwhals.dtypes import DType
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
-    from typing import Any, ClassVar
+    from typing import Any, ClassVar, Self
 
     import polars as pl
     import pyarrow as pa
     from _typeshed import SupportsItems
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals.typing import (
         DTypeBackend,
