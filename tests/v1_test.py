@@ -46,7 +46,7 @@ from tests.utils import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
-    from typing import TypeVar, assert_type
+    from typing import Literal, TypeVar, assert_type
 
     from narwhals.dtypes import DType
     from narwhals.stable.v1.typing import (
@@ -332,6 +332,66 @@ def test_all_nulls_pandas() -> None:
         nw_v1.from_native(pd.Series([None] * 3, dtype="object"), series_only=True).dtype
         == nw_v1.Object
     )
+
+
+@pytest.mark.parametrize("backend", ["pandas", "modin"])
+@pytest.mark.parametrize("late_values", [False, True], ids=["all-null", "late-values"])
+def test_from_dicts_string_schema_with_null_prefix(
+    backend: Literal["pandas", "modin"], *, late_values: bool
+) -> None:
+    pd = pytest.importorskip("pandas")
+    if backend == "modin":  # pragma: no cover
+        pytest.importorskip("modin.pandas")
+
+    tail: list[dict[str, str | int]] = (
+        [{"flag": value} for value in ("review", "None", "nan", 7)] if late_values else []
+    )
+    schema = {"flag": nw_v1.String()}
+    frame = nw_v1.from_dicts([{}] * 100 + tail, schema=schema, backend=backend)
+    native = frame.to_native()
+    if backend == "modin":  # pragma: no cover
+        assert is_modin_dataframe(native)
+
+    flag = frame["flag"]
+    nulls = [True] * 100 + [False] * len(tail)
+    assert flag.is_null().to_list() == nulls
+    assert frame.schema == schema
+    assert flag.dtype == nw_v1.String()
+    assert flag.to_list()[100:] == (["review", "None", "nan", "7"] if late_values else [])
+    if PANDAS_VERSION < PkgVersion("3"):
+        assert isinstance(native["flag"].dtype, pd.StringDtype)
+    round_trip = nw_v1.from_native(native)
+    assert round_trip.schema == schema
+    assert round_trip["flag"].is_null().to_list() == nulls
+
+
+def test_from_dicts_keeps_dense_and_empty_string_schemas() -> None:
+    pd = pytest.importorskip("pandas")
+    legacy_strings = (
+        pd.option_context("future.infer_string", False)
+        if PkgVersion("2.1") <= PANDAS_VERSION < PkgVersion("3")
+        else does_not_raise()
+    )
+    with legacy_strings:
+        frame = nw_v1.from_dicts(
+            [{"flag": "review", "unknown": None}, {"flag": None, "unknown": None}],
+            schema={"flag": nw_v1.String(), "unknown": None},
+            backend="pandas",
+        )
+        empty = nw_v1.from_dicts([], schema={"flag": nw_v1.String()}, backend="pandas")
+    assert frame.schema == {"flag": nw_v1.String(), "unknown": nw_v1.Object()}
+    flag = frame["flag"]
+    assert flag.is_null().to_list() == [False, True]
+    assert flag[0] == "review"
+    assert empty.shape == (0, 1)
+    if PANDAS_VERSION < PkgVersion("3"):
+        native_flag = frame.to_native()["flag"]
+        assert native_flag.dtype == "object"
+        assert native_flag.iloc[1] is None
+        assert empty.schema == {"flag": nw_v1.Object()}
+        assert empty.to_native()["flag"].dtype == "object"
+    else:
+        assert empty.schema == {"flag": nw_v1.String()}
 
 
 def test_int_select_pandas() -> None:
