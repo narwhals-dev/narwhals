@@ -708,14 +708,20 @@ class PandasLikeSeries(EagerSeries[Any]):
 
     def _combine_first_positional(self, ser: Any, other: Any) -> Any:
         # `combine_first` aligns on labels, which fails for duplicate indexes.
-        if len(ser) != len(other):  # a length-1 receiver is broadcast by the union
-            return ser.combine_first(other)
         impl = self._implementation
         positions = self.__native_namespace__().RangeIndex(len(ser))
         result = set_index(ser, positions, implementation=impl).combine_first(
             set_index(other, positions, implementation=impl)
         )
         return set_index(result, ser.index, implementation=impl)
+
+    def _fill_integer_nulls(self, ser: Any, native_value: Any) -> Any:
+        if not ser.isna().any():
+            return ser
+        if not isinstance(native_value, type(ser)):
+            native_value = ser.__class__(native_value, index=ser.index)
+        _validate_lossless_float_promotion(ser, native_value)
+        return self._combine_first_positional(ser, native_value)
 
     def fill_null(
         self,
@@ -740,11 +746,8 @@ class PandasLikeSeries(EagerSeries[Any]):
                     self._implementation is Implementation.PANDAS
                     and ser.dtype.kind in "iu"
                 ):
-                    if not isinstance(native_value, type(ser)):
-                        native_value = ser.__class__(native_value, index=ser.index)
-                    _validate_lossless_float_promotion(ser, native_value)
                     res_ser = self._with_native(
-                        self._combine_first_positional(ser, native_value),
+                        self._fill_integer_nulls(ser, native_value),
                         preserve_broadcast=True,
                     )
                 else:
