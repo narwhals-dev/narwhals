@@ -94,6 +94,18 @@ def test_fill_null_exact_integer_with_float_pandas(dtype: str, value: int) -> No
 
 
 @nullable_integers_need_pandas_2
+def test_fill_null_integer_with_float32_series_pandas() -> None:
+    # `Int64` with `float32` is promoted to `Float64`, which holds 2**24 + 1 exactly.
+    pd = pytest.importorskip("pandas")
+    ser = nw.from_native(pd.Series([2**24 + 1, None], dtype="Int64"), series_only=True)
+    other = nw.from_native(pd.Series([1.0, 1.0], dtype="float32"), series_only=True)
+
+    result = ser.fill_null(other)
+
+    assert_equal_data({"a": result}, {"a": [float(2**24 + 1), 1.0]})
+
+
+@nullable_integers_need_pandas_2
 @pytest.mark.parametrize("dtype", ["Int64", "int64[pyarrow]"])
 @pytest.mark.parametrize(
     ("other", "expected"),

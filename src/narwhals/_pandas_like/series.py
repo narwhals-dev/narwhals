@@ -132,11 +132,15 @@ def _validate_lossless_float_promotion(ser: Any, other: Any) -> None:
         return
     import numpy as np  # ignore-banned-import
 
-    float_dtype = np.dtype(getattr(other.dtype, "numpy_dtype", other.dtype))
+    # pandas promotes like NumPy, e.g. int64 with float32 gives float64.
+    promoted = np.result_type(
+        getattr(ser.dtype, "numpy_dtype", ser.dtype),
+        getattr(other.dtype, "numpy_dtype", other.dtype),
+    )
     int_dtype = np.dtype("int64" if ser.dtype.kind == "i" else "uint64")
     values = ser.dropna().to_numpy(dtype=int_dtype)
     with np.errstate(all="ignore"):
-        as_float = values.astype(float_dtype)
+        as_float = values.astype(promoted)
         # A float at or above the integer maximum rounded up past it, and casting it
         # back would overflow, so it can't be compared in the round trip.
         lossy = (as_float >= float(np.iinfo(int_dtype).max)) | (
@@ -145,7 +149,7 @@ def _validate_lossless_float_promotion(ser: Any, other: Any) -> None:
     if lossy.any():
         msg = (
             "Cannot fill an integer column with floating-point values: some "
-            f"integers cannot be represented exactly as {other.dtype}."
+            f"integers cannot be represented exactly as {promoted}."
         )
         raise InvalidOperationError(msg)
 
