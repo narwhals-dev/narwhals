@@ -124,6 +124,10 @@ def native_to_narwhals_dtype(  # noqa: C901, PLR0912
         )
     if isinstance(dtype, native.BinaryType):
         return dtypes.Binary()
+    if (
+        day_time_interval := getattr(native, "DayTimeIntervalType", None)
+    ) is not None and isinstance(dtype, day_time_interval):
+        return dtypes.Duration("us")
     return dtypes.Unknown()  # pragma: no cover
 
 
@@ -186,6 +190,15 @@ def narwhals_to_native_dtype(  # noqa: C901
             raise ValueError(msg)
         # TODO(unassigned): cover once https://github.com/narwhals-dev/narwhals/issues/2742 addressed
         return native.TimestampType()  # pragma: no cover
+    if isinstance_or_issubclass(dtype, dtypes.Duration):
+        day_time_interval = getattr(native, "DayTimeIntervalType", None)
+        if day_time_interval is None:
+            msg = "Converting to Duration dtype is not supported for SQLFrame backend."
+            raise UnsupportedDTypeError(msg)
+        if (tu := dtype.time_unit) != "us":
+            msg = f"Only microsecond precision is supported for PySpark, got: {tu}."
+            raise ValueError(msg)
+        return day_time_interval()
     if isinstance_or_issubclass(dtype, (dtypes.List, dtypes.Array)):
         return native.ArrayType(
             elementType=narwhals_to_native_dtype(dtype.inner, version, native, session)
