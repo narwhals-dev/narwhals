@@ -126,6 +126,21 @@ PANDAS_TO_NUMPY_DTYPE_MISSING = {
 }
 
 
+def _validate_lossless_float_promotion(ser: Any, other: Any) -> None:
+    """Raise if promoting integer `ser` to the floating dtype of `other` would round values."""
+    if other.dtype.kind != "f":
+        return
+    float_dtype = getattr(other.dtype, "numpy_dtype", other.dtype)
+    limit = 1 << {2: 11, 4: 24, 8: 53}.get(float_dtype.itemsize, 64)
+    if (ser > limit).any() or (ser < -limit).any():
+        msg = (
+            "Cannot fill an integer column with floating-point values without "
+            f"losing precision: values beyond ±{limit} cannot be represented "
+            f"exactly as {other.dtype}."
+        )
+        raise InvalidOperationError(msg)
+
+
 class PandasLikeSeries(EagerSeries[Any]):
     def __init__(
         self, native_series: Any, *, implementation: Implementation, version: Version
@@ -703,6 +718,7 @@ class PandasLikeSeries(EagerSeries[Any]):
                 ):
                     if not isinstance(native_value, type(ser)):
                         native_value = ser.__class__(native_value, index=ser.index)
+                    _validate_lossless_float_promotion(ser, native_value)
                     res_ser = self._with_native(
                         ser.combine_first(native_value), preserve_broadcast=True
                     )

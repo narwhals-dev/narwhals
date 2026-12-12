@@ -22,6 +22,16 @@ def test_coalesce_numeric(constructor: Constructor) -> None:
     assert_equal_data(result, expected)
 
 
+def test_coalesce_integer_with_float(constructor: Constructor) -> None:
+    data = {"a": [None, 2, None], "b": [1.5, 2.0, 3.25]}
+    df = nw.from_native(constructor(data))
+
+    result = df.select(nw.coalesce("a", "b"))
+
+    assert result.collect_schema()["a"] == nw.Float64()
+    assert_equal_data(result, {"a": [1.5, 2.0, 3.25]})
+
+
 def test_coalesce_strings(constructor: Constructor) -> None:
     data = {
         "a": ["0", None, None, None, None],

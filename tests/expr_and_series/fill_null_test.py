@@ -8,6 +8,7 @@ import pytest
 from packaging.version import Version as PkgVersion
 
 import narwhals as nw
+from narwhals.exceptions import InvalidOperationError
 from tests.utils import (
     DASK_VERSION,
     DUCKDB_VERSION,
@@ -56,6 +57,25 @@ def test_fill_null_integer_with_float_column(constructor: Constructor) -> None:
 
     expected = {"a": [1.5, 2.0, 3.25], "b": [1.5, 2.0, 3.25]}
     assert_equal_data(result, expected)
+
+
+@pytest.mark.parametrize("dtype", ["Int64", "int64[pyarrow]"])
+def test_fill_null_large_integer_with_float_pandas(dtype: str) -> None:
+    pd = pytest.importorskip("pandas")
+    pytest.importorskip("pyarrow")
+    ser = nw.from_native(pd.Series([2**60 + 1, None], dtype=dtype), series_only=True)
+
+    with pytest.raises(InvalidOperationError, match="without losing precision"):
+        ser.fill_null(1.5)
+
+
+def test_fill_null_exact_integer_with_float_pandas() -> None:
+    pd = pytest.importorskip("pandas")
+    ser = nw.from_native(pd.Series([2**53, None], dtype="Int64"), series_only=True)
+
+    result = ser.fill_null(1.5)
+
+    assert_equal_data({"a": result}, {"a": [float(2**53), 1.5]})
 
 
 def test_fill_null_scalar_receiver(
