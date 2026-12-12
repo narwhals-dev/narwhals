@@ -151,6 +151,34 @@ def test_rolling_sum_expr_lazy_grouped(
     assert_equal_data(result, expected)
 
 
+def test_rolling_sum_expr_eager_interleaved_groups(
+    constructor_eager: ConstructorEager, request: pytest.FixtureRequest
+) -> None:
+    if "polars" in str(constructor_eager) and POLARS_VERSION < PkgVersion("1.10"):
+        pytest.skip()
+    if any(x in str(constructor_eager) for x in ("pyarrow_table", "modin")):
+        request.applymarker(pytest.mark.xfail)
+    data = {"g": ["x", "y", "x", "y", "x", "x"], "a": [1, 2, 3, 4, 5, 6]}
+    df = nw.from_native(constructor_eager(data))
+    result = df.with_columns(nw.col("a").rolling_sum(2, min_samples=1).over("g"))
+    expected = {"g": data["g"], "a": [1, 2, 4, 6, 8, 11]}
+    assert_equal_data(result, expected)
+
+
+def test_rolling_sum_expr_eager_interleaved_groups_repeated_index() -> None:
+    pytest.importorskip("pandas")
+    import pandas as pd
+
+    data = {"g": ["x", "y", "x", "y", "x", "x"], "a": [1, 2, 3, 4, 5, 6]}
+    native = pd.DataFrame(data, index=[5, 5, 5, 1, 1, 1])
+    result = nw.from_native(native).with_columns(
+        nw.col("a").rolling_sum(2, min_samples=1).over("g")
+    )
+    expected = {"g": data["g"], "a": [1, 2, 4, 6, 8, 11]}
+    assert_equal_data(result, expected)
+    assert result.to_native().index.tolist() == [5, 5, 5, 1, 1, 1]
+
+
 @pytest.mark.filterwarnings(
     "ignore:`Series.rolling_sum` is being called from the stable API although considered an unstable feature."
 )

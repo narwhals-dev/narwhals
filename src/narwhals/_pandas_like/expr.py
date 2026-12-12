@@ -7,7 +7,7 @@ from narwhals._compliant import EagerExpr
 from narwhals._expression_parsing import evaluate_nodes, evaluate_output_names_and_aliases
 from narwhals._pandas_like.group_by import _REMAP_ORDERED_INDEX, PandasLikeGroupBy
 from narwhals._pandas_like.series import PandasLikeSeries
-from narwhals._pandas_like.utils import make_group_by_kwargs
+from narwhals._pandas_like.utils import make_group_by_kwargs, set_index
 from narwhals._utils import generate_temporary_column_name
 
 if TYPE_CHECKING:
@@ -324,7 +324,19 @@ class PandasLikeExpr(EagerExpr["PandasLikeDataFrame", PandasLikeSeries]):
                 columns = list(set(partition_by).union(aliases))
                 df = df.simple_select(*columns)._gather_slice(slice(None, None, -1))
             group_by_kwargs = make_group_by_kwargs(drop_null_keys=False)
-            grouped = df._native_frame.groupby(partition_by, **group_by_kwargs)
+            native = df._native_frame
+            # `rolling` and `ewm` return the rows group by group, so they need
+            # a unique index to put them back in their original order.
+            group_major = function_name.startswith(("rolling", "ewm"))
+            if group_major:
+                positional = set_index(
+                    native,
+                    self._implementation.to_native_namespace().RangeIndex(len(native)),
+                    implementation=self._implementation,
+                )
+            grouped = (positional if group_major else native).groupby(
+                partition_by, **group_by_kwargs
+            )
             if function_name.startswith("rolling"):
                 rolling = grouped[list(aliases)].rolling(**pandas_kwargs)
                 if pandas_function_name in {"std", "var"}:
@@ -376,6 +388,13 @@ class PandasLikeExpr(EagerExpr["PandasLikeDataFrame", PandasLikeSeries]):
             else:
                 res_native = grouped[list(aliases)].transform(
                     pandas_function_name, **pandas_kwargs
+                )
+            if group_major:
+                res_native = res_native.droplevel(list(range(len(partition_by))))
+                res_native = set_index(
+                    res_native.reindex(positional.index),
+                    native.index,
+                    implementation=self._implementation,
                 )
             result_frame = df._with_native(res_native)
             results = [result_frame.get_column(name) for name in aliases]
