@@ -153,6 +153,12 @@ members_order = "alphabetical"
 separate_signature = true
 show_signature_annotations = true
 
+# Some of these URLs are linked from released versions of Narwhals.
+[project.plugins.redirects.redirect_maps]
+"basics/dataframe_conversion.md" = "how-to/dataframe_conversion.md"
+"concepts/improve_group_by_operation.md" = "how-to/improve_group_by_operation.md"
+"generating_sql.md" = "how-to/generating_sql.md"
+
 [project.markdown_extensions.admonition]
 [project.markdown_extensions.md_in_html]
 [project.markdown_extensions.pymdownx.details]

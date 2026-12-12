@@ -275,8 +275,7 @@ Two rules:
 - A `session="..."` name must be unique per page: `markdown_exec` shares those globals
   across the whole build. Enforced by the `check-docs-sessions` hook.
 - Moving a page changes its URL, and some URLs are linked from released versions of
-  Narwhals. Add the old path to `utils/generate_docs_redirects.py`, which writes a
-  redirect stub after each build.
+  Narwhals. Map the old path to the new one under `redirect_maps` in `zensical.toml`.
 
 ## 6. Pull requests
 
