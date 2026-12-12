@@ -237,7 +237,7 @@ class ArrowDataFrame(
         return len(self.native)
 
     def row(self, index: int) -> tuple[Any, ...]:
-        return tuple(self.native.take([index]).to_pylist()[0].values())
+        return tuple(column[index].as_py() for column in self.native.columns)
 
     @overload
     def rows(self, *, named: Literal[True]) -> list[dict[str, Any]]: ...
