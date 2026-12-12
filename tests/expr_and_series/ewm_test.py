@@ -134,7 +134,7 @@ def test_ewm_mean_cudf_raise() -> None:  # pragma: no cover
 def test_ewm_mean_expr_interleaved_groups(
     request: pytest.FixtureRequest, constructor_eager: ConstructorEager
 ) -> None:
-    if any(x in str(constructor_eager) for x in ("pyarrow_table_", "modin")):
+    if any(x in str(constructor_eager) for x in ("pyarrow_table_", "modin_constructor")):
         request.applymarker(pytest.mark.xfail)
 
     data = {"g": ["x", "y", "x", "y", "x", "x"], "a": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]}
