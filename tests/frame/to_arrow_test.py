@@ -57,13 +57,19 @@ def test_to_arrow_pandas_index_is_not_exported(index: list[Any]) -> None:
     assert df_pd.index.equals(pd_index)
 
 
-@pytest.mark.parametrize("index", [[0, 1, 2], [10, 20, 30]])
-def test_to_arrow_pandas_no_columns_keeps_rows(index: list[int]) -> None:
+@pytest.mark.parametrize("index", [range(3), [10, 20, 30]])
+@pytest.mark.parametrize("name", [None, "a"])
+def test_to_arrow_pandas_no_columns_keeps_rows(
+    index: range | list[int], name: str | None
+) -> None:
     pytest.importorskip("pandas")
     import pandas as pd
 
-    df = nw.from_native(pd.DataFrame(index=index), eager_only=True)
+    df_pd = pd.DataFrame(index=pd.Index(index, name=name))
+    df = nw.from_native(df_pd, eager_only=True)
     result = df.to_arrow()
 
     assert result.column_names == []
     assert result.num_rows == 3
+    # The dropped index must not be left behind in the schema metadata either.
+    assert result.schema.pandas_metadata is None
