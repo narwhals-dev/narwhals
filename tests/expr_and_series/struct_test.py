@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 from packaging.version import Version as PkgVersion
 
@@ -142,19 +144,32 @@ def test_struct_with_literals(
     assert_equal_data(result, expected)
 
 
-@pytest.mark.parametrize("values", [[], [1]])
-def test_struct_pyarrow_with_zero_or_one_row(values: list[int]) -> None:
+@pytest.mark.parametrize("chunks", [[], [[]], [[1]]], ids=["zero_chunk", "empty", "one"])
+@pytest.mark.parametrize(
+    ("fields", "dtypes"),
+    [
+        ({"value": None, "flag": False}, [nw.Int64(), nw.Boolean()]),
+        ({"value": None}, [nw.Int64()]),
+        ({"x": 1, "y": "a"}, [nw.Int64(), nw.String()]),
+        ({"x": 1}, [nw.Int64()]),
+    ],
+    ids=["column_and_lit", "single_column", "all_lit", "single_lit"],
+)
+def test_struct_pyarrow_with_zero_or_one_row(
+    chunks: list[list[int]], fields: dict[str, Any], dtypes: list[nw.dtypes.DType]
+) -> None:
+    # `None` marks the "value" column, any other value is a literal.
     pa = pytest.importorskip("pyarrow")
-    df = nw.from_native(pa.table({"value": pa.array(values, type=pa.int64())}))
+    df = nw.from_native(pa.table({"value": pa.chunked_array(chunks, type=pa.int64())}))
+    exprs = {k: "value" if v is None else nw.lit(v) for k, v in fields.items()}
 
-    result = df.select(nw.struct("value", flag=nw.lit(False)).alias("packed"))
+    result = df.select(nw.struct(**exprs).alias("packed"))
 
-    assert result.schema["packed"] == nw.Struct(
-        {"value": nw.Int64(), "flag": nw.Boolean()}
-    )
-    assert_equal_data(
-        result, {"packed": [{"value": value, "flag": False} for value in values]}
-    )
+    assert result.schema["packed"] == nw.Struct(dict(zip(fields, dtypes, strict=True)))
+    # Literal-only structs are not broadcast in `select`, so they have one row.
+    values = [v for chunk in chunks for v in chunk] if "value" in fields else [None]
+    expected = [{k: val if v is None else v for k, v in fields.items()} for val in values]
+    assert_equal_data(result, {"packed": expected})
 
 
 def test_struct_raise_no_exprs(constructor: Constructor) -> None:
