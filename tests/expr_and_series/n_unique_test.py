@@ -18,6 +18,14 @@ def test_n_unique(constructor: Constructor) -> None:
     assert_equal_data(result, expected)
 
 
+def test_n_unique_empty(constructor: Constructor) -> None:
+    if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
+        pytest.skip()
+    df = nw.from_native(constructor(data)).lazy().filter(nw.col("b") > 100)
+    result = df.select(nw.all().n_unique())
+    assert_equal_data(result, {"a": [0], "b": [0]})
+
+
 def test_n_unique_over(constructor: Constructor, request: pytest.FixtureRequest) -> None:
     if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
         pytest.skip()

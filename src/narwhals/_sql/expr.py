@@ -554,10 +554,11 @@ class SQLExpr(LazyExpr[SQLLazyFrameT, NativeExprT], Protocol[SQLLazyFrameT, Nati
         zero, one = self._lit(0), self._lit(1)
 
         def func(expr: NativeExprT) -> NativeExprT:
+            # `max` is NULL on an empty input, so default it to 0.
             return F(
                 "add",
                 F("count_distinct", expr),
-                F("max", self._when(F("isnull", expr), one, zero)),
+                self._coalesce(F("max", self._when(F("isnull", expr), one, zero)), zero),
             )
 
         def window_f(
