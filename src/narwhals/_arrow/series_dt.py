@@ -101,7 +101,10 @@ class ArrowSeriesDateTimeNamespace(
                 raise AssertionError(msg)
             return self.with_native(result)
         if isinstance(ser.dtype, dtypes.Date):
-            time_s = pc.multiply(self.native.cast(pa.int32()), lit(SECONDS_PER_DAY))
+            # `date64` has no cast to int32; going through `date32` also raises on
+            # values which are not whole days, as `cast(Date)` does.
+            days = self.native.cast(pa.date32()).cast(pa.int32())
+            time_s = pc.multiply(days, lit(SECONDS_PER_DAY))
             factor = self._TIMESTAMP_DATE_FACTOR[time_unit]
             return self.with_native(pc.multiply(time_s, lit(factor)))
         msg = "Input should be either of Date or Datetime type"

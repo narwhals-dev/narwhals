@@ -184,7 +184,8 @@ class PandasLikeSeriesDateTimeNamespace(
         dtypes = self.version.dtypes
         if dtype == dtypes.Date:
             # Date is only supported in pandas dtypes if pyarrow-backed
-            s_cast = s.astype("Int32[pyarrow]")
+            # `date64` has no cast to int32, so normalise to `date32` first.
+            s_cast = s.astype("date32[pyarrow]").astype("Int32[pyarrow]")
             result = calculate_timestamp_date(s_cast, time_unit)
         elif isinstance(dtype, dtypes.Datetime):
             fn = (

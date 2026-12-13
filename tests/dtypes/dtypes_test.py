@@ -4,7 +4,7 @@ import enum
 import re
 import sys
 from contextlib import AbstractContextManager, nullcontext as does_not_warn
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Literal
 
 import pytest
@@ -18,6 +18,7 @@ from tests.utils import (
     POLARS_VERSION,
     PYARROW_VERSION,
     assert_equal_hash,
+    assert_equal_series,
     pyspark_session,
 )
 
@@ -257,6 +258,36 @@ def test_second_time_unit() -> None:
     s = pa.chunked_array([pa.array([timedelta(1)], type=dur_sec)], type=dur_sec)
     result = nw.from_native(s, series_only=True)
     assert result.dtype == nw.Duration("s")
+
+
+@pytest.mark.parametrize("backend", ["pyarrow", "pandas"])
+def test_date64(backend: Literal["pyarrow", "pandas"]) -> None:
+    # `date64` input can't come from the constructors: narwhals' `Date` maps to `date32`.
+    pytest.importorskip("pyarrow")
+    import pyarrow as pa
+
+    def to_native(values: list[int | None]) -> IntoSeries:
+        ca = pa.chunked_array([pa.array(values, pa.date64())])
+        if backend == "pyarrow":
+            return ca
+        pd = pytest.importorskip("pandas")
+        if PANDAS_VERSION < PkgVersion("1.5"):  # pragma: no cover
+            pytest.skip("pandas added `ArrowDtype` in 1.5")
+        return ca.to_pandas(types_mapper=pd.ArrowDtype)
+
+    day_ms = 86_400_000
+    series = nw.from_native(to_native([day_ms, None]), series_only=True).alias("a")
+    assert series.dtype == nw.Date
+    assert_equal_series(series.dt.timestamp("ms"), [day_ms, None], "a")
+    cast = series.cast(nw.Date)
+    assert_equal_series(cast, [date(1970, 1, 2), None], "a")
+    assert nw.from_native(cast.to_native(), series_only=True).dtype == nw.Date
+
+    # Not a whole day (allowed by `date64` storage, not by the Arrow spec): raise rather
+    # than drop the time of day.
+    not_a_day = nw.from_native(to_native([day_ms + 1]), series_only=True)
+    with pytest.raises(pa.ArrowInvalid, match="would lose data"):
+        not_a_day.dt.timestamp("ms")
 
 
 @pytest.mark.skipif(
