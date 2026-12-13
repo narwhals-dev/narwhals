@@ -158,10 +158,13 @@ def test_rolling_sum_expr_eager_interleaved_groups(
         pytest.skip()
     if any(x in str(constructor_eager) for x in ("pyarrow_table", "modin")):
         request.applymarker(pytest.mark.xfail)
-    data = {"g": ["x", "y", "x", "y", "x", "x"], "a": [1, 2, 3, 4, 5, 6]}
+    data = {
+        "g": ["x", "y", None, "x", "y", None, "x", "x"],
+        "a": [1, 2, 7, 3, 4, 9, 5, 6],
+    }
     df = nw.from_native(constructor_eager(data))
     result = df.with_columns(nw.col("a").rolling_sum(2, min_samples=1).over("g"))
-    expected = {"g": data["g"], "a": [1, 2, 4, 6, 8, 11]}
+    expected = {"g": data["g"], "a": [1, 2, 7, 4, 6, 16, 8, 11]}
     assert_equal_data(result, expected)
 
 
