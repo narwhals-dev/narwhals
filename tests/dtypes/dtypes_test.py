@@ -785,18 +785,11 @@ def test_datetime_w_tz_pyspark() -> None:  # pragma: no cover
 @pytest.mark.slow
 def test_interval_dtypes_pyspark() -> None:  # pragma: no cover
     pytest.importorskip("pyspark")
-    from datetime import timedelta
-
-    import pyspark.sql.types as pyspark_types
 
     session = pyspark_session()
-    schema = pyspark_types.StructType(
-        [
-            pyspark_types.StructField("a", pyspark_types.DayTimeIntervalType(), True),
-            pyspark_types.StructField("b", pyspark_types.YearMonthIntervalType(), True),
-        ]
+    df = nw.from_native(
+        session.sql("SELECT INTERVAL '1' DAY AS a, INTERVAL '1' YEAR AS b")
     )
-    df = nw.from_native(session.createDataFrame([(timedelta(days=1), None)], schema))
     result = df.collect_schema()
     assert result["a"] == nw.Duration("us")
     assert result["b"] == nw.Unknown()
