@@ -864,3 +864,20 @@ def test_schema_from_generator() -> None:
         (name, dtype()) for name, dtype in [("a", nw.Int64), ("b", nw.String)]
     )
     assert schema == nw.Schema({"a": nw.Int64(), "b": nw.String()})
+
+
+def test_date64_is_date() -> None:
+    pytest.importorskip("pyarrow")
+    import pyarrow as pa
+
+    values = [date(2020, 1, 1), None]
+    tbl = pa.table({"a": pa.array(values, type=pa.date64())})
+    assert nw.from_native(tbl).schema == {"a": nw.Date()}
+
+    pytest.importorskip("pandas")
+    import pandas as pd
+
+    if PANDAS_VERSION < PkgVersion("2"):
+        pytest.skip("ArrowDtype requires pandas>=2")
+    df = pd.DataFrame({"a": pd.Series(values, dtype=pd.ArrowDtype(pa.date64()))})
+    assert nw.from_native(df).schema == {"a": nw.Date()}
