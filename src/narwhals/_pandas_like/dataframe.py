@@ -15,6 +15,7 @@ from narwhals._pandas_like.utils import (
     get_dtype_backend,
     import_array_module,
     is_dtype_numpy_nullable,
+    is_dtype_pyarrow,
     iter_dtype_backends,
     narwhals_to_native_dtype,
     native_to_narwhals_dtype,
@@ -960,7 +961,16 @@ class PandasLikeDataFrame(
                 col: PandasLikeSeries.from_native(self.native[col], context=self)
                 for col in self.columns
             }
-        return self.native.to_dict(orient="list")
+        # Nulls in pyarrow-backed columns would come back as `NA` (or NaN via NumPy).
+        return {
+            col: [
+                None if null else v
+                for v, null in zip(ser.tolist(), ser.isna(), strict=True)
+            ]
+            if is_dtype_pyarrow(ser.dtype)
+            else ser.tolist()
+            for col, ser in self.native.items()
+        }
 
     def to_numpy(self, dtype: Any = None, *, copy: bool | None = None) -> _2DArray:
         native_dtypes = self.native.dtypes
