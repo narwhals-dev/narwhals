@@ -559,10 +559,6 @@ class SparkLikeLazyFrame(
         variable_name: str,
         value_name: str,
     ) -> Self:
-        ids = tuple(index) if index else ()
-        values = (
-            tuple(set(self.columns).difference(set(ids))) if on is None else tuple(on)
-        )
         if self._implementation.is_sqlframe():
             if variable_name == "":
                 msg = "`variable_name` cannot be empty string for sqlframe backend."
@@ -571,28 +567,30 @@ class SparkLikeLazyFrame(
             if value_name == "":
                 msg = "`value_name` cannot be empty string for sqlframe backend."
                 raise NotImplementedError(msg)
+        else:  # pragma: no cover
+            pass
 
-            if values:
-                id_cols = [self._col(col_name).alias(col_name) for col_name in ids]
-                unpivoted_native_frame = reduce(
-                    lambda x, y: x.union(y),
-                    (
-                        self.native.select(
-                            *id_cols,
-                            self._F.lit(col_name).alias(variable_name),
-                            self._col(col_name).alias(value_name),
-                        )
-                        for col_name in values
-                    ),
-                )
-                return self._with_native(unpivoted_native_frame)
-
+        ids = tuple(index) if index else ()
+        values = (
+            tuple(set(self.columns).difference(set(ids))) if on is None else tuple(on)
+        )
         unpivoted_native_frame = self.native.unpivot(
             ids=[self._col(col_name) for col_name in ids],
             values=[self._col(col_name) for col_name in values],
             variableColumnName=variable_name,
             valueColumnName=value_name,
         )
+        if self._implementation.is_sqlframe() and values:
+            var_col = self._col(variable_name)
+            var_expr = var_col
+            for col_name in reversed(values):
+                var_expr = self._F.when(
+                    var_col == self._F.lit(quote_column_name(col_name)),
+                    self._F.lit(col_name),
+                ).otherwise(var_expr)
+            unpivoted_native_frame = unpivoted_native_frame.withColumn(
+                variable_name, var_expr
+            )
         if index is None:
             unpivoted_native_frame = unpivoted_native_frame.drop(*ids)
         return self._with_native(unpivoted_native_frame)
