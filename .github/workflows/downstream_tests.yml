@@ -115,9 +115,12 @@ jobs:
           # Temporary deselect to get CI green: these tests expect `mime_type=None` for `.parquet`,
           # but on ubuntu-26.04 `/etc/mime.types` maps it, and marimo's `guess_mime_type` falls
           # back to stdlib `mimetypes`. Remove once marimo makes the mapping platform-independent.
+          # `preserves_infinities` expects `inf` in the CSV, but altair 6.4 sanitizes non-finite floats
+          # to null (https://github.com/vega/altair/pull/4172). Remove once marimo supports altair 6.4.
           PYTEST_ADDOPTS: >-
             --deselect tests/_data/_external_storage/test_huggingface.py::TestHuggingfaceApi::test_list_bucket_entries
             --deselect tests/_data/_external_storage/test_huggingface.py::TestHuggingfaceApi::test_get_bucket_entry_file
+            --deselect tests/_plugins/ui/_impl/charts/test_altair_transformers.py::test_to_marimo_arrow_csv_fallback_preserves_infinities
         run: |
           cd marimo
           uv run --python ${{ matrix.python-version }} python -c "import narwhals; print(narwhals.__file__)"
