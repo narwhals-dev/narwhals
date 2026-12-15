@@ -13,6 +13,7 @@ from narwhals._spark_like.utils import (
     import_native_dtypes,
     import_window,
     narwhals_to_native_dtype,
+    quote_column_name,
     true_divide,
 )
 from narwhals._sql.expr import SQLExpr
@@ -147,6 +148,9 @@ class SparkLikeExpr(SQLExpr["SparkLikeLazyFrame", "Column"]):
             return Window
         return import_window(self._implementation)
 
+    def _col(self, col: Column | str, /) -> Column:
+        return self._F.col(quote_column_name(col)) if isinstance(col, str) else col
+
     def _sort(
         self,
         *cols: Column | str,
@@ -164,13 +168,15 @@ class SparkLikeExpr(SQLExpr["SparkLikeLazyFrame", "Column"]):
             (True, True): F.desc_nulls_last,
         }
         yield from (
-            mapping[(_desc, _nulls_last)](col)
+            mapping[(_desc, _nulls_last)](self._col(col))
             for col, _desc, _nulls_last in zip(cols, descending, nulls_last, strict=True)
         )
 
     def partition_by(self, *cols: Column | str) -> WindowSpec:
         """Wraps `Window().partitionBy`, with default and `WindowInputs` handling."""
-        return self._Window.partitionBy(*cols or [self._F.lit(1)])
+        return self._Window.partitionBy(
+            *([self._col(col) for col in cols] or [self._F.lit(1)])
+        )
 
     def __narwhals_namespace__(self) -> SparkLikeNamespace:  # pragma: no cover
         from narwhals._spark_like.namespace import SparkLikeNamespace
@@ -192,7 +198,7 @@ class SparkLikeExpr(SQLExpr["SparkLikeLazyFrame", "Column"]):
         context: _LimitedContext,
     ) -> Self:
         def func(df: SparkLikeLazyFrame) -> list[Column]:
-            return [df._F.col(col_name) for col_name in evaluate_column_names(df)]
+            return [df._col(col_name) for col_name in evaluate_column_names(df)]
 
         return cls(
             func,
@@ -206,7 +212,7 @@ class SparkLikeExpr(SQLExpr["SparkLikeLazyFrame", "Column"]):
     def from_column_indices(cls, *column_indices: int, context: _LimitedContext) -> Self:
         def func(df: SparkLikeLazyFrame) -> list[Column]:
             columns = df.columns
-            return [df._F.col(columns[i]) for i in column_indices]
+            return [df._col(columns[i]) for i in column_indices]
 
         return cls(
             func,
