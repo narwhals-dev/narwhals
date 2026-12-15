@@ -52,3 +52,39 @@ class ExprMapNamespace(Generic[ExprT]):
             └───────────────────────────┘
         """
         return self._expr._append_node(ExprNode(ExprKind.ELEMENTWISE, "map.get", key=key))
+
+    def len(self) -> ExprT:
+        """Return the number of entries in each map.
+
+        Entries with null values are counted. Null maps return null.
+
+        Examples:
+            >>> import polars as pl
+            >>> import narwhals as nw
+            >>> df_native = pl.DataFrame(
+            ...     {
+            ...         "a": pl.Series(
+            ...             [{"x": 1, "y": 2}, {"x": None}, {}, None],
+            ...             dtype=pl.Map(pl.String, pl.Int64),
+            ...         )
+            ...     }
+            ... )
+            >>> df = nw.from_native(df_native)
+            >>> df.with_columns(a_len=nw.col("a").map.len())
+            ┌────────────────────────────┐
+            |     Narwhals DataFrame     |
+            |----------------------------|
+            |shape: (4, 2)               |
+            |┌──────────────────┬───────┐|
+            |│ a                ┆ a_len │|
+            |│ ---              ┆ ---   │|
+            |│ map[str, i64]    ┆ u32   │|
+            |╞══════════════════╪═══════╡|
+            |│ {"x": 1, "y": 2} ┆ 2     │|
+            |│ {"x": null}      ┆ 1     │|
+            |│ {}               ┆ 0     │|
+            |│ null             ┆ null  │|
+            |└──────────────────┴───────┘|
+            └────────────────────────────┘
+        """
+        return self._expr._append_node(ExprNode(ExprKind.ELEMENTWISE, "map.len"))

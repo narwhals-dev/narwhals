@@ -343,7 +343,7 @@ class ExprStringNamespace(Generic[ExprT]):
         r"""Split the string values of an expression by a substring.
 
         Arguments:
-            by: Substring to split by.
+            by: Substring to split by, matched literally rather than as a regex.
 
         Examples:
             >>> import polars as pl

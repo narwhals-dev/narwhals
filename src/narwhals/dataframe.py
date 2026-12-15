@@ -55,6 +55,7 @@ from narwhals.dtypes import _validate_dtype
 from narwhals.exceptions import (
     ColumnNotFoundError,
     InvalidOperationError,
+    OutOfBoundsError,
     PerformanceWarning,
 )
 from narwhals.functions import _from_dict_no_backend, _is_into_schema
@@ -1272,10 +1273,16 @@ class DataFrame(BaseFrame[IntoDataFrameT]):
             instead.
 
         Arguments:
-            index: Row number.
+            index: Row index. Negative values count from the end.
+
+        Raises:
+            OutOfBoundsError: If `index` is out of bounds.
 
         Notes:
             cuDF doesn't support this method.
+
+            Missing values are not converted to `None`: pandas-like backends may
+            return `pd.NA`, `NaN` or `NaT`.
 
         Examples:
             >>> import pyarrow as pa
@@ -1284,6 +1291,11 @@ class DataFrame(BaseFrame[IntoDataFrameT]):
             >>> nw.from_native(df_native).row(1)
             (2, 5)
         """
+        # Checked here so every backend raises the same error, also with no columns.
+        n_rows = len(self)
+        if not -n_rows <= index < n_rows:
+            msg = f"index {index} is out of bounds for a DataFrame with {n_rows} rows"
+            raise OutOfBoundsError(msg)
         return self._compliant_frame.row(index)
 
     # inherited
@@ -1433,6 +1445,10 @@ class DataFrame(BaseFrame[IntoDataFrameT]):
                 in the same order as the frame columns. Setting named=True will
                 return rows of dictionaries instead.
 
+        Notes:
+            Missing values are not converted to `None`: pandas-like backends may
+            return `pd.NA`, `NaN` or `NaT`.
+
         Examples:
             >>> import pyarrow as pa
             >>> import narwhals as nw
@@ -1503,6 +1519,9 @@ class DataFrame(BaseFrame[IntoDataFrameT]):
 
         Notes:
             cuDF doesn't support this method.
+
+            Missing values are not converted to `None`: pandas-like backends may
+            return `pd.NA`, `NaN` or `NaT`.
 
         Examples:
             >>> import pyarrow as pa

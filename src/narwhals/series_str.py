@@ -295,7 +295,7 @@ class SeriesStringNamespace(Generic[SeriesT]):
         r"""Split the string values of a Series by a substring.
 
         Arguments:
-            by: Substring to split by.
+            by: Substring to split by, matched literally rather than as a regex.
 
         Examples:
             >>> import polars as pl
