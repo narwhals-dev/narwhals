@@ -256,7 +256,9 @@ class SparkLikeLazyFrame(
 
     def simple_select(self, *column_names: str) -> Self:
         return self._with_native(
-            self.native.select(*(self._col(col_name) for col_name in column_names))
+            self.native.select(
+                *(self._col(col_name).alias(col_name) for col_name in column_names)
+            )
         )
 
     def aggregate(self, *exprs: SparkLikeExpr) -> Self:
@@ -316,9 +318,9 @@ class SparkLikeLazyFrame(
         return self.schema
 
     def drop(self, columns: Sequence[str], *, strict: bool) -> Self:
-        columns_to_drop = parse_columns_to_drop(self, columns, strict=strict)
-        return self._with_native(
-            self.native.drop(*(self._col(col_name) for col_name in columns_to_drop))
+        columns_to_drop = set(parse_columns_to_drop(self, columns, strict=strict))
+        return self.simple_select(
+            *(col for col in self.columns if col not in columns_to_drop)
         )
 
     def head(self, n: int) -> Self:
@@ -485,11 +487,11 @@ class SparkLikeLazyFrame(
         )
         select_cols = [
             *(
-                self._F.col(f"{lhs_alias}.{quote_column_name(col)}")
+                self._F.col(f"{lhs_alias}.{quote_column_name(col)}").alias(col)
                 for col in left_columns
             ),
             *(
-                self._F.col(f"{rhs_alias}.{quote_column_name(col)}")
+                self._F.col(f"{rhs_alias}.{quote_column_name(col)}").alias(col)
                 for col in col_order[len(left_columns) :]
             ),
         ]
@@ -609,7 +611,9 @@ class SparkLikeLazyFrame(
             - 1
         ).alias(name)
         return self._with_native(
-            self.native.select(row_index_expr, *self._iter_columns())
+            self.native.select(
+                row_index_expr, *(self._col(col).alias(col) for col in self.columns)
+            )
         )
 
     def sink_parquet(self, file: str | Path | BytesIO) -> None:

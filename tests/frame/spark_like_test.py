@@ -87,8 +87,8 @@ def test_spark_like_dotted_and_backtick_columns(constructor: Constructor) -> Non
         {"renamed.col": [10, 10, 20], "plain": [1.0, 3.0, 2.0]},
     )
     assert_equal_data(
-        lf.drop("c.d").sort("a", "d"),
-        {"a": [1, 1, 2], "d": [100, 300, 200], "e`f.g": [1.0, 3.0, 2.0]},
+        lf.drop("a", "c.d").with_columns(nw.col("d") + 1).sort("d"),
+        {"d": [101, 201, 301], "e`f.g": [1.0, 2.0, 3.0]},
     )
     assert_equal_data(
         lf.with_row_index("idx", order_by="c.d").select("idx", "c.d").sort("idx"),
