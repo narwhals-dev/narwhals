@@ -41,12 +41,10 @@ class SeriesMapNamespace(Generic[SeriesT]):
         Key order depends on the backend.
 
         Examples:
-            >>> import polars as pl
+            >>> import pyarrow as pa
             >>> import narwhals as nw
-            >>> s_native = pl.Series(
-            ...     [{"x": 1, "y": 2}, {"x": None}, {}, None],
-            ...     dtype=pl.Map(pl.String, pl.Int64),
-            ... )
+            >>> maps = [[("x", 1), ("y", 2)], [("x", None)], [], None]
+            >>> s_native = pa.chunked_array([maps], type=pa.map_(pa.string(), pa.int64()))
             >>> s = nw.from_native(s_native, series_only=True)
             >>> s.map.keys().to_list()
             [['x', 'y'], ['x'], [], None]

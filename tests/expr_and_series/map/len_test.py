@@ -43,22 +43,30 @@ def test_map_rejects_non_map(
     constructor: Constructor, values: list[Any], method: str
 ) -> None:
     is_polars = "polars" in str(constructor)
-    if method == "keys" and not is_polars:
-        pytest.skip(reason="map.keys() currently requires Polars")
+    is_arrow = constructor.__name__ == "pyarrow_table_constructor"
+    if method == "keys" and not (is_polars or is_arrow):
+        pytest.skip(reason="map.keys() currently requires Polars or PyArrow")
     if is_polars and POLARS_VERSION < PkgVersion("2"):  # pragma: no cover
         pytest.skip(reason="covered by test_map_polars_unsupported")
     # DuckDB's `cardinality` and Ibis' `length()` would count these instead of raising.
     df = nw.from_native(constructor({"a": values}))
     expr = getattr(nw.col("a").map, method)()
-    with pytest.raises(InvalidOperationError if is_polars else Exception):
+    error = TypeError if is_arrow else Exception
+    with pytest.raises(InvalidOperationError if is_polars else error):
         df.lazy().select(expr).collect()
 
 
-def test_len_arrow_sliced_chunks() -> None:
+@pytest.mark.parametrize("key_type", ["string", "large_string", "dictionary"])
+def test_map_arrow_sliced_chunks(key_type: str) -> None:
     pa = pytest.importorskip("pyarrow")
+    dtype = (
+        pa.dictionary(pa.int8(), pa.string())
+        if key_type == "dictionary"
+        else getattr(pa, key_type)()
+    )
     maps = pa.array(
         [[("pad", 0)], [("x", 1), ("x", 2)], [("y", None)]],
-        type=pa.map_(pa.string(), pa.int64()),
+        type=pa.map_(dtype, pa.int64()),
     )
     validity = pa.array([0, None, 0], type=pa.int32()).buffers()[0]
     # The null map still spans two entries in the offsets buffer.
@@ -71,17 +79,23 @@ def test_len_arrow_sliced_chunks() -> None:
     )
     chunks = pa.chunked_array([maps.slice(1), masked.slice(1), maps.slice(2, 0)])
     series = nw.from_native(chunks, series_only=True)
-    result = series.map.len().to_native()
+    lengths = series.map.len().to_native()
+    keys = series.map.keys().to_native()
 
-    assert result.to_pylist() == [2, 1, None, 1]
-    assert result.type == pa.uint32()
+    assert lengths.to_pylist() == [2, 1, None, 1]
+    assert lengths.type == pa.uint32()
+    assert keys.to_pylist() == [["x", "x"], ["y"], None, ["y"]]
+    assert keys.type == pa.list_(dtype)
 
 
-def test_len_arrow_zero_chunks() -> None:
+def test_map_arrow_zero_chunks() -> None:
     pa = pytest.importorskip("pyarrow")
     chunks = pa.chunked_array([], type=pa.map_(pa.string(), pa.int64()))
     series = nw.from_native(chunks, series_only=True)
-    result = series.map.len().to_native()
+    lengths = series.map.len().to_native()
+    keys = series.map.keys().to_native()
 
-    assert len(result) == 0
-    assert result.type == pa.uint32()
+    assert len(lengths) == 0
+    assert lengths.type == pa.uint32()
+    assert len(keys) == 0
+    assert keys.type == pa.list_(pa.string())

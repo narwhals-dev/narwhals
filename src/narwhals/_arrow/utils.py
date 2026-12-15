@@ -584,6 +584,27 @@ def map_get(array: ChunkedArrayAny, key: NonNestedLiteral) -> ChunkedArrayAny:
     return pc.map_lookup(array, pa.scalar(key, type=map_type.key_type), "last")
 
 
+def map_keys(array: ChunkedArrayAny) -> ChunkedArrayAny:
+    map_type = cast("pa.MapType[Any, Any]", array.type)
+    list_type = pa.list_(map_type.key_type)
+    chunks = cast("list[pa.MapArray[Any, Any]]", array.chunks)
+    # Maps and lists share their validity and offsets buffers, even on slices.
+    return chunked_array(
+        [
+            pa.Array.from_buffers(
+                list_type,
+                len(chunk),
+                chunk.buffers()[:2],
+                null_count=chunk.null_count,
+                offset=chunk.offset,
+                children=[chunk.keys],
+            )
+            for chunk in chunks
+        ],
+        list_type,
+    )
+
+
 def map_len(array: ChunkedArrayAny) -> ChunkedArrayAny:
     map_type = cast("pa.MapType[Any, Any]", array.type)
     entries = pa.struct([map_type.key_field, map_type.item_field])

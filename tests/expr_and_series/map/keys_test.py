@@ -33,7 +33,7 @@ def test_keys_expr(
     expected: list[Any],
     dtype: nw.List,
 ) -> None:
-    if "polars" not in str(constructor):
+    if not constructor.__name__.startswith(("polars_", "pyarrow_table_")):
         request.applymarker(pytest.mark.xfail(reason="map.keys() not yet implemented"))
     df = nw.from_native(map_frame(request, constructor, data))
     result = df.with_columns(a_keys=nw.col("a").map.keys())
@@ -49,7 +49,7 @@ def test_keys_series(
     expected: list[Any],
     dtype: nw.List,
 ) -> None:
-    if "polars" not in str(constructor_eager):
+    if not constructor_eager.__name__.startswith(("polars_", "pyarrow_table_")):
         request.applymarker(pytest.mark.xfail(reason="map.keys() not yet implemented"))
     df = nw.from_native(map_frame(request, constructor_eager, data), eager_only=True)
     result = df["a"].map.keys()
