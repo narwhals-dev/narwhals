@@ -43,15 +43,17 @@ def test_map_rejects_non_map(
     constructor: Constructor, values: list[Any], method: str
 ) -> None:
     is_polars = "polars" in str(constructor)
-    is_pandas_or_arrow = constructor.__name__.startswith(("pandas_", "pyarrow_table_"))
-    if method == "keys" and not (is_polars or is_pandas_or_arrow):
+    is_pandas_like_or_arrow = constructor.__name__.startswith(
+        ("modin_", "pandas_", "pyarrow_table_")
+    )
+    if method == "keys" and not (is_polars or is_pandas_like_or_arrow):
         pytest.skip(reason="map.keys() not yet implemented")
     if is_polars and POLARS_VERSION < PkgVersion("2"):  # pragma: no cover
         pytest.skip(reason="covered by test_map_polars_unsupported")
     # DuckDB's `cardinality` and Ibis' `length()` would count these instead of raising.
     df = nw.from_native(constructor({"a": values}))
     expr = getattr(nw.col("a").map, method)()
-    error = TypeError if is_pandas_or_arrow else Exception
+    error = TypeError if is_pandas_like_or_arrow else Exception
     with pytest.raises(InvalidOperationError if is_polars else error):
         df.lazy().select(expr).collect()
 
