@@ -109,6 +109,8 @@ def test_map_polars_unsupported() -> None:  # pragma: no cover
     with pytest.raises(NotImplementedError, match=msg):
         df.select(nw.col("a").map.get("x"))
     with pytest.raises(NotImplementedError, match=msg):
+        df.select(nw.col("a").map.keys())
+    with pytest.raises(NotImplementedError, match=msg):
         df.select(nw.col("a").map.len())
 
 

@@ -34,6 +34,27 @@ class SeriesMapNamespace(Generic[SeriesT]):
             self._narwhals_series._compliant_series.map.get(key)
         )
 
+    def keys(self) -> SeriesT:
+        """Return the keys of each map as a list.
+
+        Keys with null values are included. Null maps return null.
+        Key order depends on the backend.
+
+        Examples:
+            >>> import polars as pl
+            >>> import narwhals as nw
+            >>> s_native = pl.Series(
+            ...     [{"x": 1, "y": 2}, {"x": None}, {}, None],
+            ...     dtype=pl.Map(pl.String, pl.Int64),
+            ... )
+            >>> s = nw.from_native(s_native, series_only=True)
+            >>> s.map.keys().to_list()
+            [['x', 'y'], ['x'], [], None]
+        """
+        return self._narwhals_series._with_compliant(
+            self._narwhals_series._compliant_series.map.keys()
+        )
+
     def len(self) -> SeriesT:
         """Return the number of entries in each map.
 

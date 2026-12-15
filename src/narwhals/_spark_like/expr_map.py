@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 
 from narwhals._compliant import LazyExprNamespace
 from narwhals._compliant.any_namespace import MapNamespace
+from narwhals._utils import not_implemented
 
 if TYPE_CHECKING:
     from sqlframe.base.column import Column
@@ -21,6 +22,8 @@ class SparkLikeExprMapNamespace(
             return F.element_at(expr, F.lit(key))
 
         return self.compliant._with_elementwise(func)
+
+    keys = not_implemented()
 
     def len(self) -> SparkLikeExpr:
         def func(expr: Column) -> Column:

@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 from narwhals._compliant import LazyExprNamespace
 from narwhals._compliant.any_namespace import MapNamespace
 from narwhals._duckdb.utils import F, lit
+from narwhals._utils import not_implemented
 
 if TYPE_CHECKING:
     from duckdb import Expression
@@ -22,6 +23,8 @@ class DuckDBExprMapNamespace(LazyExprNamespace["DuckDBExpr"], MapNamespace["Duck
             return F("map_extract_value", expr, lit(key))
 
         return self.compliant._with_elementwise(func)
+
+    keys = not_implemented()
 
     def len(self) -> DuckDBExpr:
         # Not `cardinality`: it accepts lists and arrays from DuckDB 2.0.

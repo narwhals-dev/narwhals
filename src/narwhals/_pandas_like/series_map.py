@@ -6,6 +6,7 @@ import pandas as pd
 
 from narwhals._compliant.any_namespace import MapNamespace
 from narwhals._pandas_like.utils import PandasLikeSeriesNamespace
+from narwhals._utils import not_implemented
 
 if TYPE_CHECKING:
     from narwhals._pandas_like.series import PandasLikeSeries
@@ -25,6 +26,8 @@ class PandasLikeSeriesMapNamespace(
             result, dtype=pd.ArrowDtype(result.type), index=native.index, name=native.name
         )
         return self.with_native(result_native)
+
+    keys = not_implemented()
 
     def len(self) -> PandasLikeSeries:
         from narwhals._arrow.utils import map_len

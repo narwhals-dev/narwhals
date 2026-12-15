@@ -3,10 +3,12 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from packaging.version import Version as PkgVersion
 
 import narwhals as nw
+from narwhals.exceptions import InvalidOperationError
 from tests.expr_and_series.map.get_test import map_frame
-from tests.utils import assert_equal_data
+from tests.utils import POLARS_VERSION, assert_equal_data
 
 if TYPE_CHECKING:
     from tests.utils import Constructor, ConstructorEager
@@ -36,11 +38,20 @@ def test_len_series(
 
 
 @pytest.mark.parametrize("values", [[[1, 2]], ["ab"]], ids=["list", "string"])
-def test_len_non_map(constructor: Constructor, values: list[Any]) -> None:
+@pytest.mark.parametrize("method", ["keys", "len"])
+def test_map_rejects_non_map(
+    constructor: Constructor, values: list[Any], method: str
+) -> None:
+    is_polars = "polars" in str(constructor)
+    if method == "keys" and not is_polars:
+        pytest.skip(reason="map.keys() currently requires Polars")
+    if is_polars and POLARS_VERSION < PkgVersion("2"):  # pragma: no cover
+        pytest.skip(reason="covered by test_map_polars_unsupported")
     # DuckDB's `cardinality` and Ibis' `length()` would count these instead of raising.
     df = nw.from_native(constructor({"a": values}))
-    with pytest.raises(Exception):  # noqa: B017, PT011
-        df.lazy().select(nw.col("a").map.len()).collect()
+    expr = getattr(nw.col("a").map, method)()
+    with pytest.raises(InvalidOperationError if is_polars else Exception):
+        df.lazy().select(expr).collect()
 
 
 def test_len_arrow_sliced_chunks() -> None:

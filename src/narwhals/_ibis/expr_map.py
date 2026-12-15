@@ -7,6 +7,7 @@ import ibis.expr.types as ir
 from narwhals._compliant import LazyExprNamespace
 from narwhals._compliant.any_namespace import MapNamespace
 from narwhals._ibis.utils import lit
+from narwhals._utils import not_implemented
 
 if TYPE_CHECKING:
     from narwhals._ibis.expr import IbisExpr
@@ -19,6 +20,8 @@ class IbisExprMapNamespace(LazyExprNamespace["IbisExpr"], MapNamespace["IbisExpr
             return expr.get(lit(key))
 
         return self.compliant._with_callable(func)
+
+    keys = not_implemented()
 
     def len(self) -> IbisExpr:
         def func(expr: ir.Value) -> ir.Value:
