@@ -590,19 +590,33 @@ class SparkLikeLazyFrame(
         values = (
             tuple(set(self.columns).difference(set(ids))) if on is None else tuple(on)
         )
+        if self._implementation.is_sqlframe() and values:
+            reserved = {*ids, *values, variable_name, value_name}
+            value_aliases: list[tuple[str, str]] = []
+            for i, col_name in enumerate(values):
+                alias = generate_temporary_column_name(
+                    8, reserved, prefix=f"unpivot_{i}_"
+                )
+                reserved.add(alias)
+                value_aliases.append((col_name, alias))
+            value_exprs = [
+                self._col(col_name).alias(alias) for col_name, alias in value_aliases
+            ]
+        else:
+            value_aliases = []
+            value_exprs = [self._col(col_name) for col_name in values]
         unpivoted_native_frame = self.native.unpivot(
             ids=[self._col(col_name).alias(col_name) for col_name in ids],
-            values=[self._col(col_name) for col_name in values],
+            values=value_exprs,
             variableColumnName=variable_name,
             valueColumnName=value_name,
         )
-        if self._implementation.is_sqlframe() and values:
+        if value_aliases:
             var_col = self._col(variable_name)
             var_expr = var_col
-            for col_name in reversed(values):
+            for col_name, alias in reversed(value_aliases):
                 var_expr = self._F.when(
-                    var_col == self._F.lit(quote_column_name(col_name)),
-                    self._F.lit(col_name),
+                    var_col == self._F.lit(alias), self._F.lit(col_name)
                 ).otherwise(var_expr)
             unpivoted_native_frame = unpivoted_native_frame.select(
                 *(self._col(col_name).alias(col_name) for col_name in ids),

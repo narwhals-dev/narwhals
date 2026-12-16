@@ -217,3 +217,20 @@ def test_spark_like_unique_keep_none_ordered(constructor: Constructor) -> None:
         lf.unique(subset=["c.d"], keep="last", order_by=["e.f"]).sort("c.d"),
         {"c.d": [1, 2], "e.f": [2, 3]},
     )
+
+
+def test_spark_like_unpivot_mixed_case(constructor: Constructor) -> None:
+    _skip_unless_spark_like(constructor)
+    lf = nw.from_native(
+        constructor({"id": [0], "a": [1], "Mixed": [2], "mc": [3], "uc": [4]})
+    ).rename({"mc": "Mixed.Col", "uc": "Upper`Col"})
+    assert_equal_data(
+        lf.unpivot(on=["a", "Mixed", "Mixed.Col", "Upper`Col"], index=["id"]).sort(
+            "id", "value"
+        ),
+        {
+            "id": [0, 0, 0, 0],
+            "variable": ["a", "Mixed", "Mixed.Col", "Upper`Col"],
+            "value": [1, 2, 3, 4],
+        },
+    )
