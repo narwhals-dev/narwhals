@@ -52,13 +52,22 @@ def test_spark_like_dotted_and_backtick_columns(constructor: Constructor) -> Non
         },
     )
 
-    # with_columns, filter, sort, top_k
+    # with_columns (replacing dotted/backtick columns in-place), filter, sort, top_k
     assert_equal_data(
-        lf.with_columns(nw.col("c.d") + 1, (nw.col("e`f.g") * 2).alias("x.y"))
+        lf.with_columns(
+            nw.col("c.d") + 1,
+            (nw.col("e`f.g") * 2).alias("e`f.g"),
+            (nw.col("e`f.g") * 2).alias("x.y"),
+        )
         .filter(nw.col("c.d") > 10)
-        .select("c.d", "x.y")
         .sort("c.d", "x.y"),
-        {"c.d": [11, 11, 21], "x.y": [2.0, 6.0, 4.0]},
+        {
+            "a": [1, 1, 2],
+            "d": [100, 300, 200],
+            "c.d": [11, 11, 21],
+            "e`f.g": [2.0, 6.0, 4.0],
+            "x.y": [2.0, 6.0, 4.0],
+        },
     )
     assert_equal_data(
         lf.top_k(1, by="c.d"), {"a": [2], "d": [200], "c.d": [20], "e`f.g": [2.0]}
@@ -104,16 +113,23 @@ def test_spark_like_dotted_and_backtick_columns(constructor: Constructor) -> Non
         {"c.d": [10, 10, 20], "win": [1.0, 4.0, 2.0], "win_sum": [4.0, 4.0, 2.0]},
     )
 
-    # unpivot
+    # unpivot (including follow-up with_columns and dotted/backtick variable names)
     assert_equal_data(
         lf.select("a", "c.d", "e`f.g")
         .unpivot(on=["c.d", "e`f.g"], index=["a"])
+        .with_columns(nw.col("a") + 10)
         .sort("a", "variable", "value"),
         {
-            "a": [1, 1, 1, 1, 2, 2],
+            "a": [11, 11, 11, 11, 12, 12],
             "variable": ["c.d", "c.d", "e`f.g", "e`f.g", "c.d", "e`f.g"],
             "value": [10.0, 10.0, 1.0, 3.0, 20.0, 2.0],
         },
+    )
+    assert_equal_data(
+        lf.select("a", "c.d")
+        .unpivot(on=["c.d"], index=["a"], variable_name="v`x.y", value_name="val.col")
+        .sort("a", "val.col"),
+        {"a": [1, 1, 2], "v`x.y": ["c.d", "c.d", "c.d"], "val.col": [10, 10, 20]},
     )
 
 
@@ -161,8 +177,9 @@ def test_spark_like_join_and_drop_nulls_dotted(constructor: Constructor) -> None
     assert_equal_data(
         left.filter(nw.col("c.d") == 1)
         .join(right.filter(nw.col("c.d") == 3), how="cross")
+        .with_columns(nw.col("c.d") + 10)
         .select("c.d", "c.d_right", "r.v"),
-        {"c.d": [1], "c.d_right": [3], "r.v": [300]},
+        {"c.d": [11], "c.d_right": [3], "r.v": [300]},
     )
     assert_equal_data(
         left.join(right, on="c.d", how="semi").sort("c.d"), {"c.d": [1], "e`f.g": [10]}
