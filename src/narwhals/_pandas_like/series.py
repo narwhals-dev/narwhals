@@ -1366,19 +1366,17 @@ class PandasLikeSeries(EagerSeries[Any]):
             )
 
         null_kwargs: dict[str, Any] = {}
+        is_pandas = is_pandas_or_modin(self._implementation)
         if encode_nulls:
-            if self._implementation is Implementation.PANDAS and self._backend_version < (
-                1,
-                5,
-            ):
+            if is_pandas and PANDAS_VERSION < (1, 5):
                 null_kwargs = {"na_sentinel": None}
             else:
                 null_kwargs = {"use_na_sentinel": False}
         if (
             encode_nulls
             and not sort
-            and self._implementation is Implementation.PANDAS
-            and (1, 5) <= self._backend_version < (2,)
+            and is_pandas
+            and (1, 5) <= PANDAS_VERSION < (2,)
             and isinstance(dtype, pdx.DatetimeTZDtype)
         ):
             # pandas 1.5 ignores `use_na_sentinel=False` for unsorted tz-aware data, but
