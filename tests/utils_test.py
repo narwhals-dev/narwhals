@@ -703,8 +703,17 @@ def test_any_integer_like_floats(values: list[Any], expected: bool) -> None:  # 
     ],
 )
 def test_constructor_with_tz(
-    constructor: Constructor, time_zone: str, expected: datetime
+    constructor: Constructor,
+    request: pytest.FixtureRequest,
+    time_zone: str,
+    expected: datetime,
 ) -> None:
+    if (
+        # https://github.com/eakmanrq/sqlframe/issues/406
+        "sqlframe" in str(constructor)
+        and nw.Implementation.SQLFRAME._backend_version() < (4, 7)
+    ):
+        request.applymarker(pytest.mark.xfail)
     data = {"a": [datetime(2019, 12, 31, 23, tzinfo=UTC), None], "b": [1, 2]}
     df = nw.from_native(constructor_with_tz(constructor, data, time_zone=time_zone))
     dtype = df.collect_schema()["a"]
