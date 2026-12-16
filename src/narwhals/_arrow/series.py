@@ -1211,6 +1211,14 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
             uniques = sorted_uniques
 
         if pa.types.is_dictionary(dtype):
+            index_type = dtype.index_type
+            n_indexable = 2 ** (
+                index_type.bit_width - pa.types.is_signed_integer(index_type)
+            )
+            if len(uniques) > n_indexable:
+                # Chunks with different dictionaries can hold more uniques than the
+                # input's index type can address
+                dtype = pa.dictionary(pa.int32(), dtype.value_type, dtype.ordered)
             # Older pyarrow (e.g. 13) can't cast values straight to a dictionary type
             uniques = pc.dictionary_encode(uniques).cast(dtype)
         return (

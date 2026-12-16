@@ -288,6 +288,32 @@ def test_factorize_keeps_pandas_float16() -> None:
     assert s.factorize().uniques.to_native().dtype == "float16"
 
 
+@pytest.mark.parametrize(
+    ("index_type", "per_chunk", "expected_index_type"),
+    [("int8", 50, "int8"), ("int8", 100, "int32"), ("uint8", 100, "uint8")],
+)
+def test_factorize_dictionary_index_type(
+    index_type: str, per_chunk: int, expected_index_type: str
+) -> None:
+    pytest.importorskip("pyarrow")
+    import pyarrow as pa
+
+    # Two chunks with disjoint dictionaries: 2 * `per_chunk` uniques in total.
+    dtype = pa.dictionary(getattr(pa, index_type)(), pa.string())
+    chunks = [
+        pa.array([f"{prefix}{i}" for i in range(per_chunk)])
+        .dictionary_encode()
+        .cast(dtype)
+        for prefix in "ab"
+    ]
+    s = nw.from_native(pa.chunked_array(chunks), series_only=True)
+    codes, uniques = s.factorize()
+    assert codes.to_list() == list(range(2 * per_chunk))
+    assert uniques.to_list() == s.to_list()
+    expected = pa.dictionary(getattr(pa, expected_index_type)(), pa.string())
+    assert uniques.to_native().type == expected
+
+
 def test_factorize_tz_aware_null(constructor_eager: ConstructorEager) -> None:
     values = [
         datetime(2021, 1, 1, tzinfo=timezone.utc),
