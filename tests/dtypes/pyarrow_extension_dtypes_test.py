@@ -29,8 +29,8 @@ class CustomInt32(pa.ExtensionType):
         return hash((self.__class__.__name__, self.storage_type))
 
 
-pa.register_extension_type(CustomInt16())  # type: ignore[arg-type]
-pa.register_extension_type(CustomInt32())  # type: ignore[arg-type]
+pa.register_extension_type(CustomInt16())
+pa.register_extension_type(CustomInt32())
 
 custom_16 = CustomInt16()
 custom_32 = CustomInt32()
