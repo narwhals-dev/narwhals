@@ -3154,6 +3154,7 @@ class Series(Generic[IntoSeriesT]):
                 both follow `null_policy`.
             - With `sort=True`, Categorical unique values sort by category order on
                 some backends and lexically on others.
+            - The Polars backend requires Polars 1.0 or newer.
 
         Arguments:
             sort: Whether to sort the unique values before assigning codes.
@@ -3279,6 +3280,10 @@ class Encoded(NamedTuple):
         codes: Int64 positions into `uniques`, one per input row. Nulls follow
             `null_policy`.
         uniques: The unique values, with the same dtype as the input.
+
+    Both fields are instances of the input's Series class (e.g.
+    `narwhals.stable.v1.Series` when called from `narwhals.stable.v1`), even though
+    they are annotated as `narwhals.Series`.
 
     Warning:
         This functionality is considered **unstable** as it diverges from the polars API.
