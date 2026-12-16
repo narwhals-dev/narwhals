@@ -411,19 +411,19 @@ class SparkLikeLazyFrame(
             raise error
         tmp_name = generate_temporary_column_name(8, self.columns, prefix="row_index_")
         window = self._Window.partitionBy(*(self._col(col) for col in subset_))
-        if order_by and keep == "last":
-            window = window.orderBy(
-                *[self._F.desc_nulls_last(self._col(x)) for x in order_by]
-            )
-        elif order_by:
-            window = window.orderBy(
-                *[self._F.asc_nulls_first(self._col(x)) for x in order_by]
-            )
-        else:
-            window = window.orderBy(self._F.lit(1))
         if keep == "none":
             expr = self._F.count("*").over(window)
         else:
+            if order_by and keep == "last":
+                window = window.orderBy(
+                    *[self._F.desc_nulls_last(self._col(x)) for x in order_by]
+                )
+            elif order_by:
+                window = window.orderBy(
+                    *[self._F.asc_nulls_first(self._col(x)) for x in order_by]
+                )
+            else:
+                window = window.orderBy(self._F.lit(1))
             expr = self._F.row_number().over(window)
         df = (
             self.native.withColumn(tmp_name, expr)

@@ -199,3 +199,21 @@ def test_spark_like_explode_dotted(constructor: Constructor) -> None:
         lf.explode("c.d").sort("a", "c.d", nulls_last=True),
         {"a": [1, 1, 2], "c.d": [10, 20, None]},
     )
+
+
+def test_spark_like_unique_keep_none_ordered(constructor: Constructor) -> None:
+    _skip_unless_spark_like(constructor)
+    lf = nw.from_native(constructor({"cd": [1, 1, 2], "ef": [1, 2, 3]})).rename(
+        {"cd": "c.d", "ef": "e.f"}
+    )
+    assert_equal_data(
+        lf.unique(subset=["c.d"], keep="none", order_by=["e.f"]), {"c.d": [2], "e.f": [3]}
+    )
+    assert_equal_data(
+        lf.unique(subset=["c.d"], keep="first", order_by=["e.f"]).sort("c.d"),
+        {"c.d": [1, 2], "e.f": [1, 3]},
+    )
+    assert_equal_data(
+        lf.unique(subset=["c.d"], keep="last", order_by=["e.f"]).sort("c.d"),
+        {"c.d": [1, 2], "e.f": [2, 3]},
+    )
