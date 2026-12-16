@@ -607,12 +607,12 @@ def test_factorize_series() -> None:
     import pyarrow as pa
 
     s: nw_v2.Series[Any] = nw_v2.from_native(
-        pa.chunked_array([["b", "a", "b"]]), series_only=True
+        pa.chunked_array([["b", None, "a", "b"]]), series_only=True
     )
     with pytest.warns(NarwhalsUnstableWarning):
-        codes, uniques = s.factorize(sort=True)
-    assert codes.to_list() == [1, 0, 1]
-    assert uniques.to_list() == ["a", "b"]
+        codes, uniques = s.factorize(sort=True, null_policy="encode")
+    assert codes.to_list() == [1, 2, 0, 1]
+    assert uniques.to_list() == ["a", "b", None]
     assert codes._version is Version.V2
     assert uniques._version is Version.V2
 

@@ -16,6 +16,8 @@ from tests.utils import (
     ConstructorEager,
     assert_equal_data,
     assert_equal_series,
+    skip_if_no_tz_support,
+    uses_pyarrow_backend,
 )
 
 if TYPE_CHECKING:
@@ -347,21 +349,28 @@ def test_factorize_empty_decimal() -> None:
     assert len(codes) == len(uniques) == 0
 
 
-def test_factorize_tz_aware_null(constructor_eager: ConstructorEager) -> None:
+@pytest.mark.parametrize("time_zone", ["UTC", "Europe/Rome"])
+def test_factorize_tz_aware_null(
+    constructor_eager: ConstructorEager, time_zone: str
+) -> None:
+    if time_zone != "UTC":
+        skip_if_no_tz_support(constructor_eager)
+    if uses_pyarrow_backend(constructor_eager) and PANDAS_VERSION < PkgVersion("2.1"):
+        # `convert_time_zone` isn't supported for pyarrow-backed pandas<2.1
+        pytest.skip()
     values = [
         datetime(2021, 1, 1, tzinfo=timezone.utc),
         None,
         datetime(2020, 1, 1, tzinfo=timezone.utc),
         datetime(2021, 1, 1, tzinfo=timezone.utc),
     ]
-    series = make_series(constructor_eager, values)
+    series = make_series(constructor_eager, values).dt.convert_time_zone(time_zone)
     expected = [0, 1, 2, 0]
     if "pandas" in str(constructor_eager) and PANDAS_VERSION < PkgVersion("1.5"):
         expected = [0, 2, 1, 0]
-    codes, uniques = series.factorize(null_policy="encode")
-    assert_equal_series(codes, expected, name="codes")
-    assert uniques.dtype == series.dtype
-    assert len(uniques) == 3
+    encoded = series.factorize(null_policy="encode")
+    assert_encoded_invariants(series, encoded)
+    assert_equal_series(encoded.codes, expected, name="codes")
 
 
 def test_factorize_invalid_null_policy(constructor_eager: ConstructorEager) -> None:
