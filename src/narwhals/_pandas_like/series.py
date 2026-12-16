@@ -1368,26 +1368,19 @@ class PandasLikeSeries(EagerSeries[Any]):
                 ),
             )
 
-        null_kwargs: dict[str, Any] = {}
-        is_pandas = is_pandas_or_modin(self._implementation)
-        if encode_nulls:
-            if is_pandas and PANDAS_VERSION < (1, 5):
-                null_kwargs = {"na_sentinel": None}
-            else:
-                null_kwargs = {"use_na_sentinel": False}
         if (
             encode_nulls
             and not sort
-            and is_pandas
-            and (1, 5) <= PANDAS_VERSION < (2,)
+            and is_pandas_or_modin(self._implementation)
+            and PANDAS_VERSION < (2,)
             and isinstance(dtype, pdx.DatetimeTZDtype)
         ):
             # pandas 1.5 ignores `use_na_sentinel=False` for unsorted tz-aware data, but
             # not for naive data; tz-aware values are stored as UTC, so this is cheap
-            codes, uniques = native.dt.tz_convert(None).factorize(**null_kwargs)
+            codes, uniques = native.dt.tz_convert(None).factorize(use_na_sentinel=False)
             uniques = pdx.Series(uniques).dt.tz_localize("UTC").dt.tz_convert(dtype.tz)
         else:
-            codes, uniques = native.factorize(sort=sort, **null_kwargs)
+            codes, uniques = native.factorize(sort=sort, use_na_sentinel=not encode_nulls)
         codes = pdx.Series(codes, dtype="Int64", index=index)
         if not encode_nulls:
             codes = codes.mask(codes == -1)

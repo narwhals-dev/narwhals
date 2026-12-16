@@ -3194,8 +3194,7 @@ class Series(Generic[IntoSeriesT]):
 
         Arguments:
             sort: Whether to sort the unique values before assigning codes.
-                If `False`, unique values are in order of first appearance, except that
-                pandas<1.5 puts null last under `null_policy="encode"`.
+                If `False`, unique values are in order of first appearance.
             null_policy: How null values are handled.
 
                 - *"preserve"*: Null codes stay null, and nulls are left out of the

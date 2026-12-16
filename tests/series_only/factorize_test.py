@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, get_args
 
 import pytest
@@ -118,26 +118,19 @@ def test_factorize_null(
 
 
 @pytest.mark.parametrize(
-    ("null_policy", "expected_codes", "expected_codes_pandas_lt_1_5"),
-    [
-        ("preserve", [0, None, 1, 2, 0], [0, None, 1, 2, 0]),
-        ("encode", [0, 1, 2, 3, 0], [0, 3, 1, 2, 0]),
-    ],
+    ("null_policy", "expected_codes"),
+    [("preserve", [0, None, 1, 2, 0]), ("encode", [0, 1, 2, 3, 0])],
 )
 def test_factorize_unsorted_is_first_appearance(
     constructor_eager: ConstructorEager,
     *,
     null_policy: NullPolicy,
     expected_codes: list[int | None],
-    expected_codes_pandas_lt_1_5: list[int | None],
 ) -> None:
     series = make_series(constructor_eager, ["c", None, "a", "b", "c"])
-    expected = expected_codes
-    if "pandas" in str(constructor_eager) and PANDAS_VERSION < PkgVersion("1.5"):
-        expected = expected_codes_pandas_lt_1_5
     encoded = series.factorize(null_policy=null_policy)
     assert_encoded_invariants(series, encoded)
-    assert_equal_series(encoded.codes, expected, name="codes")
+    assert_equal_series(encoded.codes, expected_codes, name="codes")
 
 
 @pytest.mark.parametrize(
@@ -321,7 +314,7 @@ def test_factorize_dictionary_index_type(
     [
         date(2020, 1, 1),
         datetime(2020, 1, 1),
-        datetime(2020, 1, 1, tzinfo=timezone.utc),
+        datetime(2020, 1, 1, tzinfo=UTC),
         timedelta(days=1),
     ],
 )
@@ -359,18 +352,15 @@ def test_factorize_tz_aware_null(
         # `convert_time_zone` isn't supported for pyarrow-backed pandas<2.1
         pytest.skip()
     values = [
-        datetime(2021, 1, 1, tzinfo=timezone.utc),
+        datetime(2021, 1, 1, tzinfo=UTC),
         None,
-        datetime(2020, 1, 1, tzinfo=timezone.utc),
-        datetime(2021, 1, 1, tzinfo=timezone.utc),
+        datetime(2020, 1, 1, tzinfo=UTC),
+        datetime(2021, 1, 1, tzinfo=UTC),
     ]
     series = make_series(constructor_eager, values).dt.convert_time_zone(time_zone)
-    expected = [0, 1, 2, 0]
-    if "pandas" in str(constructor_eager) and PANDAS_VERSION < PkgVersion("1.5"):
-        expected = [0, 2, 1, 0]
     encoded = series.factorize(null_policy="encode")
     assert_encoded_invariants(series, encoded)
-    assert_equal_series(encoded.codes, expected, name="codes")
+    assert_equal_series(encoded.codes, [0, 1, 2, 0], name="codes")
 
 
 def test_factorize_invalid_null_policy(constructor_eager: ConstructorEager) -> None:
