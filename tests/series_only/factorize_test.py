@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, get_args
 
 import pytest
@@ -312,6 +312,39 @@ def test_factorize_dictionary_index_type(
     assert uniques.to_list() == s.to_list()
     expected = pa.dictionary(getattr(pa, expected_index_type)(), pa.string())
     assert uniques.to_native().type == expected
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        date(2020, 1, 1),
+        datetime(2020, 1, 1),
+        datetime(2020, 1, 1, tzinfo=timezone.utc),
+        timedelta(days=1),
+    ],
+)
+def test_factorize_empty_temporal(
+    constructor_eager: ConstructorEager, value: Any
+) -> None:
+    if "modin_pyarrow" in str(constructor_eager):
+        # Modin loses the pyarrow dtype when slicing a frame's column to length 0
+        pytest.skip()
+    series = make_series(constructor_eager, [value]).head(0)
+    codes, uniques = series.factorize()
+    assert codes.dtype == nw.Int64
+    assert uniques.dtype == series.dtype
+    assert len(codes) == len(uniques) == 0
+
+
+def test_factorize_empty_decimal() -> None:
+    pytest.importorskip("pyarrow")
+    import pyarrow as pa
+
+    native = pa.chunked_array([pa.array([], pa.decimal128(5, 2))])
+    s = nw.from_native(native, series_only=True)
+    codes, uniques = s.factorize()
+    assert uniques.to_native().type == pa.decimal128(5, 2)
+    assert len(codes) == len(uniques) == 0
 
 
 def test_factorize_tz_aware_null(constructor_eager: ConstructorEager) -> None:

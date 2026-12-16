@@ -1183,19 +1183,12 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
 
     def factorize(self, *, sort: bool, encode_nulls: bool) -> tuple[Self, Self]:
         native, dtype = self.native, self.native.type
-        if pa.types.is_null(dtype):
-            # https://github.com/apache/arrow/issues/33297: for the null type, "mask"
-            # keeps a null in the dictionary and empty input fails to combine
-            n = len(native)
-            if encode_nulls and n:
-                codes, uniques = pa.repeat(pa.scalar(0, pa.int64()), n), pa.nulls(1)
-            else:
-                codes, uniques = pa.nulls(n, pa.int64()), pa.nulls(0)
+        if not len(native):
+            # `dictionary_encode` has no kernel for empty temporal or decimal input
             return (
-                self._with_native(chunked_array(codes)),
-                self._with_native(chunked_array(uniques)),
+                self._with_native(chunked_array([[]], pa.int64())),
+                self._with_native(chunked_array([[]], dtype)),
             )
-
         if pa.types.is_dictionary(dtype):
             # `dictionary_encode` is a no-op on dictionary input (and raises on pyarrow 13),
             # so it ignores `null_encoding`: decode first so "encode"/"mask" apply
@@ -1204,6 +1197,9 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
             native, null_encoding="encode" if encode_nulls else "mask"
         ).combine_chunks()
         uniques, codes = encoded.dictionary, encoded.indices
+        if pa.types.is_null(dtype) and not encode_nulls:
+            # https://github.com/apache/arrow/issues/33297: "mask" keeps a null in the dictionary
+            uniques = uniques[:0]
 
         if sort:
             sorted_uniques = pc.take(uniques, pc.sort_indices(uniques))
