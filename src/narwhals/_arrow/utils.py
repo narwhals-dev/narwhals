@@ -105,7 +105,7 @@ def arange(start: int, end: int, step: int) -> ArrayAny:
 
         return pa.array(np.arange(start, end, step))
     # NOTE: Added in https://github.com/apache/arrow/pull/46778
-    return pa.arange(start, end, step)  # type: ignore[attr-defined]
+    return pa.arange(start, end, step)
 
 
 def build_list_array(arrays: list[pa.Array[Any]]) -> pa.ChunkedArray[Any]:
@@ -570,7 +570,9 @@ def list_agg(
     return pa.chunked_array(
         [
             pc.replace_with_mask(
-                base_array, cast("pa.BooleanArray", non_empty_mask.fill_null(False)), agg
+                cast("ArrayAny", base_array),
+                cast("pa.BooleanArray", non_empty_mask.fill_null(False)),
+                agg,
             )
         ]
     )
@@ -673,12 +675,12 @@ def _list_block_contains(block: ListArrayAny, item: NonNestedLiteral) -> pa.Bool
     )
     # `matches_before[i]` counts the matches before flattened position `i`.
     matches = pa.concat_arrays([pa.array([False]), matches.fill_null(False)])
-    matches_before = pc.cumulative_sum(matches.cast(count_type))
+    matches_before = pc.cumulative_sum(matches.cast(count_type))  # type: ignore[type-var]
     contains = pc.not_equal(matches_before.take(ends), matches_before.take(starts))
     return (
         contains
         if block.null_count == 0
-        else pc.if_else(block.is_valid(), contains, None)
+        else cast("pa.BooleanArray", pc.if_else(block.is_valid(), contains, None))
     )
 
 
@@ -698,10 +700,12 @@ def sortable(array: ChunkedArrayAny, /) -> ChunkedArrayAny:
     if not chunks:
         return chunked_array([[]], pa.uint64())
     dictionary = chunks[0].dictionary
-    ranks = pc.rank(dictionary, sort_keys="ascending", tiebreaker="min")
+    ranks: ArrayAny = pc.rank(dictionary, sort_keys="ascending", tiebreaker="min")
     if dictionary.null_count:
         # NOTE: a null *value* must stay null, `rank` would give it a (largest) rank.
-        ranks = pc.if_else(pc.is_null(dictionary), lit(None, ranks.type), ranks)
+        ranks = cast(
+            "ArrayAny", pc.if_else(pc.is_null(dictionary), lit(None, ranks.type), ranks)
+        )
     return pa.chunked_array([ranks.take(chunk.indices) for chunk in chunks])
 
 
@@ -742,13 +746,16 @@ def bin_interval_indices(
 
         search_values = values.fill_null(lit(0, values.type)).to_numpy()
         bin_indices = np.searchsorted(edges.to_numpy(), search_values, side=side)
-        indices = pc.if_else(
-            values.is_null(),
-            lit(None, index_type),
-            pa.array(np.asarray(bin_indices, dtype=np.uint32)),
+        indices = cast(
+            "ArrayOrChunkedArray",
+            pc.if_else(
+                values.is_null(),
+                lit(None, index_type),
+                pa.array(np.asarray(bin_indices, dtype=np.uint32)),
+            ),
         )
     else:
-        indices = pc.search_sorted(edges, values, side=side).cast(index_type)  # type: ignore[attr-defined]
+        indices = pc.search_sorted(edges, values, side=side).cast(index_type)
     return pc.add(indices, lit(offset, index_type)) if offset else indices
 
 
@@ -774,7 +781,9 @@ def list_sort(
     )
 
     offsets = not_sorted_part.column(v).combine_chunks().offsets  # type: ignore[attr-defined]
-    list_array_cls = pa.LargeListArray if is_large_list(array.type) else pa.ListArray
+    list_array_cls: Incomplete = (
+        pa.LargeListArray if is_large_list(array.type) else pa.ListArray
+    )
     sorted_imploded = list_array_cls.from_arrays(
         offsets, exploded.take(sorted_indices).column(v).combine_chunks(), type=array.type
     )
