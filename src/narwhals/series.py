@@ -3297,4 +3297,4 @@ class Encoded(NamedTuple):
         backend (`None`, `nan`, or `pd.NA`). Float keys follow Python dict rules: `0.0`
         and `-0.0` share one key, and a `nan` key can't be looked up.
         """
-        return {value: idx for idx, value in enumerate(self.uniques)}
+        return {value: idx for idx, value in enumerate(self.uniques.to_list())}
