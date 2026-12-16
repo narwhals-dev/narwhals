@@ -4,10 +4,11 @@ import re
 import string
 import sys
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from itertools import chain
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol, cast
+from zoneinfo import ZoneInfo
 
 import hypothesis.strategies as st
 import pytest
@@ -27,6 +28,7 @@ from tests.utils import (
     NOT_INSTALLED,
     any_integer_like_floats,
     assert_equal_data,
+    constructor_with_tz,
     get_module_version,
 )
 
@@ -43,6 +45,7 @@ if TYPE_CHECKING:
     from narwhals._compliant.typing import Accessor
     from narwhals._utils import _SupportsVersion
     from narwhals.series import Series
+    from tests.utils import Constructor
 
 
 @dataclass
@@ -689,6 +692,33 @@ def test_deferred_iterable() -> None:
 )
 def test_any_integer_like_floats(values: list[Any], expected: bool) -> None:  # noqa: FBT001
     assert any_integer_like_floats(values) is expected
+
+
+@pytest.mark.parametrize(
+    ("time_zone", "expected"),
+    [
+        ("UTC", datetime(2019, 12, 31, 23, tzinfo=UTC)),
+        # Example from #2742: the same instant is midnight in Amsterdam (CET).
+        ("Europe/Amsterdam", datetime(2020, 1, 1, tzinfo=ZoneInfo("Europe/Amsterdam"))),
+    ],
+)
+def test_constructor_with_tz(
+    constructor: Constructor, time_zone: str, expected: datetime
+) -> None:
+    data = {"a": [datetime(2019, 12, 31, 23, tzinfo=UTC), None], "b": [1, 2]}
+    df = nw.from_native(constructor_with_tz(constructor, data, time_zone=time_zone))
+    dtype = df.collect_schema()["a"]
+    assert isinstance(dtype, nw.Datetime)
+    assert dtype.time_zone == time_zone
+    assert_equal_data(df, {"a": [expected, None], "b": [1, 2]})
+    # Equal aware datetimes only need to be the same instant: also check the local hour.
+    assert_equal_data(df.select(nw.col("a").dt.hour()), {"a": [expected.hour, None]})
+
+
+def test_constructor_with_tz_naive_datetime() -> None:
+    data = {"a": [datetime(2020, 1, 1)]}
+    with pytest.raises(ValueError, match="time-zone-aware"):
+        constructor_with_tz(pd.DataFrame, data, time_zone="UTC")
 
 
 def test_assert_equal_data_object_dtype_eq_returns_truthy_non_bool() -> None:

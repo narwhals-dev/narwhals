@@ -3,9 +3,10 @@ from __future__ import annotations
 import math
 import os
 import sys
+import threading
 import warnings
 from collections.abc import Callable
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -22,6 +23,7 @@ if TYPE_CHECKING:
     from typing import TypeAlias
 
     import pandas as pd
+    from duckdb import DuckDBPyConnection
     from pyspark.sql import SparkSession
     from sqlframe.duckdb import DuckDBSession
 
@@ -295,6 +297,82 @@ def skip_if_no_tz_support(constructor: Constructor, /) -> None:
     """Skip pyarrow-backed constructors on Windows without a tz database."""
     if is_pyarrow_windows_no_tzdata(constructor):
         pytest.skip(reason="pyarrow needs a tz database on Windows")
+
+
+_duckdb_by_time_zone = threading.local()
+
+
+def _duckdb_connection(time_zone: str) -> DuckDBPyConnection:
+    """One DuckDB connection per thread and time zone.
+
+    DuckDB shows time-zone-aware data in the connection's time zone, so each zone needs
+    its own connection. See `duckdb_lazy_constructor` for why there is one per thread.
+    """
+    connections: dict[str, DuckDBPyConnection] = _duckdb_by_time_zone.__dict__.setdefault(
+        "connections", {}
+    )
+    if (conn := connections.get(time_zone)) is None:
+        import duckdb
+
+        conn = connections[time_zone] = duckdb.connect()
+        conn.sql(f"set timezone = '{time_zone}'")
+    return conn
+
+
+def _as_utc(value: Any) -> Any:
+    if not isinstance(value, datetime):
+        return value
+    if value.utcoffset() is None:
+        msg = f"Expected a time-zone-aware datetime, got: {value!r}"
+        raise ValueError(msg)
+    return value.astimezone(UTC)
+
+
+def constructor_with_tz(
+    constructor: Constructor | ConstructorEager,
+    data: Mapping[str, Any],
+    *,
+    time_zone: str,
+) -> NativeLazyFrame | IntoDataFrame:
+    """Build `data` with `constructor`, showing its datetimes in `time_zone`.
+
+    `data` maps column names to sequences. Datetimes must be time-zone aware, in any
+    zone: each datetime column holds the same instants, with dtype
+    `Datetime(time_zone=time_zone)`. Other columns are passed on unchanged.
+
+    Skips constructors which cannot hold `time_zone`. DuckDB shows aware data in the
+    connection's time zone, so for any zone other than UTC its frames come from a
+    separate connection per thread and zone, and cannot be combined with frames built
+    by `constructor`.
+    """
+    skip_if_no_tz_support(constructor)
+    columns = [
+        name
+        for name, values in data.items()
+        if any(isinstance(value, datetime) for value in values)
+    ]
+    utc_data = dict(data)
+    for name in columns:
+        utc_data[name] = [_as_utc(value) for value in data[name]]
+    if time_zone == "UTC":
+        return constructor(utc_data)
+    if any(x in str(constructor) for x in ("pyspark", "sqlframe", "ibis")):
+        pytest.skip(
+            reason="time-zone-aware data is stored in the session time zone (UTC)"
+        )
+    if PANDAS_VERSION < PkgVersion("2.1") and uses_pyarrow_backend(constructor):
+        pytest.skip(reason="converting Arrow-backed time zones requires pandas>=2.1")
+    if "duckdb" in str(constructor):
+        pytest.importorskip("duckdb")
+        pytest.importorskip("pyarrow")
+        import pyarrow as pa
+
+        _df = pa.table(utc_data)
+        return _duckdb_connection(time_zone).sql("select * from _df")
+    df = nw.from_native(constructor(utc_data))
+    return df.with_columns(
+        nw.col(name).dt.convert_time_zone(time_zone) for name in columns
+    ).to_native()
 
 
 def maybe_collect(df: Frame) -> Frame:

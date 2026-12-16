@@ -14,7 +14,7 @@ from tests.utils import (
     Constructor,
     ConstructorEager,
     assert_equal_data,
-    is_windows,
+    constructor_with_tz,
 )
 
 data = {
@@ -172,25 +172,17 @@ def test_offset_by(
 def test_offset_by_tz(
     request: pytest.FixtureRequest, constructor: Constructor, by: str, expected: str
 ) -> None:
-    if (
-        ("pyarrow" in str(constructor) and is_windows())
-        or ("pyarrow_table" in str(constructor) and is_windows())
-        or ("pandas_pyarrow" in str(constructor) and PANDAS_VERSION < PkgVersion("2.1"))
-        or ("modin_pyarrow" in str(constructor) and PANDAS_VERSION < PkgVersion("2.1"))
-    ):
+    if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
         pytest.skip()
-    if any(x in str(constructor) for x in ("duckdb", "pyspark", "sqlframe", "ibis")):
-        # pyspark,duckdb don't support changing time zones.
-        # convert_time_zone is not supported for ibis.
-        request.applymarker(pytest.mark.xfail())
     if any(x in by for x in ("y", "q", "mo")) and any(
-        x in str(constructor) for x in ("dask", "pyarrow", "ibis")
+        x in str(constructor) for x in ("dask", "pyarrow")
     ):
         request.applymarker(pytest.mark.xfail())
     if by.endswith("d") and any(x in str(constructor) for x in ("dask",)):
         request.applymarker(pytest.mark.xfail())
-    df = nw.from_native(constructor(data_tz))
-    df = df.select(nw.col("a").dt.convert_time_zone("Asia/Kathmandu"))
+    df = nw.from_native(
+        constructor_with_tz(constructor, data_tz, time_zone="Asia/Kathmandu")
+    )
     result = df.select(nw.col("a").dt.offset_by(by))
     assert_equal_data(result, {"a": [datetime.strptime(expected, "%Y-%m-%dT%H:%M%z")]})
 
@@ -206,17 +198,8 @@ def test_offset_by_tz(
 def test_offset_by_dst(
     request: pytest.FixtureRequest, constructor: Constructor, by: str, expected: str
 ) -> None:
-    if (
-        ("pyarrow" in str(constructor) and is_windows())
-        or ("pyarrow_table" in str(constructor) and is_windows())
-        or ("pandas_pyarrow" in str(constructor) and PANDAS_VERSION < PkgVersion("2.1"))
-        or ("modin_pyarrow" in str(constructor) and PANDAS_VERSION < PkgVersion("2.1"))
-    ):
+    if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
         pytest.skip()
-    if any(x in str(constructor) for x in ("duckdb", "sqlframe", "pyspark", "ibis")):
-        # pyspark,duckdb don't support changing time zones.
-        # convert_time_zone is not supported for ibis.
-        request.applymarker(pytest.mark.xfail())
     if any(x in str(constructor) for x in ("cudf",)) and "d" not in by:
         # cudf: https://github.com/rapidsai/cudf/issues/19363
         request.applymarker(pytest.mark.xfail())
@@ -226,8 +209,9 @@ def test_offset_by_dst(
         request.applymarker(pytest.mark.xfail())
     if by.endswith("d") and any(x in str(constructor) for x in ("dask",)):
         request.applymarker(pytest.mark.xfail())
-    df = nw.from_native(constructor(data_dst))
-    df = df.with_columns(a=nw.col("a").dt.convert_time_zone("Europe/Amsterdam"))
+    df = nw.from_native(
+        constructor_with_tz(constructor, data_dst, time_zone="Europe/Amsterdam")
+    )
     result = df.select(nw.col("a").dt.offset_by(by))
     assert_equal_data(result, {"a": [datetime.strptime(expected, "%Y-%m-%dT%H:%M%z")]})
 
