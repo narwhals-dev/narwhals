@@ -76,11 +76,14 @@ from narwhals.stable.v1.typing import (
 )
 from narwhals.translate import _from_native_impl, get_native_namespace, to_py_scalar
 
+__version__: str
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
     from types import ModuleType
+    from typing import Self
 
-    from typing_extensions import ParamSpec, Self, Unpack
+    from typing_extensions import ParamSpec, Unpack
 
     from narwhals._expression_parsing import ExprMetadata
     from narwhals._translate import (
@@ -131,6 +134,17 @@ if TYPE_CHECKING:
     T = TypeVar("T", default=Any)
     P = ParamSpec("P")
     R = TypeVar("R")
+
+
+if not TYPE_CHECKING:
+
+    def __getattr__(name: str) -> Any:
+        if name == "__version__":
+            return nw.__version__
+        msg = f"module {__name__!r} has no attribute {name!r}"
+        raise AttributeError(msg)
+else:
+    ...
 
 
 # NOTE legit
@@ -426,6 +440,14 @@ class Series(NwSeries[IntoSeriesT]):
         issue_warning(msg, NarwhalsUnstableWarning)
         return super().factorize(sort=sort, null_policy=null_policy)
 
+    def approx_quantile(self, quantile: float) -> float:
+        msg = (
+            "`Series.approx_quantile` is being called from the stable API although "
+            "considered an unstable feature."
+        )
+        issue_warning(msg, NarwhalsUnstableWarning)
+        return super().approx_quantile(quantile)
+
     # Too unstable to consider including here.
     bin_intervals: Any = not_implemented()
 
@@ -533,6 +555,14 @@ class Expr(NwExpr):
         return self._append_node(
             ExprNode(ExprKind.AGGREGATION, "any_value", ignore_nulls=ignore_nulls)
         )
+
+    def approx_quantile(self, quantile: float) -> Self:
+        msg = (
+            "`Expr.approx_quantile` is being called from the stable API although "
+            "considered an unstable feature."
+        )
+        issue_warning(msg, NarwhalsUnstableWarning)
+        return super().approx_quantile(quantile)
 
 
 class Selector(NwSelector, Expr):

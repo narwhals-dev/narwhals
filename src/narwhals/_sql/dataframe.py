@@ -18,9 +18,7 @@ from narwhals.exceptions import InvalidOperationError, MultiOutputExpressionErro
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-    from typing import TypeAlias
-
-    from typing_extensions import Self
+    from typing import Self, TypeAlias
 
     from narwhals._compliant.window import WindowInputs
     from narwhals._sql.expr import SQLExpr

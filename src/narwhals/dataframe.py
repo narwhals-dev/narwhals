@@ -22,6 +22,7 @@ from narwhals._expression_parsing import (
     is_bare_selector,
     is_scalar_like,
 )
+from narwhals._native import IntoDataFrameT, IntoLazyFrameT
 from narwhals._typing import Arrow, Pandas, _LazyAllowedImpl, _LazyFrameCollectImpl
 from narwhals._utils import (
     Implementation,
@@ -54,6 +55,7 @@ from narwhals.dtypes import _validate_dtype
 from narwhals.exceptions import (
     ColumnNotFoundError,
     InvalidOperationError,
+    OutOfBoundsError,
     PerformanceWarning,
 )
 from narwhals.functions import _from_dict_no_backend, _is_into_schema
@@ -66,12 +68,12 @@ if TYPE_CHECKING:
     from io import BytesIO
     from pathlib import Path
     from types import ModuleType
-    from typing import Concatenate, TypeAlias
+    from typing import Concatenate, Self, TypeAlias
 
     import pandas as pd
     import polars as pl
     import pyarrow as pa
-    from typing_extensions import ParamSpec, Self
+    from typing_extensions import ParamSpec
 
     from narwhals._compliant import CompliantDataFrame, CompliantLazyFrame
     from narwhals._compliant.typing import CompliantExprAny
@@ -87,11 +89,9 @@ if TYPE_CHECKING:
     from narwhals.group_by import GroupBy, LazyGroupBy
     from narwhals.typing import (
         AsofJoinStrategy,
-        IntoDataFrame,
         IntoDType,
         IntoExpr,
         IntoFrame,
-        IntoLazyFrame,
         IntoSchema,
         JoinStrategy,
         MultiColSelector as _MultiColSelector,
@@ -108,8 +108,6 @@ if TYPE_CHECKING:
     Incomplete: TypeAlias = Any
 
 _FrameT = TypeVar("_FrameT", bound="IntoFrame")
-LazyFrameT = TypeVar("LazyFrameT", bound="IntoLazyFrame")
-DataFrameT = TypeVar("DataFrameT", bound="IntoDataFrame")
 R = TypeVar("R")
 
 MultiColSelector: TypeAlias = "_MultiColSelector[Series[Any]]"
@@ -503,7 +501,7 @@ class BaseFrame(Generic[_FrameT]):
         )
 
 
-class DataFrame(BaseFrame[DataFrameT]):
+class DataFrame(BaseFrame[IntoDataFrameT]):
     """Narwhals DataFrame, backed by a native eager dataframe.
 
     Warning:
@@ -531,7 +529,7 @@ class DataFrame(BaseFrame[DataFrameT]):
     _version: ClassVar[Version] = Version.MAIN
 
     @property
-    def _compliant(self) -> CompliantDataFrame[Any, Any, DataFrameT, Self]:
+    def _compliant(self) -> CompliantDataFrame[Any, Any, IntoDataFrameT, Self]:
         return self._compliant_frame
 
     @property
@@ -548,7 +546,7 @@ class DataFrame(BaseFrame[DataFrameT]):
 
     def __init__(self, df: Any, *, level: Literal["full", "lazy", "interchange"]) -> None:
         self._level: Literal["full", "lazy", "interchange"] = level
-        self._compliant_frame: CompliantDataFrame[Any, Any, DataFrameT, Self]
+        self._compliant_frame: CompliantDataFrame[Any, Any, IntoDataFrameT, Self]
         if is_compliant_dataframe(df):
             self._compliant_frame = df.__narwhals_dataframe__()
         else:  # pragma: no cover
@@ -672,12 +670,12 @@ class DataFrame(BaseFrame[DataFrameT]):
         """Instantiate DataFrame from a sequence of dictionaries representing rows.
 
         Notes:
-            Keys missing from some (or all) rows are filled with null.
+            For columns in the schema (passed or inferred), missing keys are filled
+            with null.
 
             For pandas-like dataframes, conversion to schema is applied after dataframe
-            creation. A `schema` requesting a dtype which cannot hold null values (e.g.
-            `Int64` or `Boolean` with the default numpy dtypes) will therefore coerce or
-            raise on those missing values.
+            creation. This conversion can coerce missing values or raise. For example,
+            `Int64` and `Boolean` with the default NumPy dtypes cannot hold nulls.
 
         Arguments:
             data: Sequence with dictionaries mapping column name to value.
@@ -702,6 +700,9 @@ class DataFrame(BaseFrame[DataFrameT]):
             - pandas uses all rows
             - polars uses the first 100 rows
             - pyarrow uses only the first row
+
+            See [schema inference from row dictionaries](../concepts/schema_inference.md)
+            for an example of a key that first appears in a later row.
 
         Examples:
             >>> import polars as pl
@@ -916,7 +917,7 @@ class DataFrame(BaseFrame[DataFrameT]):
         msg = f"Not-supported backend.\n\nExpected one of {get_args(_LazyAllowedImpl)} or `None`, got {lazy_backend}"
         raise ValueError(msg)
 
-    def to_native(self) -> DataFrameT:
+    def to_native(self) -> IntoDataFrameT:
         """Convert Narwhals DataFrame to native one.
 
         Examples:
@@ -1272,10 +1273,16 @@ class DataFrame(BaseFrame[DataFrameT]):
             instead.
 
         Arguments:
-            index: Row number.
+            index: Row index. Negative values count from the end.
+
+        Raises:
+            OutOfBoundsError: If `index` is out of bounds.
 
         Notes:
             cuDF doesn't support this method.
+
+            Missing values are not converted to `None`: pandas-like backends may
+            return `pd.NA`, `NaN` or `NaT`.
 
         Examples:
             >>> import pyarrow as pa
@@ -1284,6 +1291,11 @@ class DataFrame(BaseFrame[DataFrameT]):
             >>> nw.from_native(df_native).row(1)
             (2, 5)
         """
+        # Checked here so every backend raises the same error, also with no columns.
+        n_rows = len(self)
+        if not -n_rows <= index < n_rows:
+            msg = f"index {index} is out of bounds for a DataFrame with {n_rows} rows"
+            raise OutOfBoundsError(msg)
         return self._compliant_frame.row(index)
 
     # inherited
@@ -1433,6 +1445,10 @@ class DataFrame(BaseFrame[DataFrameT]):
                 in the same order as the frame columns. Setting named=True will
                 return rows of dictionaries instead.
 
+        Notes:
+            Missing values are not converted to `None`: pandas-like backends may
+            return `pd.NA`, `NaN` or `NaT`.
+
         Examples:
             >>> import pyarrow as pa
             >>> import narwhals as nw
@@ -1503,6 +1519,9 @@ class DataFrame(BaseFrame[DataFrameT]):
 
         Notes:
             cuDF doesn't support this method.
+
+            Missing values are not converted to `None`: pandas-like backends may
+            return `pd.NA`, `NaN` or `NaT`.
 
         Examples:
             >>> import pyarrow as pa
@@ -2441,7 +2460,7 @@ class DataFrame(BaseFrame[DataFrameT]):
         )
 
 
-class LazyFrame(BaseFrame[LazyFrameT]):
+class LazyFrame(BaseFrame[IntoLazyFrameT]):
     """Narwhals LazyFrame, backed by a native lazyframe.
 
     Warning:
@@ -2457,7 +2476,7 @@ class LazyFrame(BaseFrame[LazyFrameT]):
     _version: ClassVar[Version] = Version.MAIN
 
     @property
-    def _compliant(self) -> CompliantLazyFrame[Any, LazyFrameT, Self]:
+    def _compliant(self) -> CompliantLazyFrame[Any, IntoLazyFrameT, Self]:
         return self._compliant_frame
 
     @property
@@ -2490,7 +2509,7 @@ class LazyFrame(BaseFrame[LazyFrameT]):
 
     def __init__(self, df: Any, *, level: Literal["full", "lazy", "interchange"]) -> None:
         self._level = level
-        self._compliant_frame: CompliantLazyFrame[Any, LazyFrameT, Self]
+        self._compliant_frame: CompliantLazyFrame[Any, IntoLazyFrameT, Self]
         if is_compliant_lazyframe(df):
             self._compliant_frame = df.__narwhals_lazyframe__()
         else:  # pragma: no cover
@@ -2573,7 +2592,7 @@ class LazyFrame(BaseFrame[LazyFrameT]):
         msg = f"Unsupported `backend` value.\nExpected one of {get_args(_LazyFrameCollectImpl)} or None, got: {eager_backend}."
         raise ValueError(msg)
 
-    def to_native(self) -> LazyFrameT:
+    def to_native(self) -> IntoLazyFrameT:
         """Convert Narwhals LazyFrame to native one.
 
         Examples:

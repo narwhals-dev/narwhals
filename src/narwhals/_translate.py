@@ -69,10 +69,10 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 from narwhals._typing_compat import TypeVar
 
 if TYPE_CHECKING:
-    from typing import TypeAlias
+    from typing import Required, Self, TypeAlias
 
     import pyarrow as pa
-    from typing_extensions import Required, Self, TypedDict, TypeIs
+    from typing_extensions import TypedDict, TypeIs
 
 
 class ArrowStreamExportable(Protocol):

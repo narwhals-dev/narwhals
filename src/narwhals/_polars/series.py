@@ -35,11 +35,11 @@ from narwhals.exceptions import ComputeError, ShapeError
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Sequence
     from types import ModuleType
-    from typing import Literal, TypeAlias, TypeVar
+    from typing import Literal, Self, TypeAlias, TypeVar
 
     import pandas as pd
     import pyarrow as pa
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals._polars.dataframe import Method, PolarsDataFrame
     from narwhals._polars.namespace import PolarsNamespace
@@ -423,6 +423,13 @@ class PolarsSeries:
             select = pl.when(self.native.is_not_null()).then(native_is_finite)
             return self._with_native(pl.select(select)[self.name])
         return self._with_native(native_is_finite)
+
+    def approx_quantile(self, quantile: float) -> Any:
+        return (
+            self.native.quantile(quantile, "linear")
+            if BACKEND_VERSION < (2,)
+            else self.native.approx_quantile(quantile)
+        )
 
     def median(self) -> Any:
         from narwhals.exceptions import InvalidOperationError

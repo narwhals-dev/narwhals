@@ -44,12 +44,12 @@ from narwhals.exceptions import ComputeError, InvalidOperationError
 if TYPE_CHECKING:
     from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
     from types import ModuleType
-    from typing import TypeAlias
+    from typing import Self, TypeAlias
 
     import pandas as pd
     import polars as pl
     import pyarrow as pa
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals._arrow.typing import ChunkedArrayAny
     from narwhals._compliant.series import HistData
@@ -930,6 +930,9 @@ class PandasLikeSeries(EagerSeries[Any]):
 
         return PandasLikeDataFrame.from_native(val_count, context=self)
 
+    def approx_quantile(self, quantile: float) -> float:
+        return self.quantile(quantile, interpolation="linear")
+
     def quantile(
         self, quantile: float, interpolation: RollingInterpolationMethod
     ) -> float:
@@ -996,7 +999,7 @@ class PandasLikeSeries(EagerSeries[Any]):
             *cols, null_col_pd = list(result.columns)
             output_order = [null_col_pd, *cols]
             result = rename(
-                select_columns_by_name(result, output_order, self._implementation),
+                select_columns_by_name(result, output_order),
                 columns={null_col_pd: null_col_pl},
                 implementation=self._implementation,
             )
@@ -1445,6 +1448,10 @@ class PandasLikeSeries(EagerSeries[Any]):
         if not isinstance(self.dtype, self._version.dtypes.Map):
             msg = "Series must be of PyArrow Map type to support map namespace."
             raise TypeError(msg)
+        if PANDAS_VERSION < (2, 1):  # pragma: no cover
+            # `ArrowExtensionArray._pa_array` was added in pandas 2.1.
+            msg = f"`map` namespace is only supported for 'pandas>=2.1', found version {PANDAS_VERSION}."
+            raise NotImplementedError(msg)
         return PandasLikeSeriesMapNamespace(self)
 
     @property

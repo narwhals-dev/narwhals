@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -293,10 +293,7 @@ def test_cast_datetime_tz_aware(
         pytest.skip()
 
     data = {
-        "date": [
-            datetime(2024, 1, 1, tzinfo=timezone.utc) + timedelta(days=i)
-            for i in range(3)
-        ]
+        "date": [datetime(2024, 1, 1, tzinfo=UTC) + timedelta(days=i) for i in range(3)]
     }
     expected = {
         "date": ["2024-01-01 01:00:00", "2024-01-02 01:00:00", "2024-01-03 01:00:00"]
@@ -322,10 +319,7 @@ def test_cast_datetime_utc(
         pytest.skip()
 
     data = {
-        "date": [
-            datetime(2024, 1, 1, tzinfo=timezone.utc) + timedelta(days=i)
-            for i in range(3)
-        ]
+        "date": [datetime(2024, 1, 1, tzinfo=UTC) + timedelta(days=i) for i in range(3)]
     }
     expected = {
         "date": ["2024-01-01 00:00:00", "2024-01-02 00:00:00", "2024-01-03 00:00:00"]

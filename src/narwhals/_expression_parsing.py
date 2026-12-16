@@ -17,8 +17,9 @@ from narwhals.exceptions import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
+    from typing import Never
 
-    from typing_extensions import Never, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals._compliant import CompliantExpr, CompliantFrameT
     from narwhals._compliant.typing import (

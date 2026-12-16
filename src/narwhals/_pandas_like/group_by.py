@@ -72,8 +72,9 @@ def _native_agg(name: NativeAggregation, /, **kwds: Unpack[ScalarKwargs]) -> _Na
         return methodcaller(name, dropna=False)
     if name == "quantile":
         assert "quantile" in kwds  # noqa: S101
-        assert "interpolation" in kwds  # noqa: S101
-        return methodcaller(name, q=kwds["quantile"], interpolation=kwds["interpolation"])
+        # `approx_quantile` has no `interpolation`, and pandas has no approximate quantile.
+        interpolation = kwds.get("interpolation", "linear")
+        return methodcaller(name, q=kwds["quantile"], interpolation=interpolation)
     if not kwds or kwds.get("ddof") == 1:
         return methodcaller(name)
     return methodcaller(name, **kwds)
@@ -233,6 +234,7 @@ class PandasLikeGroupBy(
         "n_unique": "nunique",
         "count": "count",
         "quantile": "quantile",
+        "approx_quantile": "quantile",
         "all": "all",
         "any": "any",
         "first": "nth",
@@ -333,11 +335,14 @@ class PandasLikeGroupBy(
         See `ParseKeysGroupBy`.
         """
         new_names = chain.from_iterable(e.aliases for e in agg_exprs)
-        return (
-            self.compliant._with_native(df, validate_column_names=False)
-            .simple_select(*self._keys, *new_names)
-            .rename(dict(zip(self._keys, self._output_key_names, strict=False)))
-        )
+        result = self.compliant._with_native(df).simple_select(*self._keys, *new_names)
+        # Keys only need renaming when grouping by expressions; `rename` isn't free.
+        mapping = {
+            key: name
+            for key, name in zip(self._keys, self._output_key_names, strict=False)
+            if key != name
+        }
+        return result.rename(mapping) if mapping else result
 
     def _getitem_aggs(
         self, exprs: Iterable[AggExpr], grouped: NativeGroupBy, /
@@ -363,7 +368,7 @@ class PandasLikeGroupBy(
         func = self._apply_exprs_function(exprs)
         apply = grouped.apply
         if impl.is_pandas() and impl._backend_version() >= (2, 2):
-            return apply(func, include_groups=False)  # type: ignore[call-overload]
+            return apply(func, include_groups=False)  # type: ignore[return-value]
         return apply(func)  # type: ignore[return-value]  # pragma: no cover
 
     def _apply_exprs_function(self, exprs: Iterable[PandasLikeExpr]) -> NativeApply:

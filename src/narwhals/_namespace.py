@@ -8,22 +8,6 @@ from typing import TYPE_CHECKING, Any, ClassVar, Generic, overload
 from narwhals._compliant.typing import CompliantNamespaceAny, CompliantNamespaceT_co
 from narwhals._exceptions import issue_warning
 from narwhals._native import (
-    NativeAny,
-    NativeArrow,
-    NativeCuDF,
-    NativeDask,
-    NativeDuckDB,
-    NativeIbis,
-    NativeModin,
-    NativePandas,
-    NativePandasLike,
-    NativePolars,
-    NativeSparkLike,
-    NativeUnknown,
-    _CuDFDataFrame,
-    _CuDFSeries,
-    _ModinDataFrame,
-    _ModinSeries,
     is_native_arrow,
     is_native_cudf,
     is_native_dask,
@@ -40,8 +24,6 @@ from narwhals._utils import Implementation, Version, is_plugin_backend
 
 if TYPE_CHECKING:
     from typing import TypeAlias
-
-    import pandas as pd
 
     from narwhals._arrow.namespace import ArrowNamespace
     from narwhals._dask.namespace import DaskNamespace
@@ -223,70 +205,10 @@ class Namespace(Generic[CompliantNamespaceT_co]):
             return cls(_dask_namespace(cls._version))
         return cls(_builtin_namespace(impl, cls._version))
 
-    @overload
     @classmethod
     def from_native_object(
-        cls, native: NativePolars, /
-    ) -> Namespace[PolarsNamespace]: ...
-
-    @overload
-    @classmethod
-    def from_native_object(
-        cls, native: NativePandas, /
-    ) -> Namespace[PandasLikeNamespace[pd.DataFrame, pd.Series[Any]]]: ...
-
-    @overload
-    @classmethod
-    def from_native_object(cls, native: NativeArrow, /) -> Namespace[ArrowNamespace]: ...
-
-    @overload
-    @classmethod
-    def from_native_object(
-        cls, native: NativeSparkLike, /
-    ) -> Namespace[SparkLikeNamespace]: ...
-
-    @overload
-    @classmethod
-    def from_native_object(
-        cls, native: NativeDuckDB, /
-    ) -> Namespace[DuckDBNamespace]: ...
-
-    @overload
-    @classmethod
-    def from_native_object(cls, native: NativeDask, /) -> Namespace[DaskNamespace]: ...
-
-    @overload
-    @classmethod
-    def from_native_object(cls, native: NativeIbis, /) -> Namespace[IbisNamespace]: ...
-
-    @overload
-    @classmethod
-    def from_native_object(
-        cls, native: NativeModin, /
-    ) -> Namespace[PandasLikeNamespace[_ModinDataFrame, _ModinSeries]]: ...
-
-    @overload
-    @classmethod
-    def from_native_object(
-        cls, native: NativeCuDF, /
-    ) -> Namespace[PandasLikeNamespace[_CuDFDataFrame, _CuDFSeries]]: ...
-
-    @overload
-    @classmethod
-    def from_native_object(
-        cls, native: NativePandasLike, /
-    ) -> Namespace[PandasLikeNamespace[Any, Any]]: ...
-
-    @overload
-    @classmethod
-    def from_native_object(
-        cls, native: NativeUnknown, /
-    ) -> Namespace[CompliantNamespaceAny]: ...
-
-    @classmethod
-    def from_native_object(
-        cls: type[Namespace[Any]], native: NativeAny, /
-    ) -> Namespace[Any]:
+        cls: type[Namespace[Any]], native: Any, /
+    ) -> Namespace[CompliantNamespaceAny]:
         impl: Backend
         if is_native_polars(native):
             impl = Implementation.POLARS

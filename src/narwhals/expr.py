@@ -14,6 +14,7 @@ from narwhals._utils import (
     ensure_type,
     flatten,
     unstable,
+    validate_quantile,
 )
 from narwhals.dtypes import _validate_dtype
 from narwhals.exceptions import ComputeError, InvalidOperationError
@@ -27,9 +28,9 @@ from narwhals.expr_struct import ExprStructNamespace
 from narwhals.translate import to_native
 
 if TYPE_CHECKING:
-    from typing import Concatenate, Literal, NoReturn, TypeVar
+    from typing import Concatenate, Literal, NoReturn, Self, TypeVar
 
-    from typing_extensions import ParamSpec, Self
+    from typing_extensions import ParamSpec
 
     from narwhals._compliant import CompliantExpr, CompliantNamespace
     from narwhals._typing import NoDefault
@@ -210,25 +211,25 @@ class Expr:
         return self._with_binary("__and__", other)
 
     def __rand__(self, other: Any) -> Self:
-        return (self & other).alias("literal")  # type: ignore[no-any-return]
+        return self._with_binary("__and__", other).alias("literal")
 
     def __or__(self, other: Any) -> Self:
         return self._with_binary("__or__", other)
 
     def __ror__(self, other: Any) -> Self:
-        return (self | other).alias("literal")  # type: ignore[no-any-return]
+        return self._with_binary("__or__", other).alias("literal")
 
     def __xor__(self, other: Any) -> Self:
         return self._with_binary("__xor__", other)
 
     def __rxor__(self, other: Any) -> Self:
-        return (self ^ other).alias("literal")  # type: ignore[no-any-return]
+        return self._with_binary("__xor__", other).alias("literal")
 
     def __add__(self, other: Any) -> Self:
         return self._with_binary("__add__", other)
 
     def __radd__(self, other: Any) -> Self:
-        return (self + other).alias("literal")  # type: ignore[no-any-return]
+        return self._with_binary("__add__", other).alias("literal")
 
     def __sub__(self, other: Any) -> Self:
         return self._with_binary("__sub__", other)
@@ -246,7 +247,7 @@ class Expr:
         return self._with_binary("__mul__", other)
 
     def __rmul__(self, other: Any) -> Self:
-        return (self * other).alias("literal")  # type: ignore[no-any-return]
+        return self._with_binary("__mul__", other).alias("literal")
 
     def __le__(self, other: Any) -> Self:
         return self._with_binary("__le__", other)
@@ -1515,6 +1516,53 @@ class Expr:
             └───────────────────────────────────────────────┘
         """
         return self._append_node(ExprNode(ExprKind.ORDERABLE_WINDOW, "is_last_distinct"))
+
+    @unstable
+    def approx_quantile(self, quantile: float) -> Self:
+        r"""Get an approximate quantile value.
+
+        Warning:
+            This functionality is considered **unstable**, as it is in Polars.
+            It may be changed at any point without it being considered a breaking change.
+
+        Null values are ignored. If there are no non-null elements, the result is null.
+
+        Approximate quantiles trade accuracy for lower memory use, so results can
+        differ between backends and between runs. On in-memory backends they are
+        not necessarily faster than `quantile`.
+
+        Arguments:
+            quantile: Quantile between 0.0 and 1.0.
+
+        Note:
+            - pandas-like backends and Polars before 2.0 compute the exact quantile with
+                linear interpolation. Ibis before 9.4 uses its exact quantile.
+            - Dask needs `narwhals-dask`. Outside of `over`, it supports a single
+                partition only, as in `Expr.quantile`: its approximate method is very
+                inaccurate across partitions.
+            - The result dtype follows the backend: for integer input, Polars returns
+                integers and pandas returns floats, for example.
+            - Polars counts NaN as a value, whereas pandas and PyArrow ignore it.
+
+        Examples:
+            >>> import pandas as pd
+            >>> import narwhals as nw
+            >>> df_native = pd.DataFrame(
+            ...     {"a": list(range(50)), "b": list(range(50, 100))}
+            ... )
+            >>> df = nw.from_native(df_native)
+            >>> df.select(nw.col("a", "b").approx_quantile(0.5))
+            ┌──────────────────┐
+            |Narwhals DataFrame|
+            |------------------|
+            |        a     b   |
+            |  0  24.5  74.5   |
+            └──────────────────┘
+        """
+        validate_quantile(quantile)
+        return self._append_node(
+            ExprNode(ExprKind.AGGREGATION, "approx_quantile", quantile=quantile)
+        )
 
     def quantile(
         self, quantile: float, interpolation: RollingInterpolationMethod

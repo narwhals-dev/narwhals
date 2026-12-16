@@ -8,6 +8,8 @@ from tests.utils import Constructor, ConstructorEager, assert_equal_data
 data = {"a": ["foo", "bars", "東京", "", None]}
 
 tail_cases = [
+    (-3, {"a": ["", "s", "", "", None]}),
+    (-1, {"a": ["oo", "ars", "京", "", None]}),
     (0, {"a": ["", "", "", "", None]}),
     (1, {"a": ["o", "s", "京", "", None]}),
     (3, {"a": ["foo", "ars", "東京", "", None]}),

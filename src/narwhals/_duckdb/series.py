@@ -7,9 +7,9 @@ from narwhals.dependencies import get_duckdb
 
 if TYPE_CHECKING:
     from types import ModuleType
+    from typing import Never, Self
 
     import duckdb
-    from typing_extensions import Never, Self
 
     from narwhals._utils import Version
     from narwhals.dtypes import DType

@@ -210,9 +210,9 @@ class DaskNamespace(CompliantNamespace[DaskLazyFrame, DaskExpr]):
             aligned = align_series_full_broadcast(df, *expr_results)
             series = (s.fillna(0) for s in aligned)
             non_na = (1 - s.isna() for s in aligned)
-            num = reduce(lambda x, y: x + y, series)  # pyright: ignore[reportOperatorIssue]
-            den = reduce(lambda x, y: x + y, non_na)  # pyright: ignore[reportOperatorIssue]
-            return [cast("dx.Series", num / den)]  # pyright: ignore[reportOperatorIssue]
+            num = reduce(lambda x, y: x + y, series)
+            den = reduce(lambda x, y: x + y, non_na)
+            return [cast("dx.Series", num / den)]
 
         return self._expr(
             call=func,
@@ -349,7 +349,7 @@ class DaskNamespace(CompliantNamespace[DaskLazyFrame, DaskExpr]):
                     df, condition, then_value
                 )
                 validate_comparand(condition, then_series)
-                return [then_series.where(condition)]  # pyright: ignore[reportArgumentType]
+                return [then_series.where(condition)]
             condition, then_series, otherwise_series = align_series_full_broadcast(
                 df, condition, then_value, otherwise_value
             )

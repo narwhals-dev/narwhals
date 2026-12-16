@@ -38,8 +38,7 @@ if TYPE_CHECKING:
     import builtins
     from collections.abc import Callable, Iterable, Iterator
     from types import ModuleType
-
-    from typing_extensions import Self
+    from typing import Self
 
     from narwhals._compliant.typing import Accessor
     from narwhals._utils import _SupportsVersion
@@ -126,30 +125,31 @@ def test_maybe_set_index_polars_column_names(
     ("narwhals_index", "pandas_index"),
     [
         (nw.from_native(pd.Series([1, 2, 0]), series_only=True), pd.Series([1, 2, 0])),
+        # A one-element list gives a flat index, as in `DataFrame.set_index`.
+        ([nw.from_native(pd.Series([1, 2, 0]), series_only=True)], pd.Series([1, 2, 0])),
         (
             [
                 nw.from_native(pd.Series([0, 1, 2]), series_only=True),
                 nw.from_native(pd.Series([1, 2, 0]), series_only=True),
             ],
-            [pd.Series([0, 1, 2]), pd.Series([1, 2, 0])],
+            pd.MultiIndex.from_arrays([pd.Series([0, 1, 2]), pd.Series([1, 2, 0])]),
         ),
     ],
 )
 def test_maybe_set_index_pandas_direct_index(
     narwhals_index: Series[pd.Series[Any]] | list[Series[pd.Series[Any]]],
-    pandas_index: pd.Series[Any] | list[pd.Series[Any]],
+    pandas_index: pd.Series[Any] | pd.MultiIndex,
     native_df_or_series: pd.DataFrame | pd.Series[Any],
 ) -> None:
     df = nw.from_native(native_df_or_series, allow_series=True)
     result = nw.maybe_set_index(df, index=narwhals_index)
     if isinstance(native_df_or_series, pd.Series):
         assert isinstance(result, nw.Series)
-        # NOTE: a `list` of index-likes builds a `MultiIndex`, but the stubs don't allow it
-        native_df_or_series.index = pandas_index  # pyright: ignore[reportAttributeAccessIssue]  # pyrefly: ignore[bad-argument-type]
+        native_df_or_series.index = pandas_index
         assert_series_equal(nw.to_native(result), native_df_or_series)
     else:
         assert isinstance(result, nw.DataFrame)
-        expected = native_df_or_series.set_index(pandas_index)
+        expected = native_df_or_series.set_axis(pandas_index, axis=0)
         assert_frame_equal(nw.to_native(result), expected)
 
 

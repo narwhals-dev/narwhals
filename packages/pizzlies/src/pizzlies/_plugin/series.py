@@ -6,6 +6,7 @@ import math
 import operator
 import random
 from collections import Counter
+from datetime import UTC
 from itertools import accumulate, compress, count, islice, pairwise, repeat
 from typing import TYPE_CHECKING, Any
 
@@ -45,11 +46,12 @@ from pizzlies._plugin.utils import (
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Sequence
     from types import ModuleType
+    from typing import Self
 
     import pandas as pd
     import polars as pl
     import pyarrow as pa
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals.dtypes import DType
     from narwhals.typing import (
@@ -153,7 +155,10 @@ class DictSeries(EagerSeries["NativeSeries"]):  # type: ignore[type-var]
     def from_arrow(cls, data: Any, /, *, context: Context) -> Self:
         import pyarrow as pa  # ignore-banned-import
 
-        if isinstance(data, pa.ChunkedArray) or hasattr(data, "__arrow_c_stream__"):
+        # `pa.chunked_array(<ChunkedArray>)` raises on pyarrow<16.
+        if isinstance(data, pa.ChunkedArray):
+            values = data
+        elif hasattr(data, "__arrow_c_stream__"):
             values = pa.chunked_array(data)
         else:
             values = pa.array(data)
@@ -621,6 +626,10 @@ class DictSeries(EagerSeries["NativeSeries"]):  # type: ignore[type-var]
         self, quantile: float, interpolation: RollingInterpolationMethod
     ) -> float:
         return self._quantile(self._non_null(), quantile, interpolation)
+
+    def approx_quantile(self, quantile: float) -> float:
+        # No approximate algorithm here, so compute the exact quantile, as pandas does.
+        return self.quantile(quantile, "linear")
 
     @staticmethod
     def _quantile(
@@ -1371,10 +1380,9 @@ class DictSeries(EagerSeries["NativeSeries"]):  # type: ignore[type-var]
             nw_dtype = self.dtype
             if isinstance(nw_dtype, self._version.dtypes.Datetime):
                 # NumPy has no time-zone support: convert to UTC, then drop it.
-                from datetime import timezone
 
                 values = [
-                    value.astimezone(timezone.utc).replace(tzinfo=None)
+                    value.astimezone(UTC).replace(tzinfo=None)
                     if value is not None and value.tzinfo is not None
                     else value
                     for value in values
