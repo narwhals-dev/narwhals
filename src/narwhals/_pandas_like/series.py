@@ -28,6 +28,7 @@ from narwhals._pandas_like.utils import (
     rename,
     select_columns_by_name,
     set_index,
+    to_chunked_array,
 )
 from narwhals._typing_compat import assert_never
 from narwhals._utils import (
@@ -1350,7 +1351,7 @@ class PandasLikeSeries(EagerSeries[Any]):
         from narwhals._arrow.utils import native_to_narwhals_dtype
 
         native_cls = type(native)
-        result_arr = pc_func(native.array._pa_array)  # type: ignore[attr-defined]
+        result_arr = pc_func(to_chunked_array(native))
         nw_dtype = native_to_narwhals_dtype(result_arr.type, self._version)
         out_dtype = narwhals_to_native_dtype(
             nw_dtype, "pyarrow", self._implementation, self._version
