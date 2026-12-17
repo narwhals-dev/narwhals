@@ -8,6 +8,7 @@ from narwhals._compliant.any_namespace import MapNamespace
 from narwhals._pandas_like.utils import PandasLikeSeriesNamespace
 
 if TYPE_CHECKING:
+    from narwhals._arrow.typing import ChunkedArrayAny
     from narwhals._pandas_like.series import PandasLikeSeries
     from narwhals.typing import NonNestedLiteral
 
@@ -18,13 +19,12 @@ class PandasLikeSeriesMapNamespace(
     def get(self, key: NonNestedLiteral) -> PandasLikeSeries:
         from narwhals._arrow.utils import map_get
 
-        native = self.native
-        result = map_get(native.array._pa_array, key)
-        # A round trip through narwhals dtypes would garble dictionary value types.
-        result_native = type(native)(
-            result, dtype=pd.ArrowDtype(result.type), index=native.index, name=native.name
-        )
-        return self.with_native(result_native)
+        return self._with_arrow_result(map_get(self.native.array._pa_array, key))
+
+    def keys(self) -> PandasLikeSeries:
+        from narwhals._arrow.utils import map_keys
+
+        return self._with_arrow_result(map_keys(self.native.array._pa_array))
 
     def len(self) -> PandasLikeSeries:
         from narwhals._arrow.utils import map_len
@@ -32,3 +32,11 @@ class PandasLikeSeriesMapNamespace(
         return self.with_native(
             self.compliant._apply_pyarrow_compute_func(self.native, map_len)
         )
+
+    def _with_arrow_result(self, result: ChunkedArrayAny) -> PandasLikeSeries:
+        native = self.native
+        # A round trip through Narwhals dtypes would lose dictionary index types.
+        result_native = type(native)(
+            result, dtype=pd.ArrowDtype(result.type), index=native.index, name=native.name
+        )
+        return self.with_native(result_native)
