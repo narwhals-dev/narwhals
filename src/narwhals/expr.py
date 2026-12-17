@@ -71,7 +71,7 @@ class Expr:
         # insert `over` before any elementwise operations.
         # check "how it works" page in docs for why we do this.
         new_nodes = deepcopy(list(self._nodes))
-        kwargs_no_order_by = {
+        kwargs_no_order_by: dict[str, Any] = {
             key: value if key != "order_by" else []
             for (key, value) in node.kwargs.items()
         }
