@@ -29,6 +29,7 @@ from tests.utils import (
     any_integer_like_floats,
     assert_equal_data,
     constructor_with_tz,
+    duckdb_relation,
     get_module_version,
 )
 
@@ -728,6 +729,17 @@ def test_constructor_with_tz_naive_datetime() -> None:
     data = {"a": [datetime(2020, 1, 1)]}
     with pytest.raises(ValueError, match="time-zone-aware"):
         constructor_with_tz(pd.DataFrame, data, time_zone="UTC")
+
+
+def test_duckdb_relation_invalid_time_zone() -> None:
+    pytest.importorskip("duckdb")
+    pytest.importorskip("pyarrow")
+    import duckdb
+
+    # A connection whose time zone was rejected must not be reused by the next call.
+    for _ in range(2):
+        with pytest.raises(duckdb.Error):
+            duckdb_relation({"a": [1]}, time_zone="Not/AZone")
 
 
 def test_assert_equal_data_object_dtype_eq_returns_truthy_non_bool() -> None:

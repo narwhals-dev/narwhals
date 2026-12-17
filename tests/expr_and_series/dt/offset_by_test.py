@@ -173,16 +173,18 @@ def test_offset_by_tz(
     request: pytest.FixtureRequest, constructor: Constructor, by: str, expected: str
 ) -> None:
     if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
-        pytest.skip()
+        pytest.skip(reason="`offset_by` requires duckdb>=1.3")
     if any(x in by for x in ("y", "q", "mo")) and any(
         x in str(constructor) for x in ("dask", "pyarrow")
     ):
         request.applymarker(pytest.mark.xfail())
     if by.endswith("d") and any(x in str(constructor) for x in ("dask",)):
         request.applymarker(pytest.mark.xfail())
-    df = nw.from_native(
-        constructor_with_tz(constructor, data_tz, time_zone="Asia/Kathmandu")
-    )
+    time_zone = "Asia/Kathmandu"
+    df = nw.from_native(constructor_with_tz(constructor, data_tz, time_zone=time_zone))
+    dtype = df.collect_schema()["a"]
+    assert isinstance(dtype, nw.Datetime)
+    assert dtype.time_zone == time_zone
     result = df.select(nw.col("a").dt.offset_by(by))
     assert_equal_data(result, {"a": [datetime.strptime(expected, "%Y-%m-%dT%H:%M%z")]})
 
@@ -199,7 +201,7 @@ def test_offset_by_dst(
     request: pytest.FixtureRequest, constructor: Constructor, by: str, expected: str
 ) -> None:
     if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
-        pytest.skip()
+        pytest.skip(reason="`offset_by` requires duckdb>=1.3")
     if any(x in str(constructor) for x in ("cudf",)) and "d" not in by:
         # cudf: https://github.com/rapidsai/cudf/issues/19363
         request.applymarker(pytest.mark.xfail())
