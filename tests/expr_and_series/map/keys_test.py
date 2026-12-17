@@ -35,7 +35,7 @@ def test_keys_expr(
     dtype: nw.List,
 ) -> None:
     if not constructor.__name__.startswith(
-        ("duckdb_", "modin_", "pandas_", "polars_", "pyarrow_table_")
+        ("duckdb_", "ibis_", "modin_", "pandas_", "polars_", "pyarrow_table_")
     ):
         request.applymarker(pytest.mark.xfail(reason="map.keys() not yet implemented"))
     df = nw.from_native(map_frame(request, constructor, data))

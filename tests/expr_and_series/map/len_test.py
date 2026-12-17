@@ -47,7 +47,9 @@ def test_map_rejects_non_map(
         ("modin_", "pandas_", "pyarrow_table_")
     )
     if method == "keys" and not (
-        is_polars or is_pandas_like_or_arrow or constructor.__name__.startswith("duckdb_")
+        is_polars
+        or is_pandas_like_or_arrow
+        or constructor.__name__.startswith(("duckdb_", "ibis_"))
     ):
         pytest.skip(reason="map.keys() not yet implemented")
     if is_polars and POLARS_VERSION < PkgVersion("2"):  # pragma: no cover
@@ -55,9 +57,16 @@ def test_map_rejects_non_map(
     # DuckDB's `cardinality` and Ibis' `length()` would count these instead of raising.
     df = nw.from_native(constructor({"a": values}))
     expr = getattr(nw.col("a").map, method)()
-    error = TypeError if is_pandas_like_or_arrow else Exception
-    with pytest.raises(InvalidOperationError if is_polars else error):
+    error = (
+        TypeError if is_pandas_like_or_arrow or df.implementation.is_ibis() else Exception
+    )
+    with pytest.raises(InvalidOperationError if is_polars else error) as exc_info:
         df.lazy().select(expr).collect()
+    if df.implementation.is_ibis():
+        dtype = "array<int64>" if isinstance(values[0], list) else "string"
+        assert str(exc_info.value) == (
+            f"`map.{method}()` requires a Map expression, found {dtype}."
+        )
 
 
 @pytest.mark.parametrize("key_type", ["string", "large_string", "dictionary"])
