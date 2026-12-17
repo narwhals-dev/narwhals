@@ -40,7 +40,7 @@ print(result.to_sql())
 ```
 
 To make it look a bit prettier, you can pass `pretty=True`, but
-note that this currently requires [sqlparse](https://github.com/andialbrecht/sqlparse) to be installed.
+note that this currently requires [sqlglot](https://github.com/tobymao/sqlglot) to be installed.
 
 ```python exec="yes" source="above" session="generating-sql" result="sql"
 print(result.to_sql(pretty=True))
