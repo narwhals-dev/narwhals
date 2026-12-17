@@ -345,6 +345,16 @@ def test_factorize_empty_decimal() -> None:
     assert len(codes) == len(uniques) == 0
 
 
+def test_factorize_empty_dictionary() -> None:
+    pytest.importorskip("pyarrow")
+    import pyarrow as pa
+
+    native = pa.chunked_array([], pa.dictionary(pa.uint32(), pa.string()))
+    codes, uniques = nw.from_native(native, series_only=True).factorize()
+    assert uniques.to_native().type == native.type
+    assert len(codes) == len(uniques) == 0
+
+
 @pytest.mark.parametrize("time_zone", ["UTC", "Europe/Rome"])
 def test_factorize_tz_aware_null(
     constructor_eager: ConstructorEager, time_zone: str

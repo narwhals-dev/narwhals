@@ -1195,10 +1195,7 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         native, dtype = self.native, self.native.type
         if not len(native):
             # `dictionary_encode` has no kernel for empty temporal or decimal input
-            return (
-                self._with_native(chunked_array([[]], pa.int64())),
-                self._with_native(chunked_array([[]], dtype)),
-            )
+            return self._with_native(chunked_array([[]], pa.int64())), self
         if pa.types.is_dictionary(dtype):
             # `dictionary_encode` is a no-op on dictionary input (and raises on pyarrow 13),
             # so it ignores `null_encoding`: decode first so "encode"/"mask" apply
