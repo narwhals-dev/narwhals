@@ -188,7 +188,7 @@ def test_invalid_method_raise(constructor_eager: ConstructorEager) -> None:
         df.select(nw.col("a").rank(method=method))  # type: ignore[arg-type]
 
     with pytest.raises(ValueError, match=msg):
-        df.lazy().collect()["a"].rank(method=method)  # type: ignore[arg-type]
+        df["a"].rank(method=method)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("method", rank_methods)
