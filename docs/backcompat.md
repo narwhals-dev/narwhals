@@ -123,7 +123,7 @@ Which should you use? In general we recommend:
 
 ## `main` vs `stable.v2` differences
 
-- Since Narwhals 2.31:
+- Since Narwhals 2.32:
 
     - `Encoded`, the result type of the unstable `Series.factorize`, is exported from the
       main Narwhals namespace only, not from `narwhals.stable.v1` or `narwhals.stable.v2`.
