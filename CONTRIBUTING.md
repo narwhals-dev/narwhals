@@ -374,6 +374,22 @@ Note: While we're not currently totally consistent with these patterns, any effo
 
 Document clear reasons in test comments for any skip/xfail patterns to help maintain test clarity.
 
+#### Time-zone-aware test data
+
+Build it with `constructor_with_tz` from [tests/utils.py](tests/utils.py), which skips the backends that cannot
+hold the requested time zone:
+
+```python
+def test_offset_by_tz(constructor):
+    data = {"a": [datetime(2024, 1, 1, tzinfo=UTC), None]}
+    df = nw.from_native(
+        constructor_with_tz(constructor, data, time_zone="Asia/Kathmandu")
+    )
+```
+
+Datetimes in `data` must be time-zone-aware. Aware datetimes compare as instants, so `assert_equal_data` does not
+notice a wrong time zone: check the dtype's `time_zone` as well.
+
 #### Hypothesis tests
 
 We use Hypothesis to generate some random tests, to check for robustness.
