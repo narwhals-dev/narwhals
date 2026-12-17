@@ -46,12 +46,6 @@ def test_map_rejects_non_map(
     is_pandas_like_or_arrow = constructor.__name__.startswith(
         ("modin_", "pandas_", "pyarrow_table_")
     )
-    if method == "keys" and not (
-        is_polars
-        or is_pandas_like_or_arrow
-        or constructor.__name__.startswith(("duckdb_", "ibis_"))
-    ):
-        pytest.skip(reason="map.keys() not yet implemented")
     if is_polars and POLARS_VERSION < PkgVersion("2"):  # pragma: no cover
         pytest.skip(reason="covered by test_map_polars_unsupported")
     # DuckDB's `cardinality` and Ibis' `length()` would count these instead of raising.

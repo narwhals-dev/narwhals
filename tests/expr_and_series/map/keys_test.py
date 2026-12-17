@@ -34,14 +34,15 @@ def test_keys_expr(
     expected: list[Any],
     dtype: nw.List,
 ) -> None:
-    if not constructor.__name__.startswith(
-        ("duckdb_", "ibis_", "modin_", "pandas_", "polars_", "pyarrow_table_")
-    ):
-        request.applymarker(pytest.mark.xfail(reason="map.keys() not yet implemented"))
     df = nw.from_native(map_frame(request, constructor, data))
     result = df.with_columns(a_keys=nw.col("a").map.keys())
     assert result.collect_schema()["a_keys"] == dtype
-    assert_equal_data(result.select("a_keys"), {"a_keys": expected})
+    keys = nw.col("a_keys")
+    if df.implementation.is_pyspark() or df.implementation.is_pyspark_connect():
+        # Spark returns unordered map keys.
+        keys = keys.list.sort()
+        expected = [sorted(row) if row is not None else None for row in expected]
+    assert_equal_data(result.select(keys), {"a_keys": expected})
 
 
 @key_cases
@@ -52,10 +53,6 @@ def test_keys_series(
     expected: list[Any],
     dtype: nw.List,
 ) -> None:
-    if not constructor_eager.__name__.startswith(
-        ("modin_", "pandas_", "polars_", "pyarrow_table_")
-    ):
-        request.applymarker(pytest.mark.xfail(reason="map.keys() not yet implemented"))
     df = nw.from_native(map_frame(request, constructor_eager, data), eager_only=True)
     result = df["a"].map.keys()
     assert result.name == "a"
