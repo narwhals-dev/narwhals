@@ -52,7 +52,7 @@ def assert_encoded_invariants(series: nw.Series[Any], encoded: nw.Encoded) -> No
     assert (codes.drop_nulls() >= 0).all()
     decoded = [
         None if is_null else uniques[code]
-        for code, is_null in zip(codes, codes.is_null(), strict=True)
+        for code, is_null in zip(codes.to_list(), codes.is_null().to_list(), strict=True)
     ]
     assert_equal_data(series.to_frame(), {"a": decoded})
 
@@ -222,7 +222,10 @@ def test_factorize_nan_semantics(
     expected: tuple[list[Any], list[Any]],
     expected_pandas: tuple[list[Any], list[Any]],
 ) -> None:
-    is_pandas_backend = any(x in str(constructor_eager) for x in ("pandas", "modin"))
+    # cuDF converts NaN to null on construction
+    is_pandas_backend = any(
+        x in str(constructor_eager) for x in ("pandas", "modin", "cudf")
+    )
     expected_uniques, expected_codes = expected_pandas if is_pandas_backend else expected
 
     series = make_series(constructor_eager, values)
