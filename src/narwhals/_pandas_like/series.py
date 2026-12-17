@@ -1269,7 +1269,7 @@ class PandasLikeSeries(EagerSeries[Any]):
             import pyarrow.compute as pc
 
             def pc_log(ca: ChunkedArrayAny) -> ChunkedArrayAny:
-                return pc.logb(ca, base)  # type: ignore[return-value]
+                return pc.logb(ca, base)  # type: ignore[call-overload]
 
             result_native = self._apply_pyarrow_compute_func(native, pc_log)
         else:
@@ -1302,7 +1302,7 @@ class PandasLikeSeries(EagerSeries[Any]):
             def pc_sqrt(ca: ChunkedArrayAny) -> ChunkedArrayAny:
                 result = pc.sqrt(pc.cast(ca, pa.float64()))
                 null = pa.scalar(None, pa.float64())
-                return pc.if_else(pc.is_nan(result), null, result)
+                return pc.if_else(pc.is_nan(result), null, result)  # type: ignore[return-value]
 
             result_native = self._apply_pyarrow_compute_func(native, pc_sqrt)
         else:

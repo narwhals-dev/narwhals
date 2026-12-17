@@ -432,7 +432,7 @@ class Series(Generic[IntoSeriesT]):
         from narwhals._arrow.utils import chunked_array
 
         ca = chunked_array(self.to_arrow())
-        return ca.__arrow_c_stream__(requested_schema=requested_schema)
+        return ca.__arrow_c_stream__(requested_schema=requested_schema)  # type: ignore[arg-type]
 
     def __arrow_c_array__(
         self, requested_schema: object | None = None

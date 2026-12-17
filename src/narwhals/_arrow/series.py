@@ -542,7 +542,9 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         next_indices = pa.concat_arrays(
             [*sorted_indices[1:].chunks, pa.nulls(1, sorted_indices.type)]
         )
-        keep = pc.not_equal(sorted_indices, next_indices).fill_null(True)
+        keep = cast(
+            "pa.BooleanArray", pc.not_equal(sorted_indices, next_indices).fill_null(True)
+        )
         if n_values == n_indices:
             replacements = values_native.take(order).filter(keep).combine_chunks()
         else:
@@ -729,18 +731,20 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         strategy: FillNullStrategy | None,
         limit: int | None,
     ) -> Self:
-        def fill_null_forward_limit(arr: ChunkedArrayAny, limit: int) -> ArrayAny:
+        def fill_null_forward_limit(arr: ChunkedArrayAny, limit: int) -> ChunkedArrayAny:
             # this algorithm first finds the indices of the valid values to fill all the null value positions
             # then it calculates the distance of each new index and the original index
             # if the distance is equal to or less than the limit and the original value is null, it is replaced
             sentinel = lit(-1)
             is_not_null = pc.is_valid(arr)
             index = arange(0, len(arr), 1)
-            index_not_null = pc.cumulative_max(pc.if_else(is_not_null, index, sentinel))
+            index_not_null = pc.cumulative_max(
+                cast("ArrayAny", pc.if_else(is_not_null, index, sentinel))
+            )
             # NOTE: The correction here is for nulls at either end of the array
             # They should be preserved when the `strategy` would need an out-of-bounds index
             not_oob = pc.not_equal(index_not_null, sentinel)
-            index_not_null = pc.if_else(not_oob, index_not_null, None)
+            index_not_null = cast("ArrayAny", pc.if_else(not_oob, index_not_null, None))
             beyond_limit = pc.greater(pc.subtract(index, index_not_null), lit(limit))
             return pc.if_else(
                 pc.or_(is_not_null, beyond_limit), arr, arr.take(index_not_null)
@@ -1107,7 +1111,9 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
                 (rolling_sum_sq - (rolling_sum**2 / count_in_window)).native,
                 None,
             )
-        ) / self._with_native(pc.max_element_wise((count_in_window - ddof).native, 0))
+        ) / self._with_native(
+            pc.max_element_wise((count_in_window - ddof).native, lit(0))
+        )
 
         return result._gather_slice(slice(offset, None, None))
 
@@ -1374,7 +1380,7 @@ class _ArrowHist(
 
         bin_indices = np.searchsorted(bins, ser, side="left")
         # lowest bin is inclusive
-        bin_indices = pc.if_else(pc.equal(ser, lit(bins[0])), 1, bin_indices)
+        bin_indices = pc.if_else(pc.equal(ser, lit(bins[0])), 1, bin_indices)  # type: ignore[call-overload]
 
         # Align unique categories and counts appropriately
         obs_cats, obs_counts = np.unique(bin_indices, return_counts=True)
