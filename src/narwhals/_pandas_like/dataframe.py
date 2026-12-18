@@ -231,10 +231,7 @@ class PandasLikeDataFrame(
                 for ((key, dtype), backend) in zip(schema.items(), backends, strict=False)
                 if dtype is not None
             }
-            if native_schema:
-                native = _cast_frame(
-                    native, native_schema, impl, use_copy_flag=use_copy_flag
-                )
+            native = _cast_frame(native, native_schema, impl, use_copy_flag=use_copy_flag)
         return cls.from_native(native, context=context)
 
     @staticmethod

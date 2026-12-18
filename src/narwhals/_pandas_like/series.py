@@ -13,7 +13,6 @@ from narwhals._pandas_like.series_str import PandasLikeSeriesStringNamespace
 from narwhals._pandas_like.series_struct import PandasLikeSeriesStructNamespace
 from narwhals._pandas_like.utils import (
     NUMPY_VERSION,
-    PANDAS_VERSION,
     _str_cast_loses_nulls,
     align_and_extract_native,
     binary_string_sum_fallback,
