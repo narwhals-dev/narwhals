@@ -72,8 +72,7 @@ def test_truncate(
         and "polars" in str(constructor)
         and POLARS_VERSION < PkgVersion("1.35")
     ):
-        reason = "Polars<1.35 panics when truncating microseconds to nanoseconds"
-        request.applymarker(pytest.mark.xfail(reason=reason))
+        request.applymarker(pytest.mark.xfail(reason="Polars<1.35 panics on ns truncate"))
 
     if any(every.endswith(x) for x in ("mo", "q", "y")) and any(
         x in str(constructor) for x in ("dask", "cudf")
@@ -138,8 +137,7 @@ def test_truncate_multiples(
         and "polars" in str(constructor)
         and POLARS_VERSION < PkgVersion("1.35")
     ):
-        reason = "Polars<1.35 panics when truncating microseconds to nanoseconds"
-        request.applymarker(pytest.mark.xfail(reason=reason))
+        request.applymarker(pytest.mark.xfail(reason="Polars<1.35 panics on ns truncate"))
 
     if any(every.endswith(x) for x in ("mo", "q", "y")) and "dask" in str(constructor):
         request.applymarker(pytest.mark.xfail(reason="Not implemented"))
