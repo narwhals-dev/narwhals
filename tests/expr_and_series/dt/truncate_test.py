@@ -64,14 +64,16 @@ def test_truncate(
     if every.endswith("ns") and any(
         x in str(constructor) for x in ("duckdb", "pyspark", "ibis")
     ):
-        request.applymarker(pytest.mark.xfail())
+        reason = "DuckDB, Spark-like and Ibis cannot truncate to nanoseconds"
+        request.applymarker(pytest.mark.xfail(reason=reason))
 
     if (
         every.endswith("ns")
         and "polars" in str(constructor)
         and POLARS_VERSION < PkgVersion("1.35")
     ):
-        request.applymarker(pytest.mark.xfail())
+        reason = "Polars<1.35 panics when truncating microseconds to nanoseconds"
+        request.applymarker(pytest.mark.xfail(reason=reason))
 
     if any(every.endswith(x) for x in ("mo", "q", "y")) and any(
         x in str(constructor) for x in ("dask", "cudf")
@@ -120,21 +122,24 @@ def test_truncate_multiples(
     every: str,
     expected: list[datetime],
 ) -> None:
-    if any(x in str(constructor) for x in ("cudf", "pyspark", "duckdb")):
-        # Reasons:
-        # - cudf: https://github.com/rapidsai/cudf/issues/18654
-        # - pyspark/sqlframe: Only multiple 1 is currently supported
-        request.applymarker(pytest.mark.xfail())
+    if "cudf" in str(constructor):
+        reason = "https://github.com/rapidsai/cudf/issues/18654"
+        request.applymarker(pytest.mark.xfail(reason=reason))
+    if any(x in str(constructor) for x in ("pyspark", "duckdb")):
+        reason = "DuckDB and Spark-like only support multiple 1"
+        request.applymarker(pytest.mark.xfail(reason=reason))
 
     if every.endswith("ns") and any(x in str(constructor) for x in ("duckdb", "ibis")):
-        request.applymarker(pytest.mark.xfail())
+        reason = "DuckDB and Ibis cannot truncate to nanoseconds"
+        request.applymarker(pytest.mark.xfail(reason=reason))
 
     if (
         every.endswith("ns")
         and "polars" in str(constructor)
         and POLARS_VERSION < PkgVersion("1.35")
     ):
-        request.applymarker(pytest.mark.xfail())
+        reason = "Polars<1.35 panics when truncating microseconds to nanoseconds"
+        request.applymarker(pytest.mark.xfail(reason=reason))
 
     if any(every.endswith(x) for x in ("mo", "q", "y")) and "dask" in str(constructor):
         request.applymarker(pytest.mark.xfail(reason="Not implemented"))
