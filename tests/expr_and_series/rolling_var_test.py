@@ -88,8 +88,6 @@ def test_rolling_var_series(
 
 
 def test_rolling_var_series_with_nulls(constructor_eager: ConstructorEager) -> None:
-    if "polars" in str(constructor_eager) and POLARS_VERSION < PkgVersion("1"):
-        pytest.skip(reason="`rolling_var` requires Polars 1.0")
     data = {"a": [1.0, None, 2.0, None, 4.0]}
     df = nw.from_native(constructor_eager(data), eager_only=True)
     result = df["a"].rolling_var(3, min_samples=1, center=True)

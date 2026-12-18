@@ -5,13 +5,7 @@ from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 from narwhals.exceptions import InvalidOperationError, ShapeError
-from tests.utils import (
-    PANDAS_VERSION,
-    POLARS_VERSION,
-    Constructor,
-    ConstructorEager,
-    assert_equal_data,
-)
+from tests.utils import PANDAS_VERSION, Constructor, ConstructorEager, assert_equal_data
 
 # `a` is a non-list column (used to assert the dtype error); `l3`/`l4` are non-empty
 # lists of matching per-row length, so they can be exploded together. The null/empty
@@ -176,9 +170,6 @@ def test_explode_invalid_operation_error_eager(
     if "pyarrow_table" in str(constructor_eager):
         reason = "`explode` is not implemented."
         request.applymarker(pytest.mark.xfail(reason=reason))
-
-    if "polars" in str(constructor_eager) and POLARS_VERSION < PkgVersion("0.20.6"):
-        pytest.skip("Polars<0.20.6 explodes non-list columns without raising")
 
     with pytest.raises(
         InvalidOperationError, match="`explode` operation not supported for dtype"

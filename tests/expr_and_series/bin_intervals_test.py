@@ -31,13 +31,7 @@ from tests.utils import (
 
 inf = float("inf")
 wide = 2**53 + 1
-requires_polars_0208 = pytest.mark.xfail(
-    POLARS_VERSION < PkgVersion("0.20.8"),
-    reason="bin_intervals requires Polars 0.20.8",
-    raises=NotImplementedError,
-)
 polars_precision = pytest.mark.xfail(
-    POLARS_VERSION >= PkgVersion("0.20.8"),
     reason=(
         "Polars compares breakpoints as Float64.\n"
         "https://github.com/pola-rs/polars/issues/31193"
@@ -49,10 +43,8 @@ polars_precision = pytest.mark.xfail(
 def xfail_polars(
     constructor: Constructor, request: pytest.FixtureRequest, *, precision: bool = False
 ) -> None:
-    if "polars" in str(constructor):
-        request.applymarker(requires_polars_0208)
-        if precision:
-            request.applymarker(polars_precision)
+    if "polars" in str(constructor) and precision:
+        request.applymarker(polars_precision)
 
 
 def test_bin_intervals_expr(
@@ -287,7 +279,6 @@ def test_bin_intervals_arrow_to_pandas() -> None:
     pd.testing.assert_series_equal(result["a"], pd.Series(expected, name="a"))
 
 
-@requires_polars_0208
 @polars_precision
 @pytest.mark.parametrize(
     ("prefix", "expected"), [([-1], [1, 2, 2]), ([-1, 0.5], [2, 3, 3])]
@@ -321,7 +312,6 @@ def test_bin_intervals_128_bit_limits(
     assert_equal_series(result, [1, 2, 2, 3], "a")
 
 
-@requires_polars_0208
 @pytest.mark.parametrize(
     "dtype",
     [
@@ -346,7 +336,6 @@ def test_bin_intervals_polars_null_dtype(dtype: str) -> None:
     assert_equal_series(result, [None, None], "a")
 
 
-@requires_polars_0208
 def test_bin_intervals_polars_native_expr() -> None:
     pl = pytest.importorskip("polars")
     df = nw.from_native(pl.LazyFrame({"a": [None, 0.0, float("nan")], "b": [1, -1, 0]}))
@@ -384,9 +373,8 @@ def test_bin_intervals_scalar(
     assert_equal_data(result, {"g": [0, 1, 0], "a": [0, 0, 0]})
 
 
-@requires_polars_0208
 @pytest.mark.xfail(
-    PkgVersion("0.20.8") <= POLARS_VERSION < PkgVersion("1.35"),
+    POLARS_VERSION < PkgVersion("1.35"),
     reason="Polars cut rejects an already aggregated column",
     raises=ComputeError,
 )

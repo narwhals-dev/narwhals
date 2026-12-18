@@ -327,24 +327,13 @@ class PolarsExpr:
         return self._with_native(self.native.__and__(extract_native(other)))
 
     def __or__(self, other: PolarsExpr) -> Self:
-        native = self.native.__or__(extract_native(other))
-        if BACKEND_VERSION < (1,) and is_selector(native):  # pragma: no cover
-            # Polars < 1.0 orders selector unions left to right instead of by schema.
-            native = pl.selectors.all() & native
-        return self._with_native(native)
+        return self._with_native(self.native.__or__(extract_native(other)))
 
     def __xor__(self, other: PolarsExpr) -> Self:
         other_native = extract_native(other)
-        if is_selector(self.native):
-            if not is_selector(other_native):
-                # Polars < 2.0 turns `selector ^ pl.col(...)` into a set operation.
-                return self._with_native(self.native.as_expr() ^ other_native)
-            if BACKEND_VERSION < (1,):
-                # No selector `^` before 1.0; `all() &` restores schema order, as in `__or__`.
-                return self._with_native(
-                    pl.selectors.all()
-                    & ((self.native - other_native) | (other_native - self.native))
-                )
+        if is_selector(self.native) and not is_selector(other_native):
+            # Polars < 2.0 turns `selector ^ pl.col(...)` into a set operation.
+            return self._with_native(self.native.as_expr() ^ other_native)
         return self._with_native(self.native ^ other_native)
 
     def __add__(self, other: Any) -> Self:
