@@ -7,11 +7,13 @@ import pytest
 from packaging.version import Version as PkgVersion
 
 import narwhals as nw
+from tests.conftest import polars_eager_constructor
 from tests.utils import (
     POLARS_VERSION,
     Constructor,
     ConstructorEager,
     assert_equal_data,
+    constructor_with_ns,
     constructor_with_tz,
 )
 
@@ -145,31 +147,19 @@ def test_truncate_multiples(
 @pytest.mark.parametrize(
     ("every", "expected"),
     [
-        (
-            "1ns",
-            [
-                datetime(2021, 3, 1, 12, 34, 56, 49012),
-                datetime(2020, 1, 2, 2, 4, 14, 715123),
-            ],
-        ),
-        (
-            "7ns",
-            [
-                datetime(2021, 3, 1, 12, 34, 56, 49012),
-                datetime(2020, 1, 2, 2, 4, 14, 715122),
-            ],
-        ),
+        ("1ns", [1614602096049012000, 1577930654715123000]),
+        ("7ns", [1614602096049012000, 1577930654715122995]),
     ],
 )
-def test_truncate_polars_ns(every: str, expected: list[datetime]) -> None:
-    pytest.importorskip("polars")
-
-    import polars as pl
-
-    df_pl = pl.DataFrame(data, schema={"a": pl.Datetime(time_unit="ns")})
-    df = nw.from_native(df_pl)
+def test_truncate_polars_ns(every: str, expected: list[int]) -> None:
+    data_ns = {"a": [1614602096049012000, 1577930654715123000]}
+    df = nw.from_native(
+        constructor_with_ns(polars_eager_constructor, data_ns, columns=("a",)),
+        eager_only=True,
+    )
     result = df.select(nw.col("a").dt.truncate(every))
-    assert_equal_data(result, {"a": expected})
+    assert result.schema["a"] == nw.Datetime("ns")
+    assert result["a"].cast(nw.Int64).to_list() == expected
 
 
 def test_truncate_series(constructor_eager: ConstructorEager) -> None:

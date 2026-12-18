@@ -28,9 +28,11 @@ from tests.utils import (
     NOT_INSTALLED,
     any_integer_like_floats,
     assert_equal_data,
+    constructor_with_ns,
     constructor_with_tz,
     duckdb_relation,
     get_module_version,
+    maybe_collect,
 )
 
 pytest.importorskip("pandas")
@@ -723,6 +725,31 @@ def test_constructor_with_tz(
     assert_equal_data(df, {"a": [expected, None], "b": [1, 2]})
     # Equal aware datetimes only need to be the same instant: also check the local hour.
     assert_equal_data(df.select(nw.col("a").dt.hour()), {"a": [expected.hour, None]})
+
+
+def test_constructor_with_ns(constructor: Constructor) -> None:
+    # With a null in the same column, inferring floats would merge the adjacent ticks.
+    data: dict[str, list[int | None]] = {
+        "a": [1577836800123456789, 1577836800123456790, None, -1],
+        "b": [0, 1, 2, 3],
+    }
+    native = constructor_with_ns(constructor, data, columns=("a",))
+    plain = constructor({"b": data["b"]})
+    assert type(native) is type(plain)
+
+    df = nw.from_native(native)
+    schema = df.collect_schema()
+    assert schema["a"] == nw.Datetime("ns")
+    assert schema["b"] == nw.from_native(plain).collect_schema()["b"]
+
+    result = maybe_collect(df).sort("b")
+    assert result["b"].to_list() == [0, 1, 2, 3]
+    assert result["a"].is_null().to_list() == [False, False, True, False]
+    assert result["a"].drop_nulls().cast(nw.Int64).to_list() == [
+        1577836800123456789,
+        1577836800123456790,
+        -1,
+    ]
 
 
 def test_constructor_with_tz_naive_datetime() -> None:
