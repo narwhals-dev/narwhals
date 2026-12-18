@@ -126,8 +126,8 @@ def test_with_row_index_existing_name(constructor_eager: ConstructorEager) -> No
 def test_with_row_index_existing_name_order_by(constructor: Constructor) -> None:
     if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
         pytest.skip()
-    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.10"):
-        pytest.skip()
+    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.9"):
+        pytest.skip(reason="`order_by` requires Polars 1.9")
     df = nw.from_native(constructor(data))
     with pytest.raises(nw.exceptions.DuplicateError):
         df.with_row_index("xyz", order_by="abc").lazy().collect()

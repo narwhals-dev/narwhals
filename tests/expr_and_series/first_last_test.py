@@ -202,8 +202,8 @@ def test_first_last_over_partition_by_order_by_preserves_row_order(
     expected_first: list[int],
     expected_last: list[int],
 ) -> None:
-    if "polars" in str(constructor_eager) and POLARS_VERSION < PkgVersion("1.10"):
-        pytest.skip()
+    if "polars" in str(constructor_eager) and POLARS_VERSION < PkgVersion("1.9"):
+        pytest.skip(reason="`over(order_by=...)` requires Polars 1.9")
     if "pyarrow_table" in str(constructor_eager) and PYARROW_VERSION < PkgVersion("14"):
         pytest.skip()
 
