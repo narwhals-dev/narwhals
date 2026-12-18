@@ -368,6 +368,44 @@ def constructor_with_tz(
     return cast("NativeFrameT", result.to_native())
 
 
+def constructor_with_ns(
+    constructor: Callable[[Any], NativeFrameT],
+    data: Mapping[str, Sequence[Any]],
+    *,
+    columns: Sequence[str],
+) -> NativeFrameT:
+    """Build `data` with `constructor`, with `columns` as `Datetime("ns")`.
+
+    Values in `columns` are integer nanoseconds since the Unix epoch, or `None`.
+    Avoid `-2**63`: NumPy-backed paths reserve it for `NaT`.
+    Constructors that cannot preserve nanoseconds are skipped.
+    """
+    constructor_id = str(constructor)
+    if "pyspark" in constructor_id or "sqlframe" in constructor_id:
+        pytest.skip(reason="Spark-like test constructors use microsecond timestamps")
+    if constructor.__module__ == "pizzlies.testing":  # pragma: no cover
+        pytest.skip(reason="pizzlies uses microsecond timestamps")
+
+    converted: dict[str, Any] = dict(data)
+    # The Polars-only CI job has no NumPy.
+    if "polars" in constructor_id:
+        pytest.importorskip("polars")
+        import polars as pl
+
+        for name in columns:
+            converted[name] = pl.Series(data[name], dtype=pl.Int64).cast(
+                pl.Datetime("ns")
+            )
+    else:
+        pytest.importorskip("numpy")
+        import numpy as np
+
+        for name in columns:
+            converted[name] = np.array(data[name], dtype="datetime64[ns]")
+
+    return constructor(converted)
+
+
 def maybe_collect(df: Frame) -> Frame:
     """Collect to DataFrame if it is a LazyFrame.
 

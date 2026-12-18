@@ -390,6 +390,24 @@ def test_offset_by_tz(constructor):
 Datetimes in `data` must be time-zone-aware. Aware datetimes compare as instants, so `assert_equal_data` does not
 notice a wrong time zone: check the dtype's `time_zone` as well.
 
+#### Nanosecond test data
+
+Use `constructor_with_ns` from [tests/utils.py](tests/utils.py) to build timestamps from integer nanoseconds
+since the Unix epoch (or `None` for nulls). Name the timestamp columns explicitly; other columns are unchanged.
+
+```python
+def test_nanosecond_values(constructor):
+    data = {"a": [1577836800123456789, None], "b": [0, 1]}
+    df = nw.from_native(constructor_with_ns(constructor, data, columns=("a",)))
+    assert df.collect_schema()["a"] == nw.Datetime("ns")
+    result = maybe_collect(df)
+    assert result["a"].drop_nulls().cast(nw.Int64).to_list() == [1577836800123456789]
+```
+
+The helper skips constructors that cannot preserve nanoseconds. Compare integer ticks rather than Python
+datetimes, which only show microseconds. Drop nulls before casting: NumPy-backed pandas casts a null
+`datetime64[ns]` to the minimum `Int64` value.
+
 #### Hypothesis tests
 
 We use Hypothesis to generate some random tests, to check for robustness.
