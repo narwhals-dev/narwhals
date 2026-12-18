@@ -835,14 +835,16 @@ def clip_via_pyarrow(  # pragma: no cover - pandas<2.1 only
     Polars, a null bound leaves the value as is, and the bound is cast to the value's
     type: floats are truncated, and a bound out of the type's range raises.
     """
+    import pyarrow as pa  # ignore-banned-import
     import pyarrow.compute as pc  # ignore-banned-import
 
     is_beyond = pc.greater if upper else pc.less
 
     def clip(values: ChunkedArrayAny, bounds: ChunkedArrayAny) -> ChunkedArrayAny:
-        bounds = bounds.cast(
-            options=pc.CastOptions(values.type, allow_float_truncate=True)
-        )
+        if pa.types.is_integer(values.type) and pa.types.is_floating(bounds.type):
+            # `allow_float_truncate` would also skip the range check.
+            bounds = pc.trunc(bounds)
+        bounds = bounds.cast(values.type)
         return pc.coalesce(pc.if_else(is_beyond(values, bounds), bounds, values), values)
 
     return apply_pyarrow_binary_op(clip, native, bound)
