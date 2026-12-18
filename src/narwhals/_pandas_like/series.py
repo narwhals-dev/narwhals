@@ -17,11 +17,13 @@ from narwhals._pandas_like.utils import (
     align_and_extract_native,
     binary_string_sum_fallback,
     broadcast_series_to_index,
+    clip_via_pyarrow,
     floordiv_null_on_zero,
     get_dtype_backend,
     import_array_module,
     is_dtype_pyarrow,
     is_pandas_or_modin,
+    is_pyarrow_series,
     narwhals_to_native_dtype,
     native_to_narwhals_dtype,
     object_native_to_narwhals_dtype,
@@ -1017,6 +1019,11 @@ class PandasLikeSeries(EagerSeries[Any]):
         kwargs: dict[str, Any] = {"axis": 0} if impl.is_modin() else {}
         result = self.native
 
+        if PANDAS_VERSION < (2, 1) and (
+            is_pyarrow_series(lower) or is_pyarrow_series(upper)
+        ):  # pragma: no cover - pandas<2.1 only
+            return self.clip_upper(upper_bound).clip_lower(lower_bound)
+
         if not impl.is_pandas():  # pragma: no cover
             # Workaround for both cudf and modin when clipping with a series
             #   * cudf: https://github.com/rapidsai/cudf/issues/17682
@@ -1036,6 +1043,10 @@ class PandasLikeSeries(EagerSeries[Any]):
         kwargs: dict[str, Any] = {"axis": 0} if impl.is_modin() else {}
         result = self.native
 
+        if PANDAS_VERSION < (2, 1) and is_pyarrow_series(lower):  # pragma: no cover
+            # pandas<2.1 can't clip with a PyArrow integer bound
+            return self._with_native(clip_via_pyarrow(result, lower, upper=False))
+
         if not impl.is_pandas() and self._is_native(lower):  # pragma: no cover
             # Workaround for both cudf and modin when clipping with a series
             #   * cudf: https://github.com/rapidsai/cudf/issues/17682
@@ -1050,6 +1061,10 @@ class PandasLikeSeries(EagerSeries[Any]):
         impl = self._implementation
         kwargs: dict[str, Any] = {"axis": 0} if impl.is_modin() else {}
         result = self.native
+
+        if PANDAS_VERSION < (2, 1) and is_pyarrow_series(upper):  # pragma: no cover
+            # pandas<2.1 can't clip with a PyArrow integer bound
+            return self._with_native(clip_via_pyarrow(result, upper, upper=True))
 
         if not impl.is_pandas() and self._is_native(upper):  # pragma: no cover
             # Workaround for both cudf and modin when clipping with a series

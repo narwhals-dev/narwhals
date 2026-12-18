@@ -829,6 +829,26 @@ def xor_compat(left: pd.Series[Any] | Any, right: pd.Series[Any] | Any) -> pd.Se
     return left ^ right
 
 
+def clip_via_pyarrow(  # pragma: no cover - pandas<2.1 only
+    native: pd.Series[Any], bound: pd.Series[Any], *, upper: bool
+) -> pd.Series[Any]:
+    """Clip `native` with a PyArrow-backed Series `bound`.
+
+    pandas<2.1 casts `-inf`/`inf` to the bound's type, which fails for integers. As in
+    Polars, a null bound leaves the value as is, and the bound is cast to the value's
+    type.
+    """
+    import pyarrow.compute as pc  # ignore-banned-import
+
+    is_beyond = pc.greater if upper else pc.less
+
+    def clip(values: ChunkedArrayAny, bounds: ChunkedArrayAny) -> ChunkedArrayAny:
+        bounds = bounds.cast(values.type, safe=False)
+        return pc.coalesce(pc.if_else(is_beyond(values, bounds), bounds, values), values)
+
+    return apply_pyarrow_binary_op(clip, native, bound)
+
+
 def binary_string_sum_fallback(  # pragma: no cover
     left: pd.Series, right: Any, pdx: Any
 ) -> pd.Series:
