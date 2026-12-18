@@ -815,17 +815,14 @@ def floordiv_null_on_zero(
 
 def xor_compat(left: pd.Series[Any] | Any, right: pd.Series[Any] | Any) -> pd.Series[Any]:
     if PANDAS_VERSION < (2, 1):  # pragma: no cover - pandas<2.1 only
-        import pyarrow as pa  # ignore-banned-import
-        import pyarrow.compute as pc  # ignore-banned-import
-
         # pandas<2.1 calls `pc.xor`, which only takes booleans.
         for operand in (left, right):
-            if (
-                _is_native_series(operand)
-                and is_dtype_pyarrow(dtype := operand.dtype)
-                and pa.types.is_integer(dtype.pyarrow_dtype)
-            ):
-                return apply_pyarrow_binary_op(pc.bit_wise_xor, left, right)
+            if _is_native_series(operand) and is_dtype_pyarrow(dtype := operand.dtype):
+                import pyarrow as pa  # ignore-banned-import
+                import pyarrow.compute as pc  # ignore-banned-import
+
+                if pa.types.is_integer(dtype.pyarrow_dtype):
+                    return apply_pyarrow_binary_op(pc.bit_wise_xor, left, right)
     return left ^ right
 
 
@@ -836,14 +833,16 @@ def clip_via_pyarrow(  # pragma: no cover - pandas<2.1 only
 
     pandas<2.1 casts `-inf`/`inf` to the bound's type, which fails for integers. As in
     Polars, a null bound leaves the value as is, and the bound is cast to the value's
-    type.
+    type: floats are truncated, and a bound out of the type's range raises.
     """
     import pyarrow.compute as pc  # ignore-banned-import
 
     is_beyond = pc.greater if upper else pc.less
 
     def clip(values: ChunkedArrayAny, bounds: ChunkedArrayAny) -> ChunkedArrayAny:
-        bounds = bounds.cast(values.type, safe=False)
+        bounds = bounds.cast(
+            options=pc.CastOptions(values.type, allow_float_truncate=True)
+        )
         return pc.coalesce(pc.if_else(is_beyond(values, bounds), bounds, values), values)
 
     return apply_pyarrow_binary_op(clip, native, bound)
