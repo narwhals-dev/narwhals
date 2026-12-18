@@ -33,14 +33,14 @@ from narwhals.exceptions import ShapeError
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
     from types import ModuleType
-    from typing import TypeAlias
+    from typing import TypeAlias, TypeGuard
 
     import pyarrow as pa
     from pandas._typing import Dtype as PandasDtype
     from pandas.core.dtypes.dtypes import BaseMaskedDtype
     from typing_extensions import TypeIs
 
-    from narwhals._arrow.typing import ChunkedArrayAny
+    from narwhals._arrow.typing import ArrayOrScalar, ChunkedArrayAny
     from narwhals._duration import IntervalUnit
     from narwhals._pandas_like.expr import PandasLikeExpr
     from narwhals._pandas_like.series import PandasLikeSeries
@@ -737,6 +737,48 @@ def _is_native_series(obj: object) -> TypeIs[pd.Series[Any]]:
     return is_pandas_like_series(obj)
 
 
+def is_pyarrow_series(obj: object) -> TypeGuard[pd.Series[Any]]:
+    return _is_native_series(obj) and is_dtype_pyarrow(obj.dtype)
+
+
+def _series_to_arrow(native: pd.Series[Any]) -> ChunkedArrayAny:
+    import pyarrow as pa  # ignore-banned-import
+
+    if is_dtype_pyarrow(native.dtype):
+        return to_chunked_array(native)
+    return pa.chunked_array([pa.Array.from_pandas(native)])
+
+
+def apply_pyarrow_binary_op(
+    op: Callable[[Any, Any], ChunkedArrayAny],
+    left: pd.Series[Any] | Any,
+    right: pd.Series[Any] | Any,
+) -> pd.Series[Any]:
+    """Run `op` through PyArrow, for operations pandas gets wrong on PyArrow dtypes.
+
+    The result is PyArrow-backed and keeps the index and name of the first Series
+    operand. A null scalar takes that Series' type.
+    """
+    from narwhals._arrow.utils import lit
+
+    series = left if _is_native_series(left) else right
+    series_arrow = _series_to_arrow(series)
+
+    def to_arrow(operand: Any) -> ArrayOrScalar:
+        if operand is series:
+            return series_arrow
+        if _is_native_series(operand):
+            return _series_to_arrow(operand)
+        if operand is None or operand is pd.NA:
+            return lit(None, series_arrow.type)
+        return lit(operand)
+
+    result = op(to_arrow(left), to_arrow(right))
+    return type(series)(
+        pd.arrays.ArrowExtensionArray(result), index=series.index, name=series.name
+    )
+
+
 def floordiv_null_on_zero(
     dividend: pd.Series[Any] | float, divisor: pd.Series[Any] | float
 ) -> pd.Series[Any]:
@@ -745,6 +787,12 @@ def floordiv_null_on_zero(
     Natively, integer division by zero gives `inf` (numpy-backed), `0` (nullable)
     or raises (pyarrow-backed).
     """
+    if is_pyarrow_series(dividend) or is_pyarrow_series(divisor):
+        from narwhals._arrow.utils import floordiv_compat
+
+        # pandas<2.1 truncates, pandas<2.2 floors integers through float64, and
+        # pandas returns `int64` for unsigned integers.
+        return apply_pyarrow_binary_op(floordiv_compat, dividend, divisor)
     if _is_native_series(divisor):
         is_nonzero = divisor != 0
         if is_nonzero.all():

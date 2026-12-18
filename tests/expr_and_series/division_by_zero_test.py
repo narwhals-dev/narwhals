@@ -12,6 +12,7 @@ from tests.utils import (
     Constructor,
     ConstructorEager,
     assert_equal_data,
+    uses_pyarrow_backend,
 )
 
 if TYPE_CHECKING:
@@ -199,6 +200,11 @@ def test_floordiv_by_null_scalar(constructor: Constructor) -> None:
     null_scalar = nw.when(nw.col("b") > 99).then(nw.col("b")).max()
     result = df.select(nw.col("a") // null_scalar)
     assert_equal_data(result, {"a": [None, None]})
+    if uses_pyarrow_backend(constructor):
+        native_result = cast("pd.DataFrame", nw.to_native(result))
+        assert (
+            native_result["a"].dtype == cast("pd.DataFrame", nw.to_native(df))["a"].dtype
+        )
 
 
 def test_floordiv_by_zero_keeps_dtype(
