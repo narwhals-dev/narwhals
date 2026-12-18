@@ -9,14 +9,13 @@ import numpy as np
 from narwhals._compliant import EagerDataFrame
 from narwhals._pandas_like.series import PANDAS_TO_NUMPY_DTYPE_MISSING, PandasLikeSeries
 from narwhals._pandas_like.utils import (
-    PANDAS_VERSION,
+    _cast_frame,
     align_and_extract_native,
     broadcast_series_to_index,
     drop_null_keys,
     get_dtype_backend,
     import_array_module,
     is_dtype_numpy_nullable,
-    is_pandas_or_modin,
     iter_dtype_backends,
     narwhals_to_native_dtype,
     native_to_narwhals_dtype,
@@ -28,7 +27,6 @@ from narwhals._pandas_like.utils import (
 from narwhals._typing_compat import assert_never
 from narwhals._utils import (
     Implementation,
-    Version,
     _into_arrow_table,
     _remap_full_join_keys,
     check_column_names_are_unique,
@@ -57,7 +55,7 @@ if TYPE_CHECKING:
     from narwhals._spark_like.utils import SparkSession
     from narwhals._translate import IntoArrowTable
     from narwhals._typing import _EagerAllowedImpl, _LazyAllowedImpl
-    from narwhals._utils import _LimitedContext
+    from narwhals._utils import Version, _LimitedContext
     from narwhals.dtypes import DType
     from narwhals.typing import (
         AsofJoinStrategy,
@@ -194,7 +192,7 @@ class PandasLikeDataFrame(
                 for ((key, dtype), backend) in zip(schema.items(), backends, strict=False)
                 if dtype is not None
             }
-            native = native.astype(native_schema)
+            native = _cast_frame(native, native_schema, implementation)
         return cls.from_native(native, context=context)
 
     @classmethod
@@ -233,28 +231,9 @@ class PandasLikeDataFrame(
                 for ((key, dtype), backend) in zip(schema.items(), backends, strict=False)
                 if dtype is not None
             }
-            if is_pandas_or_modin(impl) and PANDAS_VERSION < (3,):
-                string_names = [
-                    name for name, dtype in native_schema.items() if dtype is str
-                ]
-                string_dtype = context._version.dtypes.String
-                check_string_type = context._version is Version.V1 and len(data) > 0
-                for name in string_names:
-                    column = PandasLikeSeries.from_native(
-                        native[name], context=context
-                    ).cast(string_dtype)
-                    # Stable v1 cannot infer String from an all-null object sample.
-                    native[name] = (
-                        column.native.astype("string")
-                        if check_string_type and column.dtype != string_dtype
-                        else column.native
-                    )
-                    del native_schema[name]
             if native_schema:
-                native = (
-                    native.astype(native_schema, copy=False)  # type: ignore[call-arg]
-                    if use_copy_flag
-                    else native.astype(native_schema)
+                native = _cast_frame(
+                    native, native_schema, impl, use_copy_flag=use_copy_flag
                 )
         return cls.from_native(native, context=context)
 
@@ -289,9 +268,8 @@ class PandasLikeDataFrame(
                 get_dtype_backend(native_type, implementation)
                 for native_type in schema.values()
             )
-            native = DataFrame(data, columns=schema.keys()).astype(
-                Schema(schema).to_pandas(it)
-            )
+            native = DataFrame(data, columns=schema.keys())
+            native = _cast_frame(native, Schema(schema).to_pandas(it), implementation)
         else:
             native = DataFrame(data, columns=cls._numpy_column_names(data, schema))
         return cls.from_native(native, context=context)

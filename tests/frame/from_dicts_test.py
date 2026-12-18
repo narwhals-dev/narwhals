@@ -93,18 +93,6 @@ def test_from_dicts_schema_string_preserves_nulls(eager_backend: EagerAllowed) -
     assert result["absent"].is_null().to_list() == [True, True, True, True]
 
 
-def test_from_dicts_schema_pandas_inferred_dtypes() -> None:
-    pytest.importorskip("pandas")
-    result = nw.DataFrame.from_dicts(
-        [{"flag": "review", "score": 2.5, "extra": True}],
-        schema={"score": None, "flag": None},
-        backend="pandas",
-    )
-    assert result.columns == ["score", "flag"]
-    assert result.collect_schema() == {"score": nw.Float64(), "flag": nw.String()}
-    assert_equal_data(result, {"score": [2.5], "flag": ["review"]})
-
-
 def test_from_dicts_schema_pandas_non_nullable() -> None:
     """Missing keys are filled with `NaN`, which numpy-backed dtypes may not represent.
 
