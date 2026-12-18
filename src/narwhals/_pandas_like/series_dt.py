@@ -172,6 +172,16 @@ class PandasLikeSeriesDateTimeNamespace(
         return self.with_native(result)
 
     def convert_time_zone(self, time_zone: str) -> PandasLikeSeries:
+        native = self.native
+        if is_dtype_pyarrow(dtype := native.dtype):
+            import pyarrow as pa  # ignore-banned-import
+
+            # pandas<2.1 has no `dt.tz_convert` for PyArrow data. A cast only swaps the
+            # time zone metadata, and Arrow reads naive values as UTC.
+            unit = self.compliant.dtype.time_unit  # type: ignore[attr-defined]
+            return self.with_native(
+                native.astype(type(dtype)(pa.timestamp(unit, time_zone)))
+            )
         if self.compliant.dtype.time_zone is None:  # type: ignore[attr-defined]
             result = self.native.dt.tz_localize("UTC").dt.tz_convert(time_zone)
         else:
