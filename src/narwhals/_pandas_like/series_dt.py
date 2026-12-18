@@ -19,6 +19,7 @@ from narwhals._pandas_like.utils import (
     get_dtype_backend,
     int_dtype_mapper,
     is_dtype_pyarrow,
+    to_chunked_array,
 )
 
 if TYPE_CHECKING:
@@ -75,7 +76,7 @@ class PandasLikeSeriesDateTimeNamespace(
             from narwhals._arrow.utils import lit
 
             arr_ns = self.native.array
-            arr = arr_ns.__arrow_array__()
+            arr = to_chunked_array(self.native)
             result_arr = pc.add(
                 pc.multiply(pc.millisecond(arr), lit(1_000)), pc.microsecond(arr)
             )
@@ -217,7 +218,7 @@ class PandasLikeSeriesDateTimeNamespace(
             if dtype_backend == "pyarrow":
                 import pyarrow.compute as pc  # ignore-banned-import
 
-                ca = native.array._pa_array
+                ca = to_chunked_array(native)
                 result_arr = pc.floor_temporal(ca, multiple, UNITS_DICT[unit])
             else:
                 if unit == "q":
@@ -256,10 +257,8 @@ class PandasLikeSeriesDateTimeNamespace(
         native = self.native
         pdx = self.compliant.__native_namespace__()
         if self._is_pyarrow():
-            import pyarrow as pa  # ignore-banned-import
-
             compliant = self.compliant
-            ca = pa.chunked_array([compliant.to_arrow()])
+            ca = to_chunked_array(native)
             result = (
                 compliant._version.namespace.from_backend("pyarrow")
                 .compliant.from_native(ca)
