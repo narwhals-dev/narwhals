@@ -388,6 +388,7 @@ def constructor_with_ns(
     converted: dict[str, Any] = dict(data)
     # The Polars-only CI job has no NumPy.
     if "polars" in constructor_id:
+        pytest.importorskip("polars")
         import polars as pl
 
         for name in columns:
@@ -395,6 +396,7 @@ def constructor_with_ns(
                 pl.Datetime("ns")
             )
     else:
+        pytest.importorskip("numpy")
         import numpy as np
 
         for name in columns:
