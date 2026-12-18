@@ -377,6 +377,7 @@ def constructor_with_ns(
     """Build `data` with `constructor`, with `columns` as `Datetime("ns")`.
 
     Values in `columns` are integer nanoseconds since the Unix epoch, or `None`.
+    Avoid `-2**63`: NumPy-backed paths reserve it for `NaT`.
     Constructors that cannot preserve nanoseconds are skipped.
     """
     constructor_id = str(constructor)
