@@ -5,6 +5,7 @@ import re
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 from narwhals._utils import Implementation
@@ -185,12 +186,14 @@ def test_concat_diagonal_invalid(
     impl = df_1.implementation
     request.applymarker(
         pytest.mark.xfail(
-            impl not in {Implementation.IBIS, Implementation.POLARS},
+            # `UNKNOWN`: plugins, such as pizzlies, which validate them.
+            impl
+            not in {Implementation.IBIS, Implementation.POLARS, Implementation.UNKNOWN},
             reason=f"{impl!r} does not validate schemas for `concat(how='diagonal')",
         )
     )
     context: Any
-    if impl.is_polars() and POLARS_VERSION < (1, 18):  # pragma: no cover
+    if impl.is_polars() and POLARS_VERSION < PkgVersion("1.18"):  # pragma: no cover
         context = pytest.raises(
             NarwhalsError,
             match=re.compile(r"(int.+datetime)|(datetime.+int)", re.IGNORECASE),

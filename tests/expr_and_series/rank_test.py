@@ -4,6 +4,7 @@ from contextlib import nullcontext as does_not_raise
 from typing import Literal
 
 import pytest
+from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 from tests.utils import (
@@ -74,26 +75,16 @@ def test_rank_expr(
         pytest.skip()
     if (
         "pandas_pyarrow" in str(constructor_eager)
-        and PANDAS_VERSION < (2, 1)
+        and PANDAS_VERSION < PkgVersion("2.1")
         and isinstance(data["a"][0], int)
     ):
         pytest.skip()
 
-    context = (
-        pytest.raises(
-            ValueError,
-            match=r"`rank` with `method='average' is not supported for pyarrow backend.",
-        )
-        if "pyarrow_table" in str(constructor_eager) and method == "average"
-        else does_not_raise()
-    )
+    df = nw.from_native(constructor_eager(data))
 
-    with context:
-        df = nw.from_native(constructor_eager(data))
-
-        result = df.select(nw.col("a").rank(method=method))
-        expected_data = {"a": expected[method]}
-        assert_equal_data(result, expected_data)
+    result = df.select(nw.col("a").rank(method=method))
+    expected_data = {"a": expected[method]}
+    assert_equal_data(result, expected_data)
 
 
 @pytest.mark.parametrize("method", rank_methods)
@@ -111,29 +102,36 @@ def test_rank_series(
         pytest.skip()
     if (
         "pandas_pyarrow" in str(constructor_eager)
-        and PANDAS_VERSION < (2, 1)
+        and PANDAS_VERSION < PkgVersion("2.1")
         and isinstance(data["a"][0], int)
     ):
         pytest.skip()
 
-    context = (
-        pytest.raises(
-            ValueError,
-            match=r"`rank` with `method='average' is not supported for pyarrow backend.",
-        )
-        if "pyarrow_table" in str(constructor_eager) and method == "average"
-        else does_not_raise()
-    )
+    df = nw.from_native(constructor_eager(data), eager_only=True)
 
-    with context:
-        df = nw.from_native(constructor_eager(data), eager_only=True)
-
-        result = {"a": df["a"].rank(method=method)}
-        expected_data = {"a": expected[method]}
-        assert_equal_data(result, expected_data)
+    result = {"a": df["a"].rank(method=method)}
+    expected_data = {"a": expected[method]}
+    assert_equal_data(result, expected_data)
 
 
-@pytest.mark.skipif(PANDAS_VERSION < (2, 1), reason="too old for nullable")
+@pytest.mark.parametrize("method", rank_methods)
+def test_rank_empty(
+    constructor_eager: ConstructorEager,
+    method: Literal["average", "min", "max", "dense", "ordinal"],
+) -> None:
+    if (
+        any(x in str(constructor_eager) for x in ("pandas_pyarrow", "modin_pyarrow"))
+        and is_windows()
+    ):
+        # https://github.com/pandas-dev/pandas/issues/61896
+        pytest.skip()
+    # Filtering out every row leaves pyarrow with a zero-chunk column
+    df = nw.from_native(constructor_eager(data_float)).filter(nw.col("i") > 99)
+    result = df.select(nw.col("a").rank(method=method))
+    assert_equal_data(result, {"a": []})
+
+
+@pytest.mark.skipif(PANDAS_VERSION < PkgVersion("2.1"), reason="too old for nullable")
 def test_rank_series_pandas_namesless() -> None:
     pytest.importorskip("pandas")
     import pandas as pd
@@ -163,9 +161,9 @@ def test_rank_expr_in_over_context(
         # cudf: https://github.com/rapidsai/cudf/issues/18159
         request.applymarker(pytest.mark.xfail)
 
-    if "pandas_pyarrow" in str(constructor) and PANDAS_VERSION < (2, 1):
+    if "pandas_pyarrow" in str(constructor) and PANDAS_VERSION < PkgVersion("2.1"):
         pytest.skip(reason="bug in old version")
-    if "duckdb" in str(constructor) and DUCKDB_VERSION < (1, 3):
+    if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
         pytest.skip(reason="too old version")
 
     df = nw.from_native(constructor(data_float))
@@ -190,7 +188,7 @@ def test_invalid_method_raise(constructor_eager: ConstructorEager) -> None:
         df.select(nw.col("a").rank(method=method))  # type: ignore[arg-type]
 
     with pytest.raises(ValueError, match=msg):
-        df.lazy().collect()["a"].rank(method=method)  # type: ignore[arg-type]
+        df["a"].rank(method=method)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("method", rank_methods)
@@ -209,33 +207,23 @@ def test_lazy_rank_expr(
         pytest.skip()
     if (
         "pandas_pyarrow" in str(constructor)
-        and PANDAS_VERSION < (2, 1)
+        and PANDAS_VERSION < PkgVersion("2.1")
         and isinstance(data["a"][0], int)
     ):
         pytest.skip()
 
-    if "duckdb" in str(constructor) and DUCKDB_VERSION < (1, 3):
+    if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
         pytest.skip()
 
     if "dask" in str(constructor):
         # `rank` is not implemented in Dask
         request.applymarker(pytest.mark.xfail)
 
-    context = (
-        pytest.raises(
-            ValueError,
-            match=r"`rank` with `method='average' is not supported for pyarrow backend.",
-        )
-        if "pyarrow_table" in str(constructor) and method == "average"
-        else does_not_raise()
-    )
+    df = nw.from_native(constructor(data))
 
-    with context:
-        df = nw.from_native(constructor(data))
-
-        result = df.with_columns(a=nw.col("a").rank(method=method)).sort("i").select("a")
-        expected_data = {"a": expected[method]}
-        assert_equal_data(result, expected_data)
+    result = df.with_columns(a=nw.col("a").rank(method=method)).sort("i").select("a")
+    expected_data = {"a": expected[method]}
+    assert_equal_data(result, expected_data)
 
 
 @pytest.mark.parametrize("method", rank_methods)
@@ -254,37 +242,27 @@ def test_lazy_rank_expr_desc(
         pytest.skip()
     if (
         "pandas_pyarrow" in str(constructor)
-        and PANDAS_VERSION < (2, 1)
+        and PANDAS_VERSION < PkgVersion("2.1")
         and isinstance(data["a"][0], int)
     ):
         pytest.skip()
 
-    if "duckdb" in str(constructor) and DUCKDB_VERSION < (1, 3):
+    if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
         pytest.skip()
 
     if "dask" in str(constructor):
         # `rank` is not implemented in Dask
         request.applymarker(pytest.mark.xfail)
 
-    context = (
-        pytest.raises(
-            ValueError,
-            match=r"`rank` with `method='average' is not supported for pyarrow backend.",
-        )
-        if "pyarrow_table" in str(constructor) and method == "average"
-        else does_not_raise()
+    df = nw.from_native(constructor(data))
+
+    result = (
+        df.with_columns(a=nw.col("a").rank(method=method, descending=True))
+        .sort("i")
+        .select("a")
     )
-
-    with context:
-        df = nw.from_native(constructor(data))
-
-        result = (
-            df.with_columns(a=nw.col("a").rank(method=method, descending=True))
-            .sort("i")
-            .select("a")
-        )
-        expected_data = {"a": expected_desc[method]}
-        assert_equal_data(result, expected_data)
+    expected_data = {"a": expected_desc[method]}
+    assert_equal_data(result, expected_data)
 
 
 @pytest.mark.parametrize("method", rank_methods)
@@ -306,9 +284,9 @@ def test_rank_expr_in_over_desc(
         # cudf: https://github.com/rapidsai/cudf/issues/18159
         request.applymarker(pytest.mark.xfail)
 
-    if "pandas_pyarrow" in str(constructor) and PANDAS_VERSION < (2, 1):
+    if "pandas_pyarrow" in str(constructor) and PANDAS_VERSION < PkgVersion("2.1"):
         pytest.skip(reason="bug in old version")
-    if "duckdb" in str(constructor) and DUCKDB_VERSION < (1, 3):
+    if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
         pytest.skip(reason="too old version")
 
     df = nw.from_native(constructor(data_float))
@@ -334,11 +312,11 @@ def test_rank_with_order_by(
     if "dask" in str(constructor):
         # `rank` is not implemented in Dask
         request.applymarker(pytest.mark.xfail)
-    if "pandas_pyarrow" in str(constructor) and PANDAS_VERSION < (2, 1):
+    if "pandas_pyarrow" in str(constructor) and PANDAS_VERSION < PkgVersion("2.1"):
         pytest.skip(reason="bug in old version")
-    if "polars" in str(constructor) and POLARS_VERSION < (1, 10):
+    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.9"):
         pytest.skip(reason="too old")
-    if "duckdb" in str(constructor) and DUCKDB_VERSION < (1, 3):
+    if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
         pytest.skip(reason="too old version")
 
     context = (
@@ -390,11 +368,11 @@ def test_rank_with_order_by_and_partition_by(
         # pyarrow only supports aggregations in `over(partition_by=...)`
         # cudf: https://github.com/rapidsai/cudf/issues/18159
         request.applymarker(pytest.mark.xfail)
-    if "pandas_pyarrow" in str(constructor) and PANDAS_VERSION < (2, 1):
+    if "pandas_pyarrow" in str(constructor) and PANDAS_VERSION < PkgVersion("2.1"):
         pytest.skip(reason="bug in old version")
-    if "polars" in str(constructor) and POLARS_VERSION < (1, 10):
+    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.9"):
         pytest.skip(reason="too old")
-    if "duckdb" in str(constructor) and DUCKDB_VERSION < (1, 3):
+    if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
         pytest.skip(reason="too old version")
 
     df = nw.from_native(

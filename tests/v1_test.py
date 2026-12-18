@@ -5,9 +5,11 @@ import re
 from collections import deque
 from contextlib import nullcontext as does_not_raise
 from datetime import datetime, timedelta
+from functools import partial
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
+from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 import narwhals.stable.v1 as nw_v1
@@ -44,13 +46,14 @@ from tests.utils import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
-    from typing import TypeVar
+    from typing import TypeVar, assert_type
 
-    from typing_extensions import assert_type
-
-    from narwhals._typing import EagerAllowed
     from narwhals.dtypes import DType
-    from narwhals.stable.v1.typing import FrameT as StableFrameT, IntoDataFrameT
+    from narwhals.stable.v1.typing import (
+        EagerAllowed,
+        FrameT as StableFrameT,
+        IntoDataFrameT,
+    )
     from narwhals.typing import IntoDType, _1DArray, _2DArray
     from tests.utils import Constructor, ConstructorEager
 
@@ -145,10 +148,10 @@ def test_constructors() -> None:
     import numpy as np
     import pandas as pd
 
-    if PANDAS_VERSION < (2, 2):
+    if PANDAS_VERSION < PkgVersion("2.2"):
         pytest.skip()
     assert nw_v1.new_series("a", [1, 2, 3], backend="pandas").to_list() == [1, 2, 3]
-    arr: np.ndarray[tuple[int, int], Any] = np.array([[1, 2], [3, 4]])  # pyright: ignore[reportAssignmentType]
+    arr: np.ndarray[tuple[int, int], Any] = np.array([[1, 2], [3, 4]])
     result = nw_v1.from_numpy(arr, schema=["a", "b"], backend="pandas")
     assert_equal_data(result, {"a": [1, 3], "b": [2, 4]})
     assert isinstance(result, nw_v1.DataFrame)
@@ -306,7 +309,9 @@ def test_hist_v1() -> None:
 
 
 @pytest.mark.filterwarnings("ignore:.*Interchange Protocol:DeprecationWarning")
-@pytest.mark.skipif(PANDAS_VERSION < (2, 0), reason="requires interchange protocol")
+@pytest.mark.skipif(
+    PANDAS_VERSION < PkgVersion("2"), reason="requires interchange protocol"
+)
 def test_is_ordered_categorical_interchange_protocol() -> None:
     pytest.importorskip("pandas")
     import pandas as pd
@@ -399,13 +404,11 @@ def test_v1_enum_duckdb_2550() -> None:
     pytest.importorskip("duckdb")
     import duckdb
 
-    result_v1 = nw_v1.from_native(
-        duckdb.sql("select 'a'::enum('a', 'b', 'c') as a")
-    ).collect_schema()
+    con = duckdb.connect()
+    rel = con.sql("select 'a'::enum('a', 'b', 'c') as a")
+    result_v1 = nw_v1.from_native(rel).collect_schema()
     assert result_v1 == {"a": nw_v1.Enum()}
-    result = nw.from_native(
-        duckdb.sql("select 'a'::enum('a', 'b', 'c') as a")
-    ).collect_schema()
+    result = nw.from_native(rel).collect_schema()
     assert result == {"a": nw.Enum(("a", "b", "c"))}
 
 
@@ -505,20 +508,19 @@ def test_all_horizontal() -> None:
 
 
 def test_with_row_index(constructor: Constructor) -> None:
-    if "duckdb" in str(constructor) and DUCKDB_VERSION < (1, 3):
+    if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
         pytest.skip()
     data = {"abc": ["foo", "bars"], "xyz": [100, 200], "const": [42, 42]}
 
     frame = nw_v1.from_native(constructor(data))
-
     msg = "Must pass `order_by`"
     context = (
-        pytest.raises(TypeError, match=msg)
+        partial(pytest.raises, TypeError, match=msg)
         if any(x in str(constructor) for x in ("duckdb", "pyspark", "ibis"))
-        else does_not_raise()
+        else does_not_raise
     )
 
-    with context:
+    with context():
         result = frame.with_row_index()
 
         expected = {"index": [0, 1], **data}
@@ -604,8 +606,8 @@ def test_dtypes() -> None:
 @pytest.mark.parametrize(
     ("strict", "context"),
     [
-        (True, pytest.raises(TypeError, match="Unsupported dataframe type")),
-        (False, does_not_raise()),
+        (True, partial(pytest.raises, TypeError, match="Unsupported dataframe type")),
+        (False, does_not_raise),
     ],
 )
 def test_strict(strict: Any, context: Any) -> None:
@@ -614,7 +616,7 @@ def test_strict(strict: Any, context: Any) -> None:
 
     arr = np.array([1, 2, 3])
 
-    with context:
+    with context():
         res = nw_v1.from_native(arr, strict=strict)
         assert isinstance(res, np.ndarray)
 
@@ -1124,7 +1126,7 @@ def test_dataframe_from_arrow(eager_backend: EagerAllowed) -> None:
         assert isinstance(supports_arrow_c_stream.to_native(), pa.Table)
     else:
         assert not isinstance(supports_arrow_c_stream.to_native(), pa.Table)
-    if PYARROW_VERSION < (14,):  # pragma: no cover
+    if PYARROW_VERSION < PkgVersion("14"):  # pragma: no cover
         ...
     else:
         result = nw_v1.DataFrame.from_arrow(
@@ -1231,7 +1233,7 @@ def test_mode_series(constructor_eager: ConstructorEager) -> None:
 
 
 def test_mode_different_lengths(constructor_eager: ConstructorEager) -> None:
-    if "polars" in str(constructor_eager) and POLARS_VERSION < (1, 10):
+    if "polars" in str(constructor_eager) and POLARS_VERSION < PkgVersion("1.10"):
         pytest.skip()
     df = nw_v1.from_native(constructor_eager({"a": [1, 1, 2], "b": [4, 5, 6]}))
     with pytest.raises(ShapeError):
@@ -1270,6 +1272,25 @@ def test_any_value_series(constructor_eager: ConstructorEager) -> None:
         df["a"].any_value()
 
 
+def test_approx_quantile_warns(constructor_eager: ConstructorEager) -> None:
+    df = nw_v1.from_native(constructor_eager({"a": [1.0, 2.0]}), eager_only=True)
+
+    with pytest.warns(NarwhalsUnstableWarning, match="approx_quantile"):
+        expr = nw_v1.col("a").approx_quantile(0.5)
+    assert isinstance(expr, nw_v1.Expr)
+    with pytest.warns(NarwhalsUnstableWarning, match="approx_quantile"):
+        df["a"].approx_quantile(0.5)
+
+
+def test_bin_intervals_not_in_stable() -> None:
+    with pytest.raises(NotImplementedError, match="'bin_intervals' is not implemented"):
+        nw_v1.col("a").bin_intervals([0], labels=False)
+    pa = pytest.importorskip("pyarrow")
+    series = nw_v1.from_native(pa.chunked_array([[1.0]]), series_only=True)
+    with pytest.raises(NotImplementedError, match="'bin_intervals' is not implemented"):
+        series.bin_intervals([0], labels=False)
+
+
 def test_schema_from_generator() -> None:
     schema = nw_v1.Schema(
         (name, dtype()) for name, dtype in (("a", nw_v1.Int64), ("b", nw_v1.String))
@@ -1279,7 +1300,9 @@ def test_schema_from_generator() -> None:
 
 
 def test_get_categories_v1(constructor_eager: ConstructorEager) -> None:
-    if "pyarrow_table" in str(constructor_eager) and PYARROW_VERSION < (15, 0, 0):
+    if "pyarrow_table" in str(constructor_eager) and PYARROW_VERSION < PkgVersion(
+        "15.0.0"
+    ):
         pytest.skip()
 
     data = {"a": ["one", "two", "two", None]}
@@ -1296,7 +1319,9 @@ def test_get_categories_v1(constructor_eager: ConstructorEager) -> None:
 
 def test_get_categories_lazy_v1(constructor_eager: ConstructorEager) -> None:
     # `stable.v1` allows length-changing expressions in `LazyFrame.select`.
-    if "pyarrow_table" in str(constructor_eager) and PYARROW_VERSION < (15, 0, 0):
+    if "pyarrow_table" in str(constructor_eager) and PYARROW_VERSION < PkgVersion(
+        "15.0.0"
+    ):
         pytest.skip()
 
     data = {"a": ["one", "two", "two", None]}
@@ -1355,3 +1380,19 @@ def test_selectors_all_stableified_v1() -> None:
 
     for name, arg in args.items():
         assert isinstance(getattr(nw_v1.selectors, name)(*arg), nw_v1.Expr), name
+
+
+def test_series_from_arrow(eager_backend: EagerAllowed) -> None:
+    pytest.importorskip("pyarrow")
+    import pyarrow as pa
+
+    name = "abc"
+    values = pa.array([5, 2, 0, 1])
+    result = nw_v1.Series.from_arrow(name, values, backend=eager_backend)
+    assert result._version is Version.V1
+    assert isinstance(result, nw_v1.Series)
+    assert_equal_data(result.to_frame(), {name: [5, 2, 0, 1]})
+
+
+def test_typing_imports() -> None:
+    from narwhals.stable.v1.typing import EagerAllowed, IntoBackend  # noqa: F401

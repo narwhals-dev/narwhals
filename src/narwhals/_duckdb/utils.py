@@ -1,17 +1,25 @@
 from __future__ import annotations
 
 import operator
+import threading
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
 import duckdb
 from duckdb import Expression
 
-from narwhals._utils import Implementation, Version, extend_bool, isinstance_or_issubclass
+from narwhals._utils import (
+    Implementation,
+    Version,
+    extend_bool,
+    generate_temporary_column_name,
+    isinstance_or_issubclass,
+    requires,
+)
 from narwhals.exceptions import ColumnNotFoundError
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
     from typing import TypeAlias
 
     from duckdb import DuckDBPyRelation
@@ -61,6 +69,12 @@ when = duckdb.CaseExpression
 
 F = duckdb.FunctionExpression
 """Alias for `duckdb.FunctionExpression`."""
+
+
+def qualified_col(table: str, name: str) -> Expression:
+    """Column `name` of the relation aliased as `table`."""
+    # DuckDB>=2.0 no longer splits `'table."name"'`; the multi-part form needs DuckDB>=1.2.
+    return col(f'{table}."{name}"') if BACKEND_VERSION < (1, 2) else col(table, name)
 
 
 def lambda_expr(
@@ -168,6 +182,15 @@ def native_to_narwhals_dtype(
             ]
         )
 
+    if duckdb_dtype_id == "map":
+        key_type: Incomplete
+        value_type: Incomplete
+        (_, key_type), (_, value_type) = duckdb_dtype.children
+        return dtypes.Map(
+            native_to_narwhals_dtype(key_type, version, deferred_time_zone),
+            native_to_narwhals_dtype(value_type, version, deferred_time_zone),
+        )
+
     if duckdb_dtype_id == "array":
         child: Incomplete
         size: Incomplete
@@ -199,12 +222,36 @@ def native_to_narwhals_dtype(
     return _non_nested_native_to_narwhals_dtype(duckdb_dtype_id, version)
 
 
+_TIME_ZONE_LOCK = threading.Lock()
+"""Serializes the only query Narwhals issues *implicitly* on a user's connection.
+
+A connection must not be used concurrently (see [multiple threads]), and a relation
+gives us no way to reach its own connection to open a per-thread `.cursor()`.
+This keeps `collect_schema()` safe on relations sharing a connection; explicit execution
+(`collect`, ...) still follows DuckDB's rules, see [docs/concepts/thread_safety.md].
+
+Note that it only serializes Narwhals against *itself*: a caller running its own query
+on the same connection from another thread still races us, and no lock we hold can
+prevent that.
+
+[multiple threads]: https://duckdb.org/docs/stable/guides/python/multiple_threads
+"""
+
+DEFAULT_CONNECTION_LOCK = threading.Lock()
+"""Serializes Narwhals' `duckdb.sql` calls on the default connection (duckdb<2.0 only).
+
+On duckdb<2.0, concurrent `duckdb.sql` calls that replacement-scan a relation from
+another connection deadlock; on duckdb>=2.0 they raise `ResourceInUseException`.
+"""
+
+
 def fetch_rel_time_zone(rel: duckdb.DuckDBPyRelation) -> str:
-    result = rel.query(
-        "duckdb_settings()", "select value from duckdb_settings() where name = 'TimeZone'"
-    ).fetchone()
-    assert result is not None  # noqa: S101
-    return result[0]  # type: ignore[no-any-return]
+    # Not `rel.query`: on DuckDB>=2.0 its temporary catalog entry makes every relation
+    # on the connection rebind. `count()` keeps one row when `rel` is empty.
+    time_zone = F("current_setting", lit("TimeZone"))
+    with _TIME_ZONE_LOCK:
+        result = rel.limit(0).aggregate([time_zone, F("count")]).fetchall()
+    return result[0][0]  # type: ignore[no-any-return]
 
 
 @lru_cache(maxsize=16)
@@ -277,7 +324,10 @@ def narwhals_to_native_dtype(  # noqa: PLR0912, C901
             msg = "Converting to Enum is not supported in narwhals.stable.v1"
             raise NotImplementedError(msg)
         if isinstance(dtype, dtypes.Enum):
-            return duckdb_dtypes.DuckDBPyType(f"ENUM{dtype.categories!r}")
+            categories = ", ".join(
+                "'" + category.replace("'", "''") + "'" for category in dtype.categories
+            )
+            return duckdb_dtypes.DuckDBPyType(f"ENUM({categories})")
         msg = "Can not cast / initialize Enum without categories present"
         raise ValueError(msg)
     if isinstance_or_issubclass(dtype, dtypes.Datetime):
@@ -300,6 +350,11 @@ def narwhals_to_native_dtype(  # noqa: PLR0912, C901
     if isinstance_or_issubclass(dtype, dtypes.List):
         inner = narwhals_to_native_dtype(dtype.inner, version, deferred_time_zone)
         return duckdb.list_type(inner)
+    if isinstance_or_issubclass(dtype, dtypes.Map):
+        return duckdb.map_type(
+            narwhals_to_native_dtype(dtype.key, version, deferred_time_zone),
+            narwhals_to_native_dtype(dtype.value, version, deferred_time_zone),
+        )
     if isinstance_or_issubclass(dtype, dtypes.Struct):
         fields = {
             field.name: narwhals_to_native_dtype(field.dtype, version, deferred_time_zone)
@@ -335,6 +390,51 @@ def generate_partition_by_sql(*partition_by: str | Expression) -> str:
 
 def join_column_names(*names: str) -> str:
     return ", ".join(str(col(name)) for name in names)
+
+
+def temporary_view_name(rel: duckdb.DuckDBPyRelation) -> str:
+    """Unique name for `rel.query`'s `virtual_table_name`.
+
+    `rel.query(view, sql)` registers `rel` as a view named `view` and runs `sql` on
+    `rel`'s own connection (see [relational api]). On duckdb<2.0 we only use it when
+    `duckdb.sql(statement)` fails: that runs on the global default connection, which
+    cannot see relations from other connections (see
+    [using connections in parallel python programs]), but leaves no view behind.
+
+    The name must be unique per call: views persist and the lazy result re-binds by
+    name on execution, so a reused name shadows earlier views and corrupts their plans.
+    `rel.query` must also run in the frame whose locals the SQL references, as
+    [replacement scans] only see the caller's frame.
+
+    We cannot clean the view up: the returned relation is lazy and re-binds the name
+    every time it executes, so dropping the view before the caller is done with the
+    frame turns any later execution into a `CatalogException`. Where the view lands
+    depends on the DuckDB version:
+
+    * duckdb-python >= 1.5.4 ([#471]) puts it in the `temp` catalog, so it is scoped to
+      the cursor and released when that cursor is closed.
+    * Older versions put it in the connection's current database. That is harmless in
+      memory, but a file-backed database would keep it on disk after reopening, and a
+      read-only one rejects it (#3567), so we raise for both instead. See
+      [thread safety] for the user-facing note.
+
+    [relational api]: https://duckdb.org/docs/current/clients/python/relational_api
+    [using connections in parallel python programs]: https://duckdb.org/docs/current/clients/python/overview#using-connections-in-parallel-python-programs
+    [replacement scans]: https://duckdb.org/docs/current/clients/c/replacement_scans
+    [#471]: https://github.com/duckdb/duckdb-python/pull/471
+    [thread safety]: https://narwhals-dev.github.io/narwhals/concepts/thread_safety/
+    """
+    if BACKEND_VERSION < (1, 5, 4):
+        on_disk = "(select path is not null or readonly from duckdb_databases() where database_name = current_database())"
+        # `count(*)` forces one row out of the empty `limit(0)`, which avoids a scan.
+        if rel.limit(0).aggregate(f"{on_disk}, count(*)").fetchall()[0][0]:
+            msg = (
+                "`join_asof` and `unpivot` on a file-backed or read-only database require "
+                f"'duckdb>=1.5.4', found version {requires._unparse_version(BACKEND_VERSION)!r}: "
+                "older versions would write a view into the database itself."
+            )
+            raise NotImplementedError(msg)
+    return generate_temporary_column_name(8, [], prefix="_narwhals_")
 
 
 def generate_order_by_sql(
@@ -400,12 +500,29 @@ def catch_duckdb_exception(
     return exception
 
 
-_BINARY_OPS = {"floordiv": operator.floordiv, "and": operator.and_}
+def _floordiv(dividend: Expression, divisor: Expression) -> Expression:
+    # DuckDB's `//` truncates integers and is true division on floats.
+    quotient = dividend // divisor
+    # `floor` would turn integers into DOUBLE.
+    truncated = F("trunc", quotient)
+    # `typeof` folds at bind time, so DuckDB only evaluates the arm for this dtype.
+    is_float = F("typeof", quotient).isin(lit("FLOAT"), lit("DOUBLE"))
+    is_negative_inexact = when(is_float, quotient < truncated).otherwise(
+        (dividend % divisor != lit(0)) & ((dividend < lit(0)) != (divisor < lit(0)))
+    )
+    return when(is_negative_inexact, truncated - lit(1)).otherwise(truncated)
+
+
+_BINARY_OPS: Mapping[str, Callable[[Expression, Expression], Expression]] = {
+    "divide": operator.truediv,
+    "floordiv": _floordiv,
+    "and": operator.and_,
+}
 
 
 def function(name: str, *args: Expression) -> Expression:
     if name in _BINARY_OPS:
-        return _BINARY_OPS[name](*args)  # type: ignore[no-any-return]
+        return _BINARY_OPS[name](*args)
     if name in {"isnull", "isnotnull"}:
         return getattr(args[0], name)()  # type: ignore[no-any-return]
     if name == "count_distinct":

@@ -4,6 +4,7 @@ from math import sqrt
 from typing import Any
 
 import pytest
+from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 from tests.utils import (
@@ -98,6 +99,16 @@ def test_rolling_std_series(
     assert_equal_data(result, {name: expected})
 
 
+def test_rolling_std_series_with_nulls(constructor_eager: ConstructorEager) -> None:
+    if "polars" in str(constructor_eager) and POLARS_VERSION < PkgVersion("1"):
+        pytest.skip(reason="`rolling_std` requires Polars 1.0")
+    data = {"a": [1.0, None, 2.0, None, 4.0]}
+    df = nw.from_native(constructor_eager(data), eager_only=True)
+    result = df["a"].rolling_std(3, min_samples=1, center=True)
+    # Windows with a single valid value have no variance for `ddof=1`.
+    assert_equal_data({"a": result}, {"a": [None, sqrt(0.5), None, sqrt(2.0), None]})
+
+
 @pytest.mark.parametrize(
     ("expected_a", "window_size", "min_samples", "center", "ddof"),
     [
@@ -185,14 +196,21 @@ def test_rolling_std_expr_lazy_ungrouped(
     expected_a: list[float],
     window_size: int,
     min_samples: int,
+    request: pytest.FixtureRequest,
     *,
     center: bool,
     ddof: int,
 ) -> None:
-    if ("polars" in str(constructor) and POLARS_VERSION < (1, 10)) or (
-        "duckdb" in str(constructor) and DUCKDB_VERSION < (1, 3)
+    if ("polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.9")) or (
+        "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3")
     ):
-        pytest.skip()
+        pytest.skip(reason="`over(order_by=...)` requires Polars 1.9 and DuckDB 1.3")
+    if "polars" in str(constructor) and (
+        POLARS_VERSION == PkgVersion("1.24") and window_size == 2
+    ):
+        # Windows following a null return NaN.
+        reason = "https://github.com/pola-rs/polars/issues/21758"
+        request.applymarker(pytest.mark.xfail(reason=reason))
     if "modin" in str(constructor):
         # unreliable
         pytest.skip()
@@ -302,10 +320,10 @@ def test_rolling_std_expr_lazy_grouped(
     center: bool,
     ddof: int,
 ) -> None:
-    if ("polars" in str(constructor) and POLARS_VERSION < (1, 10)) or (
-        "duckdb" in str(constructor) and DUCKDB_VERSION < (1, 3)
+    if ("polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.9")) or (
+        "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3")
     ):
-        pytest.skip()
+        pytest.skip(reason="`over(order_by=...)` requires Polars 1.9 and DuckDB 1.3")
     if any(x in str(constructor) for x in ("dask", "pyarrow_table")):
         request.applymarker(pytest.mark.xfail)
     if "modin" in str(constructor):

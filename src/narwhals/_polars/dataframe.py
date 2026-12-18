@@ -26,11 +26,11 @@ from narwhals.exceptions import ColumnNotFoundError
 if TYPE_CHECKING:
     from collections.abc import Callable
     from types import ModuleType
-    from typing import TypeAlias
+    from typing import Self, TypeAlias
 
     import pandas as pd
     import pyarrow as pa
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals._compliant.typing import CompliantDataFrameAny, CompliantLazyFrameAny
     from narwhals._polars.expr import PolarsExpr
@@ -67,7 +67,6 @@ INHERITED_METHODS = frozenset(
         "drop",
         "drop_nulls",
         "estimated_size",
-        "explode",
         "filter",
         "gather_every",
         "head",
@@ -205,7 +204,17 @@ class PolarsBaseFrame(Generic[NativePolarsFrame]):
                 .drop(token)
             )
         elif order_by:
-            res = self.native.sort(order_by).unique(subset, keep=keep)
+            res = self.native.sort(order_by)
+            if (1, 18) <= self._backend_version < (1, 29):
+                # A later `sort` lets the optimizer drop this one, unless the order is
+                # observed: https://github.com/pola-rs/polars/issues/22485
+                token = generate_temporary_column_name(
+                    8, self.columns, prefix="row_index_"
+                )
+                res = res.with_row_index(token)
+                res = res.unique(subset or self.columns, keep=keep).drop(token)
+            else:
+                res = res.unique(subset, keep=keep)
         else:
             res = self.native.unique(
                 subset, keep=keep, maintain_order=maintain_order or False
@@ -216,12 +225,6 @@ class PolarsBaseFrame(Generic[NativePolarsFrame]):
     def schema(self) -> dict[str, DType]:
         return self.collect_schema()
 
-    def explode(self, columns: Sequence[str]) -> Self:
-        if self._backend_version < (1, 36):
-            return self._with_native(self.native.explode(columns))
-        res = self.native.explode(columns, empty_as_null=True, keep_nulls=True)
-        return self._with_native(res)
-
     def collect_schema(self) -> dict[str, DType]:
         return {
             name: native_to_narwhals_dtype(dtype, self._version)
@@ -230,15 +233,68 @@ class PolarsBaseFrame(Generic[NativePolarsFrame]):
 
     def with_row_index(self, name: str, order_by: Sequence[str] | None) -> Self:
         frame = self.native
-        if order_by is None:
-            result = frame.with_row_index(name)
-        else:
-            if self._backend_version < (1, 10):
-                msg = "Cannot pass `order_by` to `with_row_index` for Polars<1.10"
-                raise NotImplementedError(msg)
-            result = frame.select(
-                pl.int_range(pl.len()).over(order_by=order_by).alias(name), pl.all()
-            )
+        try:
+            if order_by is None:
+                result = frame.with_row_index(name)
+            else:
+                # `PolarsExpr.over` adds the dummy partition that Polars<1.30 requires.
+                plx = self.__narwhals_namespace__()
+                index = plx._expr(pl.int_range(pl.len()), self._version).over(
+                    (), order_by
+                )
+                result = frame.select(index.native.alias(name), pl.all())
+        except Exception as e:  # noqa: BLE001
+            raise catch_polars_exception(e) from None
+        return self._with_native(result)
+
+    def explode(
+        self,
+        columns: Sequence[str],
+        *,
+        empty_as_null: bool = True,
+        keep_nulls: bool = True,
+    ) -> Self:
+        try:
+            if self._backend_version < (1, 36):
+                # On old versions the native explode behaves as `empty_as_null=True,
+                # keep_nulls=True`, so backport the flags by dropping rows that no
+                # exploded column keeps. Polars>=1.36 raises on a row that some columns
+                # keep and others drop (e.g. `null` next to `[]` under mixed flags), so
+                # give two of its cells different lengths for the native check to fail.
+                frame = self.native
+                if not (empty_as_null and keep_nulls):
+                    keep = [
+                        pl.all_horizontal(
+                            (col.list.len() != 0) | col.is_null() | empty_as_null,
+                            col.is_not_null() | keep_nulls,
+                        )
+                        for col in map(pl.col, columns)
+                    ]
+                    frame = frame.filter(pl.any_horizontal(keep))
+                    if len(columns) > 1:
+                        mixed = ~pl.all_horizontal(keep)
+                        first, second = map(pl.col, columns[:2])
+                        # `repeat_by` panics on Polars 1.17.0, `concat_list` on an empty
+                        # frame on some older releases (e.g. 1.0.0).
+                        one = (
+                            pl.concat_list(second.list.first())
+                            if self._backend_version == (1, 17, 0)
+                            else second.list.first().repeat_by(1)
+                        )
+                        frame = frame.with_columns(
+                            pl.when(mixed)
+                            .then(first.list.head(0))
+                            .otherwise(first)
+                            .alias(columns[0]),
+                            pl.when(mixed).then(one).otherwise(second).alias(columns[1]),
+                        )
+                result = frame.explode(columns)
+            else:
+                result = self.native.explode(
+                    columns, empty_as_null=empty_as_null, keep_nulls=keep_nulls
+                )
+        except Exception as e:  # noqa: BLE001
+            raise catch_polars_exception(e) from None
 
         return self._with_native(result)
 
@@ -444,13 +500,9 @@ class PolarsDataFrame(PolarsBaseFrame[pl.DataFrame]):
         if backend is Implementation.DASK:
             import dask.dataframe as dd  # ignore-banned-import
 
-            from narwhals._dask.dataframe import DaskLazyFrame
-
-            return DaskLazyFrame(
-                dd.from_pandas(self.native.to_pandas()),
-                validate_backend_version=True,
-                version=self._version,
-            )
+            native_dask = dd.from_pandas(self.native.to_pandas())
+            dask_ns = self._version.namespace.from_backend(Implementation.DASK)
+            return dask_ns.compliant.from_native(native_dask)
         if backend is Implementation.IBIS:
             import ibis  # ignore-banned-import
 

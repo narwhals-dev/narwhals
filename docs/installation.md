@@ -2,7 +2,7 @@
 
 ## Installation
 
-Narwhals requires **Python 3.10+** and has no required dependencies: it only ever uses the dataframe libraries you pass into it.
+Narwhals requires **Python 3.11+** and has no required dependencies: it only ever uses the dataframe libraries you pass into it.
 
 Pick the workflow that matches how you manage your project's dependencies.
 
@@ -24,7 +24,7 @@ Pick the workflow that matches how you manage your project's dependencies.
 
 === "pip"
 
-    First, [create and activate](https://docs.python.org/3/library/venv.html) a Python 3.10+ virtual environment, then run:
+    First, [create and activate](https://docs.python.org/3/library/venv.html) a Python 3.11+ virtual environment, then run:
 
     ```terminal
     python -m pip install narwhals
@@ -68,6 +68,23 @@ Specify one or more extras in square brackets, for example:
     ```terminal
     poetry add "narwhals[polars,pyarrow]"
     ```
+
+### Dask
+
+Dask support is moving out of Narwhals and into the separate
+[`narwhals-dask`](https://github.com/narwhals-dev/narwhals/tree/main/packages/narwhals-dask)
+plugin. Narwhals still ships a built-in Dask backend for now, but using it emits a
+`FutureWarning`: in a future release, using Dask with Narwhals will require
+`narwhals-dask` to be installed.
+
+Installing it silences the warning, and requires no code changes: once installed,
+Narwhals uses it automatically for all Dask objects.
+
+```terminal
+python -m pip install narwhals-dask
+```
+
+The `dask` extra (`narwhals[dask]`) installs it too.
 
 !!! warning "Library authors: prefer keeping backends out of your direct dependencies"
 

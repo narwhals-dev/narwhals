@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 from tests.utils import (
@@ -64,17 +65,13 @@ def test_str_zfill(
     if (
         "width_0" not in request.node.callspec.id
         and uses_pyarrow_backend(constructor)
-        and PANDAS_VERSION < (3,)
+        and PANDAS_VERSION < PkgVersion("3")
     ):
         reason = (
             "pandas with pyarrow backend doesn't support str.zfill, see "
             "https://github.com/pandas-dev/pandas/issues/61485"
         )
         request.applymarker(pytest.mark.xfail(reason=reason))
-
-    if "pandas" in str(constructor) and PANDAS_VERSION < (1, 5):
-        reason = "different zfill behavior"
-        pytest.skip(reason=reason)
 
     df = nw.from_native(constructor(data))
     result = df.select(nw.col("a").str.zfill(width))
@@ -93,17 +90,13 @@ def test_str_zfill_series(
     if (
         "width_0" not in request.node.callspec.id
         and uses_pyarrow_backend(constructor_eager)
-        and PANDAS_VERSION < (3,)
+        and PANDAS_VERSION < PkgVersion("3")
     ):
         reason = (
             "pandas with pyarrow backend doesn't support str.zfill, see "
             "https://github.com/pandas-dev/pandas/issues/61485"
         )
         request.applymarker(pytest.mark.xfail(reason=reason))
-
-    if "pandas" in str(constructor_eager) and PANDAS_VERSION < (1, 5):
-        reason = "different zfill behavior"
-        pytest.skip(reason=reason)
 
     df = nw.from_native(constructor_eager(data), eager_only=True)
     result = df["a"].str.zfill(width)

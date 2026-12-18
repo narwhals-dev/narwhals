@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
+from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 from tests.utils import DUCKDB_VERSION, Constructor, ConstructorEager, assert_equal_data
@@ -140,7 +141,7 @@ def test_expr_rfloordiv_by_zero(
 def test_floordiv_by_mixed_divisor(
     constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:
-    if "duckdb" in str(constructor) and DUCKDB_VERSION < (1, 3):
+    if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
         pytest.skip(reason="broadcast requires `over`, which requires DuckDB 1.3.0")
     if "cudf" in str(constructor):
         request.applymarker(pytest.mark.xfail)
@@ -152,7 +153,7 @@ def test_floordiv_by_mixed_divisor(
         floordiv=nw.col("a") // nw.col("b"),
         rfloordiv=7 // nw.col("b"),
         broadcast_dividend=nw.col("a").max() // nw.col("b"),
-        scalar_zero=nw.col("a") // 0,
+        scalar_zero=nw.col("a") // 0,  # pyrefly: ignore[division-by-zero]
     ).sort("i")
     expected = {
         "i": [0, 1, 2, 3],
@@ -172,14 +173,9 @@ def test_floordiv_by_mixed_divisor(
         )
 
 
-def test_floordiv_by_null_scalar(
-    constructor: Constructor, request: pytest.FixtureRequest
-) -> None:
-    if "duckdb" in str(constructor) and DUCKDB_VERSION < (1, 3):
+def test_floordiv_by_null_scalar(constructor: Constructor) -> None:
+    if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
         pytest.skip(reason="broadcast requires `over`, which requires DuckDB 1.3.0")
-    if "pyarrow_table" in str(constructor):
-        # `floordiv_compat` raises on a null scalar divisor.
-        request.applymarker(pytest.mark.xfail)
 
     df = nw.from_native(constructor({"a": [7, 8], "b": [1, 2]}))
     null_scalar = nw.when(nw.col("b") > 99).then(nw.col("b")).max()
@@ -195,5 +191,8 @@ def test_floordiv_by_zero_keeps_dtype(
 
     df = nw.from_native(constructor({"a": [6.0, 7.0]}))
     a = nw.col("a").cast(nw.Float32)
-    schema = df.select(by_zero=a // 0, by_two=a // 2).collect_schema()
+    schema = df.select(
+        by_zero=a // 0,  # pyrefly: ignore[division-by-zero]
+        by_two=a // 2,
+    ).collect_schema()
     assert schema["by_zero"] == schema["by_two"]

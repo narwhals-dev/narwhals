@@ -164,9 +164,16 @@ class PolarsNamespace:
         return self._expr(pl.nth(*indices), version=self._version)
 
     def cov(self, a: PolarsExpr, b: PolarsExpr, *, ddof: int) -> PolarsExpr:
-        native = pl.cov(a.native, b.native, ddof=ddof)
         n_samples = (a.native.is_not_null() & b.native.is_not_null()).sum()
-        result = pl.when(n_samples > pl.lit(ddof)).then(native)
+        enough_samples = n_samples > pl.lit(ddof)
+        if (1, 11) <= self._backend_version < (1, 18):
+            # `pl.cov` inside an elementwise expression is not broadcast, so null out
+            # its inputs instead: https://github.com/pola-rs/polars/pull/20241
+            a_native = pl.when(enough_samples).then(a.native)
+            b_native = pl.when(enough_samples).then(b.native)
+            result = pl.cov(a_native, b_native, ddof=ddof)
+        else:
+            result = pl.when(enough_samples).then(pl.cov(a.native, b.native, ddof=ddof))
         return self._expr(result, self._version)
 
     def all_horizontal(self, *exprs: PolarsExpr, ignore_nulls: bool) -> PolarsExpr:
@@ -194,12 +201,16 @@ class PolarsNamespace:
         return self._lazyframe.from_native(result, context=self)
 
     def lit(self, value: Any, dtype: IntoDType | None) -> PolarsExpr:
-        if dtype is not None:
-            return self._expr(
-                pl.lit(value, dtype=narwhals_to_native_dtype(dtype, self._version)),
-                version=self._version,
-            )
-        return self._expr(pl.lit(value), version=self._version)
+        native_dtype = (
+            narwhals_to_native_dtype(dtype, self._version) if dtype is not None else None
+        )
+        if isinstance(value, dict) and self._backend_version < (1, 10):
+            # Older Polars can't make a struct literal from a `dict`.
+            series = pl.Series([value], dtype=native_dtype)
+            native = pl.lit(series).first().alias("literal")
+        else:
+            native = pl.lit(value, dtype=native_dtype)
+        return self._expr(native, version=self._version)
 
     def struct(self, *exprs: PolarsExpr) -> PolarsExpr:
         pl_exprs: list[pl.Expr] = [expr._native_expr for expr in exprs]
@@ -253,7 +264,11 @@ class PolarsSelectorNamespace:
 
     def by_dtype(self, dtypes: Iterable[IntoDType]) -> PolarsExpr:
         native_dtypes = [self._to_native_dtype(dtype) for dtype in dtypes]
-        return PolarsExpr(pl.selectors.by_dtype(native_dtypes), version=self._version)
+        selector = pl.selectors.by_dtype(native_dtypes)
+        if BACKEND_VERSION < (1, 19) and any(d is pl.Datetime for d in native_dtypes):
+            # Older Polars only matches time-zone-naive columns for the bare class.
+            selector |= pl.selectors.datetime(time_zone=["*", None])
+        return PolarsExpr(selector, version=self._version)
 
     def _to_native_dtype(self, dtype: IntoDType) -> pl.DataType | type[pl.DataType]:
         # `Enum` can only be turned into a concrete `pl.Enum` instance when its

@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 from narwhals.exceptions import ComputeError, InvalidOperationError
@@ -19,6 +20,7 @@ from tests.conftest import (
     pandas_constructor,
 )
 from tests.utils import (
+    NOT_INSTALLED,
     PANDAS_VERSION,
     PYARROW_VERSION,
     Constructor,
@@ -120,7 +122,7 @@ def test_is_close_series_with_series(
     df = nw.from_native(constructor_eager(data), eager_only=True)
     x, y = df["x"], df["y"]
     nulls = nw.new_series(
-        "nulls", [None] * len(x), nw.Float64(), backend=df.implementation
+        "nulls", [None] * len(x), nw.Float64(), backend=nw.get_native_namespace(df)
     )
     x = x.zip_with(x != NAN_PLACEHOLDER, x**0.5).zip_with(x != NULL_PLACEHOLDER, nulls)
     y = y.zip_with(y != NAN_PLACEHOLDER, y**0.5).zip_with(y != NULL_PLACEHOLDER, nulls)
@@ -128,7 +130,7 @@ def test_is_close_series_with_series(
 
     if constructor_eager in NON_NULLABLE_CONSTRUCTORS:
         expected = [v if v is not None else nans_equal for v in expected]
-    elif "pandas" in str(constructor_eager) and PANDAS_VERSION >= (3,):
+    elif "pandas" in str(constructor_eager) and PANDAS_VERSION >= PkgVersion("3"):
         expected = [
             v if data["y"][i] not in {NULL_PLACEHOLDER, NAN_PLACEHOLDER} else None
             for i, v in enumerate(expected)
@@ -149,14 +151,14 @@ def test_is_close_series_with_scalar(
     df = nw.from_native(constructor_eager(data), eager_only=True)
     y = df["y"]
     nulls = nw.new_series(
-        "nulls", [None] * len(y), nw.Float64(), backend=df.implementation
+        "nulls", [None] * len(y), nw.Float64(), backend=nw.get_native_namespace(df)
     )
     y = y.zip_with(y != NAN_PLACEHOLDER, y**0.5).zip_with(y != NULL_PLACEHOLDER, nulls)
     result = y.is_close(other, abs_tol=abs_tol, rel_tol=rel_tol, nans_equal=nans_equal)
 
     if constructor_eager in NON_NULLABLE_CONSTRUCTORS:
         expected = [v if v is not None else False for v in expected]
-    elif "pandas" in str(constructor_eager) and PANDAS_VERSION >= (3,):
+    elif "pandas" in str(constructor_eager) and PANDAS_VERSION >= PkgVersion("3"):
         expected = [
             v if data["y"][i] not in {NULL_PLACEHOLDER, NAN_PLACEHOLDER} else None
             for i, v in enumerate(expected)
@@ -167,7 +169,6 @@ def test_is_close_series_with_scalar(
 # Expr
 @cases_columnar
 def test_is_close_expr_with_expr(
-    request: pytest.FixtureRequest,
     constructor: Constructor,
     abs_tol: float,
     rel_tol: float,
@@ -175,13 +176,6 @@ def test_is_close_expr_with_expr(
     nans_equal: bool,
     expected: list[Any],
 ) -> None:
-    if "sqlframe" in str(constructor):
-        # TODO(FBruzzesi): Figure out a MRE and report upstream
-        reason = (
-            "duckdb.duckdb.ParserException: Parser Error: syntax error at or near '='"
-        )
-        request.applymarker(pytest.mark.xfail(reason=reason))
-
     x, y = nw.col("x"), nw.col("y")
     result = (
         nw.from_native(constructor(data))
@@ -201,7 +195,7 @@ def test_is_close_expr_with_expr(
     )
     if constructor in NON_NULLABLE_CONSTRUCTORS:
         expected = [v if v is not None else nans_equal for v in expected]
-    elif "pandas" in str(constructor) and PANDAS_VERSION >= (3,):
+    elif "pandas" in str(constructor) and PANDAS_VERSION >= PkgVersion("3"):
         expected = [
             v if data["y"][i] not in {NULL_PLACEHOLDER, NAN_PLACEHOLDER} else None
             for i, v in enumerate(expected)
@@ -211,7 +205,6 @@ def test_is_close_expr_with_expr(
 
 @cases_scalar
 def test_is_close_expr_with_scalar(
-    request: pytest.FixtureRequest,
     constructor: Constructor,
     other: NumericLiteral,
     abs_tol: float,
@@ -220,13 +213,6 @@ def test_is_close_expr_with_scalar(
     nans_equal: bool,
     expected: list[Any],
 ) -> None:
-    if "sqlframe" in str(constructor):
-        # TODO(FBruzzesi): Figure out a MRE and report upstream
-        reason = (
-            "duckdb.duckdb.ParserException: Parser Error: syntax error at or near '='"
-        )
-        request.applymarker(pytest.mark.xfail(reason=reason))
-
     y = nw.col("y")
     result = (
         nw.from_native(constructor(data))
@@ -242,7 +228,7 @@ def test_is_close_expr_with_scalar(
     )
     if constructor in NON_NULLABLE_CONSTRUCTORS:
         expected = [v if v is not None else False for v in expected]
-    elif "pandas" in str(constructor) and PANDAS_VERSION >= (3,):
+    elif "pandas" in str(constructor) and PANDAS_VERSION >= PkgVersion("3"):
         expected = [
             v if data["y"][i] not in {NULL_PLACEHOLDER, NAN_PLACEHOLDER} else None
             for i, v in enumerate(expected)
@@ -266,7 +252,7 @@ def test_issue_3474_series_decimal(constructor_eager: ConstructorEager) -> None:
     frame = nw.from_native(constructor_eager({"a": [0, 1, 2]}))
 
     if frame.implementation.is_pandas_like() and (
-        PYARROW_VERSION == (0, 0, 0) or PANDAS_VERSION < (2, 2)
+        PYARROW_VERSION == NOT_INSTALLED or PANDAS_VERSION < PkgVersion("2.2")
     ):
         pytest.skip(reason="pyarrow is required to convert to decimal dtype")
 
@@ -277,18 +263,14 @@ def test_issue_3474_series_decimal(constructor_eager: ConstructorEager) -> None:
 def test_issue_3474_expr_decimal(
     constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:
-    if any(x in str(constructor) for x in ("dask", "sqlframe")):
-        # TODO(FBruzzesi): Figure out a MRE and report upstream
-        reason = (
-            "SQLFrame: duckdb.duckdb.ParserException: Parser Error: syntax error at or near '='\n"
-            "Dask: Converting to Decimal dtype is not supported."
-        )
+    if "dask" in str(constructor):
+        reason = "Converting to Decimal dtype is not supported."
         request.applymarker(pytest.mark.xfail(reason=reason))
 
     frame = nw.from_native(constructor({"a": [0, 1, 2]}))
 
     if frame.implementation.is_pandas_like() and (
-        PYARROW_VERSION == (0, 0, 0) or PANDAS_VERSION < (2, 2)
+        PYARROW_VERSION == NOT_INSTALLED or PANDAS_VERSION < PkgVersion("2.2")
     ):
         pytest.skip(reason="pyarrow is required to convert to decimal dtype")
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, TypeVar
 
 import pytest
+from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 from narwhals.exceptions import MultiOutputExpressionError
@@ -84,7 +85,7 @@ def test_validate_laziness() -> None:
 
 
 @pytest.mark.slow
-@pytest.mark.skipif(NUMPY_VERSION < (1, 26, 4), reason="too old")
+@pytest.mark.skipif(NUMPY_VERSION < PkgVersion("1.26.4"), reason="too old")
 def test_memmap() -> None:
     pytest.importorskip("sklearn")
     pytest.importorskip("pandas")

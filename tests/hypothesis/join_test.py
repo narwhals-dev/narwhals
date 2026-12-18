@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from hypothesis import assume, given, strategies as st
+from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 from tests.utils import PANDAS_VERSION, assert_equal_data
@@ -36,7 +37,7 @@ if TYPE_CHECKING:
     st.lists(st.floats(), min_size=3, max_size=3),
     st.lists(st.sampled_from(["a", "b", "c"]), min_size=1, max_size=3, unique=True),
 )
-@pytest.mark.skipif(PANDAS_VERSION < (2, 0, 0), reason="requires pyarrow")
+@pytest.mark.skipif(PANDAS_VERSION < PkgVersion("2"), reason="requires pyarrow")
 @pytest.mark.slow
 def test_join(  # pragma: no cover
     integers: st.SearchStrategy[list[int]],
@@ -88,7 +89,7 @@ def test_join(  # pragma: no cover
         max_size=3,
     ),
 )
-@pytest.mark.skipif(PANDAS_VERSION < (2, 0, 0), reason="requires pyarrow")
+@pytest.mark.skipif(PANDAS_VERSION < PkgVersion("2"), reason="requires pyarrow")
 @pytest.mark.slow
 def test_cross_join(  # pragma: no cover
     integers: st.SearchStrategy[list[int]], other_integers: st.SearchStrategy[list[int]]

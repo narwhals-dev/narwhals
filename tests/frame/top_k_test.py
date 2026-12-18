@@ -4,6 +4,7 @@ import re
 from typing import Any
 
 import pytest
+from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 from tests.utils import (
@@ -15,7 +16,7 @@ from tests.utils import (
 
 
 def test_top_k(constructor: Constructor) -> None:
-    if "duckdb" in str(constructor) and DUCKDB_VERSION < (1, 3):
+    if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
         pytest.skip()
     data = {"a": ["a", "f", "a", "d", "b", "c"], "b c": [None, None, 2, 3, 6, 1]}
     df = nw.from_native(constructor(data))
@@ -29,7 +30,7 @@ def test_top_k(constructor: Constructor) -> None:
 
 
 def test_top_k_by_multiple(constructor: Constructor) -> None:
-    if "duckdb" in str(constructor) and DUCKDB_VERSION < (1, 3):
+    if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
         pytest.skip()
     data = {
         "a": ["a", "f", "a", "d", "b", "c"],
@@ -90,3 +91,16 @@ def test_top_k_categorical(constructor: Constructor) -> None:
     assert_equal_data(result, {"c": ["dog", "cat"], "n": [1, 2]})
     result = df.top_k(2, by="c", reverse=True).sort("n")
     assert_equal_data(result, {"c": ["cat", "bird"], "n": [2, 3]})
+
+
+def test_top_k_duckdb_own_connection() -> None:
+    pytest.importorskip("duckdb")
+    if DUCKDB_VERSION < PkgVersion("1.3"):
+        pytest.skip()
+    import duckdb
+
+    con = duckdb.connect()
+    lf = nw.from_native(
+        con.sql("select * from (values (1, 'x'), (3, 'y'), (2, 'z')) v(a, b)")
+    )
+    assert_equal_data(lf.top_k(2, by="a").sort("a"), {"a": [2, 3], "b": ["z", "y"]})

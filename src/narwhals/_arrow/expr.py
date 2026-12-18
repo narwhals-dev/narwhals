@@ -17,13 +17,25 @@ from narwhals.functions import col as nw_col
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-
-    from typing_extensions import Self
+    from typing import Self
 
     from narwhals._arrow.dataframe import ArrowDataFrame
     from narwhals._arrow.namespace import ArrowNamespace
     from narwhals._compliant.typing import AliasNames, EvalNames, EvalSeries
     from narwhals._utils import Version, _LimitedContext
+
+
+def _join_keeping_row_order(
+    left: ArrowDataFrame, right: ArrowDataFrame, on: list[str]
+) -> ArrowDataFrame:
+    # `pa.Table.join` doesn't preserve the left table's row order: in practice it
+    # reorders tables of more than a few tens of thousands of rows.
+    index = generate_temporary_column_name(8, [*left.columns, *right.columns])
+    return (
+        left.with_row_index(index, order_by=None)
+        .join(right, how="left", left_on=on, right_on=on, suffix="_right")
+        .sort(index, descending=False, nulls_last=False)
+    )
 
 
 class ArrowExpr(EagerExpr["ArrowDataFrame", ArrowSeries]):
@@ -114,7 +126,7 @@ class ArrowExpr(EagerExpr["ArrowDataFrame", ArrowSeries]):
                 # We need to broadcast the results to the original size, since
                 # `over` is a length-preserving operation.
                 size = len(df)
-                return [s._with_native(pa.repeat(s.item(), size)) for s in results]
+                return [s._with_native(pa.repeat(s.native[0], size)) for s in results]
 
             # TODO(marco): is there a way to do this efficiently without
             # doing 2 sorts? Here we're sorting the dataframe and then
@@ -166,9 +178,6 @@ class ArrowExpr(EagerExpr["ArrowDataFrame", ArrowSeries]):
             else:
                 _, aliases = evaluate_output_names_and_aliases(self, df, [])
                 leaf_ce = self
-            if order_by:
-                df = df.sort(*order_by, descending=False, nulls_last=False)
-
             if overlap := set(aliases).intersection(partition_by):
                 # E.g. `df.select(nw.all().sum().over('a'))`. This is well-defined,
                 # we just don't support it yet.
@@ -181,14 +190,13 @@ class ArrowExpr(EagerExpr["ArrowDataFrame", ArrowSeries]):
             partition_tbl = df.simple_select(*partition_by)
             has_nulls = [ca.null_count > 0 for ca in partition_tbl.native.columns]
             if not any(has_nulls):
-                tmp = df.group_by(partition_by, drop_null_keys=False).agg(leaf_ce)
-                tmp = partition_tbl.join(
-                    tmp,
-                    how="left",
-                    left_on=partition_by,
-                    right_on=partition_by,
-                    suffix="_right",
+                grouped_df = (
+                    df.sort(*order_by, descending=False, nulls_last=False)
+                    if order_by
+                    else df
                 )
+                tmp = grouped_df.group_by(partition_by, drop_null_keys=False).agg(leaf_ce)
+                tmp = _join_keeping_row_order(partition_tbl, tmp, list(partition_by))
                 return [tmp.get_column(alias) for alias in aliases]
 
             tbl_native, current_cols = df.native, df.columns
@@ -219,13 +227,16 @@ class ArrowExpr(EagerExpr["ArrowDataFrame", ArrowSeries]):
                     encoded_cols.append(plx._expr._from_series(indices))
 
             tbl_encoded = df.with_columns(*encoded_cols)
-            windowed = tbl_encoded.group_by(group_keys, drop_null_keys=False).agg(leaf_ce)
-            ret = tbl_encoded.simple_select(*group_keys).join(
-                windowed,
-                left_on=group_keys,
-                right_on=group_keys,
-                how="inner",
-                suffix="_right",
+            grouped_encoded = (
+                tbl_encoded.sort(*order_by, descending=False, nulls_last=False)
+                if order_by
+                else tbl_encoded
+            )
+            windowed = grouped_encoded.group_by(group_keys, drop_null_keys=False).agg(
+                leaf_ce
+            )
+            ret = _join_keeping_row_order(
+                tbl_encoded.simple_select(*group_keys), windowed, group_keys
             )
             return [ret.get_column(alias) for alias in aliases]
 
