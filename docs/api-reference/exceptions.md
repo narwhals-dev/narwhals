@@ -11,6 +11,8 @@
         - InvalidOperationError
         - MultiOutputExpressionError
         - NarwhalsUnstableWarning
+        - OutOfBoundsError
+        - PluginError
         - ShapeError
         - UnsupportedDTypeError
       show_source: false

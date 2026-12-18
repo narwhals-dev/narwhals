@@ -3,7 +3,8 @@ from __future__ import annotations
 import pytest
 from packaging.version import Version as PkgVersion
 
-pytest.importorskip("pandas", minversion="1.5.0")
+# `pd.api.interchange.from_dataframe` raises on non-pandas columns before pandas 1.5.3.
+pytest.importorskip("pandas", minversion="1.5.3")
 import pandas as pd
 
 import narwhals.stable.v1 as nw_v1
@@ -22,9 +23,6 @@ def test_interchange_to_pandas() -> None:
 def test_interchange_ibis_to_pandas(
     tmpdir: pytest.TempdirFactory, request: pytest.FixtureRequest
 ) -> None:  # pragma: no cover
-    if PANDAS_VERSION < PkgVersion("1.5"):
-        pytest.skip()
-
     pytest.importorskip("ibis")
     import ibis
 
@@ -52,7 +50,8 @@ def test_interchange_duckdb_to_pandas(request: pytest.FixtureRequest) -> None:
         request.applymarker(pytest.mark.xfail)
 
     df_raw = pd.DataFrame(data)
-    rel = duckdb.sql("select * from df_raw")
+    con = duckdb.connect()
+    rel = con.sql("select * from df_raw")
     df = nw_v1.from_native(rel, eager_or_interchange_only=True)
 
     assert df.to_pandas().equals(df_raw)

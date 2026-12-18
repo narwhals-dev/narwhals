@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
@@ -11,6 +11,7 @@ from packaging.version import Version as PkgVersion
 import narwhals as nw
 from narwhals.exceptions import InvalidOperationError
 from tests.utils import (
+    DUCKDB_VERSION,
     PANDAS_VERSION,
     POLARS_VERSION,
     assert_equal_data,
@@ -115,7 +116,7 @@ def test_contains_numeric_coercion_expr(
         pytest.param(
             {"a": [[datetime(2020, 1, 1, 1, 2, 3)], [], None]},
             nw.Datetime("us"),
-            datetime(2020, 1, 1, 1, 2, 3, tzinfo=timezone.utc),
+            datetime(2020, 1, 1, 1, 2, 3, tzinfo=UTC),
             id="datetime_time_zone",
         ),
     ],
@@ -258,8 +259,8 @@ def test_contains_inner_dtypes_expr(
     ):
         pytest.skip(reason="Polars<1.28 doesn't support decimals, nor match NaN")
     if is_nan:
-        if "duckdb" in str(constructor):
-            reason = "DuckDB turns a NaN literal into NULL."
+        if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("2"):
+            reason = "DuckDB<2 turns a NaN literal into NULL."
             request.applymarker(pytest.mark.xfail(reason=reason))
         if PANDAS_VERSION < PkgVersion("3") and any(
             backend in str(constructor) for backend in ("pandas", "modin", "dask")

@@ -89,7 +89,7 @@ def test_from_numpy_not2d(constructor_eager: ConstructorEager) -> None:
     df = nw.from_native(constructor_eager(data))
     backend = nw.get_native_namespace(df)
     with pytest.raises(ValueError, match="`from_numpy` only accepts 2D numpy arrays"):
-        nw.from_numpy(np.array([0]), backend=backend)  # pyright: ignore[reportArgumentType]
+        nw.from_numpy(np.array([0]), backend=backend)
 
 
 @pytest.mark.parametrize("schema", [None, ["x", "y", "z"]])

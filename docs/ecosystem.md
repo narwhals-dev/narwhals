@@ -1,47 +1,39 @@
+---
+render_macros: true
+---
+
+{% from "cards.html" import project_grid %}
+
 # Ecosystem
+
+The Narwhals ecosystem consists of tools that rely on us and the tabular data packages we support, either directly or through
+the [plugins system](extending.md).
 
 ## Used by
 
-The following is a non-exhaustive list of libraries and tools that choose to use Narwhals
+The following is a non-exhaustive list of {{ projects.downstream | length }} libraries and tools that choose to use Narwhals
 for their dataframe interoperability needs:
 
-* [altair](https://github.com/vega/altair/)
-* [bokeh](https://github.com/bokeh/bokeh)
-* [darts](https://github.com/unit8co/darts)
-* [fairlearn](https://github.com/fairlearn/fairlearn)
-* [formulaic](https://github.com/matthewwardrop/formulaic)
-* [gt-extras](https://github.com/posit-dev/gt-extras)
-* [hierarchicalforecast](https://github.com/Nixtla/hierarchicalforecast)
-* [lightgbm](https://github.com/lightgbm-org/LightGBM)
-* [marimo](https://github.com/marimo-team/marimo)
-* [metalearners](https://github.com/Quantco/metalearners)
-* [mosaic](https://github.com/uwdata/mosaic)
-* [pandera](https://github.com/pandera-dev/pandera)
-* [panel-graphic-walker](https://github.com/panel-extensions/panel-graphic-walker)
-* [plotly](https://github.com/plotly/plotly.py)
-* [pointblank](https://github.com/posit-dev/pointblank)
-* [pymarginaleffects](https://github.com/vincentarelbundock/pymarginaleffects)
-* [pyreadr](https://github.com/ofajardo/pyreadr)
-* [pyreadstat](https://github.com/Roche/pyreadstat)
-* [py-shiny](https://github.com/posit-dev/py-shiny)
-* [pysummaries](https://github.com/Genentech/pysummaries)
-* [rio](https://github.com/rio-labs/rio)
-* [scikit-learn](https://github.com/scikit-learn/scikit-learn)
-* [scikit-lego](https://github.com/koaning/scikit-lego)
-* [scikit-playtime](https://github.com/koaning/scikit-playtime)
-* [tabmat](https://github.com/Quantco/tabmat)
-* [tea-tasting](https://github.com/e10v/tea-tasting)
-* [timebasedcv](https://github.com/FBruzzesi/timebasedcv)
-* [tubular](https://github.com/lvgig/tubular)
-* [Validoopsie](https://github.com/akmalsoliev/Validoopsie)
-* [vegafusion](https://github.com/vega/vegafusion)
-* [wimsey](https://github.com/benrutter/wimsey)
+{{ project_grid(projects.downstream) }}
 
 If your project is missing from the list, feel free to open a PR to add it.
 
 If you would like to chat with us, or if you need any support, please [join our Discord server](https://discord.gg/V3PqtB4VA4).
 
-## Related projects
+## Builtins: Directly Supported Tabular Data Packages
+
+Narwhals directly provides support for {{ projects.upstream | length }} tabular data packages.
+
+{{ project_grid(projects.upstream) }}
+
+## Plugins: Externally Supported Tabular Data Packages
+
+Narwhals additionally provides support for {{ projects.plugin | length }} tabular data packages through plugins.
+See [Extensions and Plugins](extending.md) for how to write your own plugin and bring Narwhals to another tabular data package.
+
+{{ project_grid(projects.plugin) }}
+
+## Other Related projects
 
 ### Array API
 
@@ -54,9 +46,31 @@ and other C modules, encapsulating the pointer with a name and optional destruct
 manage resources and ensure safe access,
 see [here](https://arrow.apache.org/docs/format/CDataInterface/PyCapsuleInterface.html) for details.
 
-Narwhals supports exporting a DataFrame via the Arrow PyCapsule Interface. See
+Narwhals supports exporting a DataFrame or a Series via the Arrow PyCapsule Interface,
+and importing them with `DataFrame.from_arrow` and `Series.from_arrow`. See
 [Universal dataframe support with the Arrow PyCapsule Interface + Narwhals](https://labs.quansight.org/blog/narwhals-pycapsule)
 for how you can use them together.
+
+#### chDB
+
+In [chDB](https://github.com/chdb-io/chdb) 4.3.0 and later, `DataStore` implements the Arrow
+PyCapsule Interface, so you can pass a lazy query directly to `DataFrame.from_arrow`.
+This example requires PyArrow 14.0.0 or later.
+
+```python
+from chdb.datastore import DataStore
+
+import narwhals as nw
+
+numbers = DataStore.from_numbers(3).sort_values("number", ascending=False)
+df = nw.DataFrame.from_arrow(numbers, backend="pyarrow")
+```
+
+Calling `from_arrow` runs the sort in chDB and materialises the result as a PyArrow table.
+Subsequent operations on `df` run in PyArrow.
+
+If you already have a SQL query, `chdb.query(sql, "Arrow")` executes it immediately.
+You can pass its result to `DataFrame.from_arrow` too.
 
 ### Ibis
 

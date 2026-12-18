@@ -78,6 +78,10 @@ class InvalidOperationError(NarwhalsError):
     """Exception raised during invalid operations."""
 
 
+class OutOfBoundsError(IndexError, NarwhalsError):
+    """Exception raised when an index is out of bounds."""
+
+
 class InvalidIntoExprError(TypeError, NarwhalsError):
     """Exception raised when object can't be converted to expression."""
 
@@ -101,6 +105,14 @@ class InvalidIntoExprError(TypeError, NarwhalsError):
             "  column with literal value `0`."
         )
         return InvalidIntoExprError(message)
+
+
+class PluginError(NarwhalsError):
+    """Exception raised when a plugin backend does not support the requested operation.
+
+    This includes missing extension hooks (e.g. `read_csv`, `__narwhals_namespace__`)
+    and lazy-only plugins used with eager-only functions.
+    """
 
 
 class UnsupportedDTypeError(NarwhalsError):

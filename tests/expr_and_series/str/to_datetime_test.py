@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from contextlib import AbstractContextManager, nullcontext as does_not_raise
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal
 
 import pytest
@@ -159,8 +159,8 @@ def test_to_datetime_infer_fmt_from_date(
     data = {"z": ["2020-01-01", "2020-01-02", None]}
     if "pyspark" in str(constructor):
         expected = [
-            datetime(2020, 1, 1, tzinfo=timezone.utc),
-            datetime(2020, 1, 2, tzinfo=timezone.utc),
+            datetime(2020, 1, 1, tzinfo=UTC),
+            datetime(2020, 1, 2, tzinfo=UTC),
             None,
         ]
     else:
@@ -250,7 +250,7 @@ def test_to_datetime_tz_aware(
         assert isinstance(result_schema["b"], nw.Datetime)
         expected = {
             "a": ["2020-01-01T01:02:03+0100"],
-            "b": [datetime(2020, 1, 1, 0, 2, 3, tzinfo=timezone.utc)],
+            "b": [datetime(2020, 1, 1, 0, 2, 3, tzinfo=UTC)],
         }
         assert_equal_data(result, expected)
 

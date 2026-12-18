@@ -74,7 +74,7 @@ def test_floor_dtype_pandas_nullable() -> None:
 
 
 @pytest.mark.skipif(
-    PANDAS_VERSION < PkgVersion("2.1"), reason="nullable types require pandas2+"
+    PANDAS_VERSION < PkgVersion("2"), reason="nullable types require pandas2+"
 )
 def test_floor_dtype_pandas_pyarrow() -> None:
     pytest.importorskip("pandas")
@@ -113,7 +113,7 @@ def test_ceil_dtype_pandas_nullable() -> None:
 
 
 @pytest.mark.skipif(
-    PANDAS_VERSION < PkgVersion("2.1"), reason="nullable types require pandas2+"
+    PANDAS_VERSION < PkgVersion("2"), reason="nullable types require pandas2+"
 )
 def test_ceil_dtype_pandas_pyarrow() -> None:
     pytest.importorskip("pandas")

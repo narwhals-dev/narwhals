@@ -16,6 +16,7 @@ from tests.utils import (
     ID_PANDAS_LIKE,
     PANDAS_VERSION,
     any_integer_like_floats,
+    duckdb_relation,
     pyspark_session,
     sqlframe_session,
 )
@@ -182,15 +183,7 @@ def polars_lazy_constructor(obj: Data) -> pl.LazyFrame:
 
 
 def duckdb_lazy_constructor(obj: dict[str, Any]) -> NativeDuckDB:
-    pytest.importorskip("duckdb")
-    pytest.importorskip("pyarrow")
-    import duckdb
-    import pyarrow as pa
-
-    duckdb.sql("""set timezone = 'UTC'""")
-
-    _df = pa.table(obj)
-    return duckdb.sql("select * from _df")
+    return duckdb_relation(obj)
 
 
 def _dask_constructor(obj: Data, npartitions: int) -> NativeDask:  # pragma: no cover
@@ -332,7 +325,7 @@ def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
 
     for constructor in selected_constructors:
         if (
-            constructor in {"pandas[nullable]", "pandas[pyarrow]"}
+            constructor in {"pandas[nullable]", "pandas[pyarrow]", "modin[pyarrow]"}
             and MIN_PANDAS_NULLABLE_VERSION > PANDAS_VERSION
         ):
             continue  # pragma: no cover
