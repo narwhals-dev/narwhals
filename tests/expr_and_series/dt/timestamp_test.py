@@ -242,6 +242,7 @@ def test_timestamp_hypothesis(
 ) -> None:
     pytest.importorskip("pandas")
     pytest.importorskip("pyarrow")
+    pytest.importorskip("polars")
     import pandas as pd
     import polars as pl
     import pyarrow as pa
