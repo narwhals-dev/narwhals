@@ -29,6 +29,7 @@ from narwhals._pandas_like.utils import (
     select_columns_by_name,
     set_index,
     to_chunked_array,
+    xor_compat,
 )
 from narwhals._typing_compat import assert_never
 from narwhals._utils import (
@@ -547,10 +548,10 @@ class PandasLikeSeries(EagerSeries[Any]):
         return self._with_binary_right(operator.or_, other)
 
     def __xor__(self, other: Any) -> Self:
-        return self._with_binary(operator.xor, other)
+        return self._with_binary(xor_compat, other)
 
     def __rxor__(self, other: Any) -> Self:
-        return self._with_binary_right(operator.xor, other)
+        return self._with_binary_right(xor_compat, other)
 
     def __add__(self, other: Any) -> Self:
         return self._with_binary(operator.add, other)

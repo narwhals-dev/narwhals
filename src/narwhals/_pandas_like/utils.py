@@ -813,6 +813,22 @@ def floordiv_null_on_zero(
     return dividend // divisor
 
 
+def xor_compat(left: pd.Series[Any] | Any, right: pd.Series[Any] | Any) -> pd.Series[Any]:
+    if PANDAS_VERSION < (2, 1):  # pragma: no cover - pandas<2.1 only
+        import pyarrow as pa  # ignore-banned-import
+        import pyarrow.compute as pc  # ignore-banned-import
+
+        # pandas<2.1 calls `pc.xor`, which only takes booleans.
+        for operand in (left, right):
+            if (
+                _is_native_series(operand)
+                and is_dtype_pyarrow(dtype := operand.dtype)
+                and pa.types.is_integer(dtype.pyarrow_dtype)
+            ):
+                return apply_pyarrow_binary_op(pc.bit_wise_xor, left, right)
+    return left ^ right
+
+
 def binary_string_sum_fallback(  # pragma: no cover
     left: pd.Series, right: Any, pdx: Any
 ) -> pd.Series:
