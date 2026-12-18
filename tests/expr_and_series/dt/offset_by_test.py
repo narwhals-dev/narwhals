@@ -158,6 +158,7 @@ def test_offset_by(
     df = nw.from_native(constructor(data))
     result = df.select(nw.col("a").dt.offset_by(by))
     assert_equal_data(result, {"a": expected})
+    assert isinstance(result.collect_schema()["a"], nw.Datetime)
 
 
 @pytest.mark.parametrize(
@@ -187,6 +188,7 @@ def test_offset_by_tz(
     assert dtype.time_zone == time_zone
     result = df.select(nw.col("a").dt.offset_by(by))
     assert_equal_data(result, {"a": [datetime.strptime(expected, "%Y-%m-%dT%H:%M%z")]})
+    assert result.collect_schema() == df.collect_schema()
 
 
 @pytest.mark.parametrize(
