@@ -396,17 +396,17 @@ Use `constructor_with_ns` from [tests/utils.py](tests/utils.py) to build timesta
 since the Unix epoch (or `None` for nulls). Name the timestamp columns explicitly; other columns are unchanged.
 
 ```python
-df = nw.from_native(
-    constructor_with_ns(
-        constructor,
-        {"a": [1577836800123456789, 1577836800123456790, None], "b": [0, 1, 2]},
-        columns=("a",),
-    )
-)
+def test_nanosecond_values(constructor):
+    data = {"a": [1577836800123456789, None], "b": [0, 1]}
+    df = nw.from_native(constructor_with_ns(constructor, data, columns=("a",)))
+    assert df.collect_schema()["a"] == nw.Datetime("ns")
+    result = maybe_collect(df)
+    assert result["a"].drop_nulls().cast(nw.Int64).to_list() == [1577836800123456789]
 ```
 
-The helper skips constructors that cannot preserve nanoseconds. Check the `nw.Datetime("ns")` dtype and compare
-integer ticks rather than Python datetimes, which only show microseconds.
+The helper skips constructors that cannot preserve nanoseconds. Compare integer ticks rather than Python
+datetimes, which only show microseconds. Drop nulls before casting: NumPy-backed pandas casts a null
+`datetime64[ns]` to the minimum `Int64` value.
 
 #### Hypothesis tests
 

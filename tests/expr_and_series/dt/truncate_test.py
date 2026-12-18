@@ -7,7 +7,6 @@ import pytest
 from packaging.version import Version as PkgVersion
 
 import narwhals as nw
-from tests.conftest import polars_eager_constructor
 from tests.utils import (
     POLARS_VERSION,
     Constructor,
@@ -15,6 +14,7 @@ from tests.utils import (
     assert_equal_data,
     constructor_with_ns,
     constructor_with_tz,
+    maybe_collect,
 )
 
 data = {
@@ -151,13 +151,23 @@ def test_truncate_multiples(
         ("7ns", [1614602096049012000, 1577930654715122995]),
     ],
 )
-def test_truncate_polars_ns(every: str, expected: list[int]) -> None:
+def test_truncate_ns(
+    request: pytest.FixtureRequest,
+    constructor: Constructor,
+    every: str,
+    expected: list[int],
+) -> None:
+    if any(x in str(constructor) for x in ("duckdb", "ibis")):
+        reason = "DuckDB and Ibis cannot truncate to nanoseconds"
+        request.applymarker(pytest.mark.xfail(reason=reason))
+    if "cudf" in str(constructor) and every == "7ns":
+        request.applymarker(
+            pytest.mark.xfail(reason="https://github.com/rapidsai/cudf/issues/18654")
+        )
+
     data_ns = {"a": [1614602096049012000, 1577930654715123000]}
-    df = nw.from_native(
-        constructor_with_ns(polars_eager_constructor, data_ns, columns=("a",)),
-        eager_only=True,
-    )
-    result = df.select(nw.col("a").dt.truncate(every))
+    df = nw.from_native(constructor_with_ns(constructor, data_ns, columns=("a",)))
+    result = maybe_collect(df.select(nw.col("a").dt.truncate(every)))
     assert result.schema["a"] == nw.Datetime("ns")
     assert result["a"].cast(nw.Int64).to_list() == expected
 

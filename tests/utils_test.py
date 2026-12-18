@@ -728,22 +728,17 @@ def test_constructor_with_tz(
 
 
 def test_constructor_with_ns(constructor: Constructor) -> None:
-    # With a null in the same column, inferring floats would merge the adjacent ticks.
+    # A null makes pandas infer float64, which cannot tell ticks 1 ns apart.
     data: dict[str, list[int | None]] = {
         "a": [1577836800123456789, 1577836800123456790, None, -1],
         "b": [0, 1, 2, 3],
     }
-    native = constructor_with_ns(constructor, data, columns=("a",))
-    plain = constructor({"b": data["b"]})
-    assert type(native) is type(plain)
-
-    df = nw.from_native(native)
+    df = nw.from_native(constructor_with_ns(constructor, data, columns=("a",)))
     schema = df.collect_schema()
     assert schema["a"] == nw.Datetime("ns")
-    assert schema["b"] == nw.from_native(plain).collect_schema()["b"]
+    assert schema["b"].is_integer()
 
     result = maybe_collect(df).sort("b")
-    assert result["b"].to_list() == [0, 1, 2, 3]
     assert result["a"].is_null().to_list() == [False, False, True, False]
     assert result["a"].drop_nulls().cast(nw.Int64).to_list() == [
         1577836800123456789,

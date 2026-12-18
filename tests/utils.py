@@ -374,10 +374,10 @@ def constructor_with_ns(
     *,
     columns: Sequence[str],
 ) -> NativeFrameT:
-    """Build unzoned nanosecond timestamps from integer epoch ticks and nulls.
+    """Build `data` with `constructor`, with `columns` as `Datetime("ns")`.
 
-    Only the named columns are converted. Constructors that cannot preserve
-    nanoseconds are skipped rather than given rounded input.
+    Values in `columns` are integer nanoseconds since the Unix epoch, or `None`.
+    Constructors that cannot preserve nanoseconds are skipped.
     """
     constructor_id = str(constructor)
     if "pyspark" in constructor_id or "sqlframe" in constructor_id:
@@ -385,22 +385,22 @@ def constructor_with_ns(
     if constructor.__module__ == "pizzlies.testing":  # pragma: no cover
         pytest.skip(reason="pizzlies uses microsecond timestamps")
 
-    typed_data: dict[str, Any] = dict(data)
+    converted: dict[str, Any] = dict(data)
+    # The Polars-only CI job has no NumPy.
     if "polars" in constructor_id:
-        pytest.importorskip("polars")
         import polars as pl
 
         for name in columns:
-            typed_data[name] = pl.Series(data[name], dtype=pl.Int64).cast(
+            converted[name] = pl.Series(data[name], dtype=pl.Int64).cast(
                 pl.Datetime("ns")
             )
     else:
         import numpy as np
 
         for name in columns:
-            typed_data[name] = np.array(data[name], dtype="datetime64[ns]")
+            converted[name] = np.array(data[name], dtype="datetime64[ns]")
 
-    return constructor(typed_data)
+    return constructor(converted)
 
 
 def maybe_collect(df: Frame) -> Frame:
