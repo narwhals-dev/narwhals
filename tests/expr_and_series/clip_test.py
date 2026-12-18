@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import pytest
+from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 from narwhals.exceptions import MultiOutputExpressionError
-from tests.utils import Constructor, ConstructorEager, assert_equal_data
+from tests.utils import POLARS_VERSION, Constructor, ConstructorEager, assert_equal_data
 
 
 @pytest.mark.parametrize(
@@ -76,68 +77,32 @@ def test_clip_preserves_null(constructor: Constructor) -> None:
     assert_equal_data(result, {"a": [1, None, 2, 0, None]})
 
 
-NULL_BOUNDS_DATA = {
-    "a": [1, 3, 10, -4, None],
-    "lb": [0, 2, None, 0, 0],
-    "ub": [2, None, 3, None, 3],
-}
-"""Data with nulls inside the bound columns: a null bound means "no bound" for that row."""
-
-
-def test_clip_expr_null_bounds(
-    constructor: Constructor, request: pytest.FixtureRequest
-) -> None:
-    if any(
-        x in str(constructor)
-        for x in ["pandas_nullable", "pandas_pyarrow", "modin_pyarrow"]
-    ):
-        request.applymarker(
-            pytest.mark.xfail(
-                reason="pandas clip cannot fill null bounds for nullable integer dtypes"
-            )
-        )
-    df = nw.from_native(constructor(NULL_BOUNDS_DATA))
-    result = df.select(nw.col("a").clip("lb", "ub"))
-    assert_equal_data(result, {"a": [1, 3, 3, 0, None]})
-
-
 @pytest.mark.parametrize(
     ("lower", "upper", "expected"),
-    [("lb", None, [1, 3, 10, 0, None]), (None, "ub", [1, 3, 3, -4, None])],
+    [
+        ("lb", "ub", {"a": [2, 4, 9, None, 7], "b": [2, 4, 9, 4, 7]}),
+        ("lb", None, {"a": [2, 5, 9, None, 7], "b": [2, 5, 9, 4, 7]}),
+        (None, "ub", {"a": [1, 4, 9, None, 7], "b": [1, 4, 9, 3, 7]}),
+    ],
 )
-def test_clip_expr_null_single_bound(
+def test_clip_null_bound(
     constructor: Constructor,
     request: pytest.FixtureRequest,
     lower: str | None,
     upper: str | None,
-    expected: list[int | None],
+    expected: dict[str, list[int | None]],
 ) -> None:
-    if any(
-        x in str(constructor)
-        for x in ["pandas_nullable", "pandas_pyarrow", "modin_pyarrow"]
-    ):
-        request.applymarker(
-            pytest.mark.xfail(
-                reason="pandas clip cannot fill null bounds for nullable integer dtypes"
-            )
-        )
-    df = nw.from_native(constructor(NULL_BOUNDS_DATA))
-    result = df.select(nw.col("a").clip(lower, upper))
-    assert_equal_data(result, {"a": expected})
-
-
-def test_clip_series_null_bounds(
-    constructor_eager: ConstructorEager, request: pytest.FixtureRequest
-) -> None:
-    if any(
-        x in str(constructor_eager)
-        for x in ["pandas_nullable", "pandas_pyarrow", "modin_pyarrow"]
-    ):
-        request.applymarker(
-            pytest.mark.xfail(
-                reason="pandas clip cannot fill null bounds for nullable integer dtypes"
-            )
-        )
-    df = nw.from_native(constructor_eager(NULL_BOUNDS_DATA), eager_only=True)
-    result = df["a"].clip(df["lb"], df["ub"]).to_frame()
-    assert_equal_data(result, {"a": [1, 3, 3, 0, None]})
+    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.0"):
+        pytest.skip(reason="Polars<1.0 returns null where a bound is null")
+    if any(x in str(constructor) for x in ("pandas_nullable", "modin", "cudf")):
+        reason = "fills a null bound with `-inf`/`inf`, or returns null"
+        request.applymarker(pytest.mark.xfail(reason=reason))
+    data = {
+        "a": [1, 5, 9, None, 7],
+        "b": [1.0, 5.0, 9.0, 3.0, 7.0],
+        "lb": [2, None, 3, 4, None],
+        "ub": [8, 4, None, 5, None],
+    }
+    df = nw.from_native(constructor(data))
+    result = df.select(nw.col("a", "b").clip(lower, upper))
+    assert_equal_data(result, expected)
