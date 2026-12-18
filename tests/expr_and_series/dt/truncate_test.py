@@ -12,7 +12,7 @@ from tests.utils import (
     Constructor,
     ConstructorEager,
     assert_equal_data,
-    skip_if_no_tz_support,
+    constructor_with_tz,
 )
 
 data = {
@@ -196,19 +196,22 @@ def test_truncate_tz_aware_local_clock_4220(
     every: str,
     expected: list[datetime | None],
 ) -> None:
-    skip_if_no_tz_support(constructor_eager)
     if "cudf" in str(constructor_eager):
         request.applymarker(pytest.mark.xfail(reason="Not implemented"))
     time_zone = "Europe/Oslo"
-    data = {"a": [datetime(2024, 7, 1), None, datetime(2024, 1, 1, 0, 30)]}
-    df = nw.from_native(constructor_eager(data)).with_columns(
-        nw.col("a").dt.replace_time_zone(time_zone)
-    )
+    tz = ZoneInfo(time_zone)
+    data = {
+        "a": [
+            datetime(2024, 7, 1, tzinfo=tz),
+            None,
+            datetime(2024, 1, 1, 0, 30, tzinfo=tz),
+        ]
+    }
+    df = nw.from_native(constructor_with_tz(constructor_eager, data, time_zone=time_zone))
     result = df.select(nw.col("a").dt.truncate(every))
     result_dtype = result.collect_schema()["a"]
     assert isinstance(result_dtype, nw.Datetime)
     assert result_dtype.time_zone == time_zone
-    tz = ZoneInfo(time_zone)
     assert_equal_data(
         result, {"a": [None if d is None else d.replace(tzinfo=tz) for d in expected]}
     )
@@ -230,7 +233,6 @@ def test_truncate_tz_aware_dst_midnight_4220(
     value: datetime,
     expected: datetime,
 ) -> None:
-    skip_if_no_tz_support(constructor_eager)
     id_ = str(constructor_eager)
     if "cudf" in id_:
         request.applymarker(pytest.mark.xfail(reason="Not implemented"))
@@ -244,9 +246,8 @@ def test_truncate_tz_aware_dst_midnight_4220(
         and POLARS_VERSION < PkgVersion("1.39")
     ):
         request.applymarker(pytest.mark.xfail(reason="raises on nonexistent time"))
-    df = nw.from_native(constructor_eager({"a": [value]})).with_columns(
-        nw.col("a").dt.replace_time_zone(time_zone)
-    )
+    data = {"a": [value.replace(tzinfo=ZoneInfo(time_zone))]}
+    df = nw.from_native(constructor_with_tz(constructor_eager, data, time_zone=time_zone))
     result = df.select(nw.col("a").dt.truncate("1mo"))
     assert_equal_data(result, {"a": [expected.replace(tzinfo=ZoneInfo(time_zone))]})
 
