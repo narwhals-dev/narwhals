@@ -346,11 +346,11 @@ We aim to use three standard patterns for handling test failures:
 
 Note: While we're not currently totally consistent with these patterns, any efforts towards our aim are appreciated and welcome.
 
-1. `requests.applymarker(pytest.mark.xfail)`: Used for features that are planned but not yet supported.
+1. `request.applymarker(pytest.mark.xfail)`: Used for features that are planned but not yet supported.
 
    ```python
    def test_future_feature(request):
-       request.applymarker(pytest.mark.xfail)
+       request.applymarker(pytest.mark.xfail(reason="Not implemented"))
        # Test implementation for planned feature
    ```
 2. `pytest.mark.skipif`: Used when there's a condition under which the test cannot run (e.g., unsupported pandas versions).
@@ -372,7 +372,7 @@ Note: While we're not currently totally consistent with these patterns, any effo
            # Code that should raise the error
    ```
 
-Document clear reasons in test comments for any skip/xfail patterns to help maintain test clarity.
+Give every skip/xfail a clear reason in its `reason` argument, not in a code comment, so it shows up in the test report.
 
 #### Time-zone-aware test data
 

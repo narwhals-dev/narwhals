@@ -123,7 +123,7 @@ Do not treat a green fast run as sufficient: the coverage gate and the lazy/SQL 
 * `pytest.mark.skipif` — conditional skips (e.g. version constraints).
 * `pytest.raises` — expected exceptions.
 
-Always document the reason in a comment. Details and examples:
+Always give the reason in the marker's `reason` argument, not in a code comment. Details and examples:
 [CONTRIBUTING.md → Test Failure Patterns](CONTRIBUTING.md#test-failure-patterns).
 
 ## Inline Comments
