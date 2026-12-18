@@ -341,15 +341,19 @@ class PolarsBaseFrame(Generic[NativePolarsFrame]):
                     if len(columns) > 1:
                         mixed = ~pl.all_horizontal(keep)
                         first, second = map(pl.col, columns[:2])
+                        # `repeat_by` panics on Polars 1.17.0, `concat_list` on an empty
+                        # frame on some older releases (e.g. 1.0.0).
+                        one = (
+                            pl.concat_list(second.list.first())
+                            if self._backend_version == (1, 17, 0)
+                            else second.list.first().repeat_by(1)
+                        )
                         frame = frame.with_columns(
                             pl.when(mixed)
                             .then(first.list.head(0))
                             .otherwise(first)
                             .alias(columns[0]),
-                            pl.when(mixed)
-                            .then(second.list.first().repeat_by(1))
-                            .otherwise(second)
-                            .alias(columns[1]),
+                            pl.when(mixed).then(one).otherwise(second).alias(columns[1]),
                         )
                 result = frame.explode(columns)
             else:
