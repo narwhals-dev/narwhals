@@ -349,7 +349,7 @@ Note: While we're not currently totally consistent with these patterns, any effo
 1. `request.applymarker(pytest.mark.xfail)`: Used for features that are planned but not yet supported.
 
    ```python
-   def test_future_feature(request):
+   def test_future_feature(request: pytest.FixtureRequest) -> None:
        request.applymarker(pytest.mark.xfail(reason="Not implemented"))
        # Test implementation for planned feature
    ```
@@ -361,13 +361,13 @@ Note: While we're not currently totally consistent with these patterns, any effo
    from tests.utils import PANDAS_VERSION
 
    @pytest.mark.skipif(PANDAS_VERSION < PkgVersion("2"), reason="requires pandas 2.0+")
-   def test_version_dependent():
+   def test_version_dependent() -> None:
        # Test implementation
    ```
 3. `pytest.raises`: Used for testing that code raises expected exceptions.
 
    ```python
-   def test_invalid_input():
+   def test_invalid_input() -> None:
        with pytest.raises(ValueError, match="expected error message"):
            # Code that should raise the error
    ```
@@ -380,7 +380,7 @@ Build it with `constructor_with_tz` from [tests/utils.py](tests/utils.py), which
 hold the requested time zone:
 
 ```python
-def test_offset_by_tz(constructor):
+def test_offset_by_tz(constructor: Constructor) -> None:
     data = {"a": [datetime(2024, 1, 1, tzinfo=UTC), None]}
     df = nw.from_native(
         constructor_with_tz(constructor, data, time_zone="Asia/Kathmandu")
@@ -396,7 +396,7 @@ Use `constructor_with_ns` from [tests/utils.py](tests/utils.py) to build timesta
 since the Unix epoch (or `None` for nulls). Name the timestamp columns explicitly; other columns are unchanged.
 
 ```python
-def test_nanosecond_values(constructor):
+def test_nanosecond_values(constructor: Constructor) -> None:
     data = {"a": [1577836800123456789, None], "b": [0, 1]}
     df = nw.from_native(constructor_with_ns(constructor, data, columns=("a",)))
     assert df.collect_schema()["a"] == nw.Datetime("ns")
