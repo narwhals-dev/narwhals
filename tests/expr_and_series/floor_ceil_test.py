@@ -4,7 +4,13 @@ import pytest
 from packaging.version import Version as PkgVersion
 
 import narwhals as nw
-from tests.utils import PANDAS_VERSION, Constructor, ConstructorEager, assert_equal_data
+from tests.utils import (
+    PANDAS_VERSION,
+    POLARS_VERSION,
+    Constructor,
+    ConstructorEager,
+    assert_equal_data,
+)
 
 
 def test_floor_expr(constructor: Constructor) -> None:
@@ -48,6 +54,22 @@ def test_ceil_series(constructor_eager: ConstructorEager) -> None:
     result_series = df["a"].ceil()
 
     assert_equal_data({"a": result_series}, expected_data)
+
+
+@pytest.mark.parametrize("method", ["floor", "ceil"])
+def test_floor_ceil_integer_series(
+    constructor_eager: ConstructorEager, method: str
+) -> None:
+    if "polars" in str(constructor_eager) and POLARS_VERSION < PkgVersion("1.0"):
+        pytest.skip(reason="integer floor/ceil needs polars 1.0")
+    # 2**62 + 1 has no exact float: integers must not go through one
+    data = {"a": [-3, 0, 2**62 + 1]}
+    df = nw.from_native(constructor_eager(data), eager_only=True)
+
+    result = getattr(df["a"], method)()
+
+    assert result.dtype == nw.Int64
+    assert_equal_data({"a": result}, data)
 
 
 def test_floor_dtype_pandas() -> None:
