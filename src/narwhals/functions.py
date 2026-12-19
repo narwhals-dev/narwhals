@@ -906,10 +906,6 @@ def exclude(*names: str | Iterable[str]) -> Expr:
 def nth(*indices: int | Sequence[int]) -> Expr:
     """Creates an expression that references one or more columns by their index(es).
 
-    Notes:
-        `nth` is not supported for Polars version<1.0.0. Please use
-        [`narwhals.col`][] instead.
-
     Arguments:
         indices: One or more indices representing the columns to retrieve.
 

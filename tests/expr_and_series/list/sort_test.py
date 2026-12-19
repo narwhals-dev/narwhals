@@ -6,7 +6,7 @@ import pytest
 from packaging.version import Version as PkgVersion
 
 import narwhals as nw
-from tests.utils import PANDAS_VERSION, POLARS_VERSION, assert_equal_data
+from tests.utils import PANDAS_VERSION, assert_equal_data
 
 if TYPE_CHECKING:
     from typing import Any
@@ -66,8 +66,6 @@ def test_sort_expr_args(
     if "ibis" in str(constructor) and descending:
         # https://github.com/ibis-project/ibis/issues/11735
         request.applymarker(pytest.mark.xfail)
-    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("0.20.5"):
-        pytest.skip()
     if any(backend in str(constructor) for backend in ("pandas", "dask")):
         if PANDAS_VERSION < PkgVersion("2.2"):
             pytest.skip()
@@ -98,8 +96,6 @@ def test_sort_series_args(
 ) -> None:
     if any(backend in str(constructor_eager) for backend in ("dask", "cudf")):
         request.applymarker(pytest.mark.xfail)
-    if "polars" in str(constructor_eager) and POLARS_VERSION < PkgVersion("0.20.5"):
-        pytest.skip()
     if "pandas" in str(constructor_eager):
         if PANDAS_VERSION < PkgVersion("2.2"):
             pytest.skip()
