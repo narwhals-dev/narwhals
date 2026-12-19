@@ -626,7 +626,13 @@ class PolarsExprNameNamespace(PolarsExprNamespace):
             # Older Polars renames the root column, undoing an earlier `alias`:
             # https://github.com/pola-rs/polars/issues/23765
             native = self.native
-            if name := native.meta.output_name(raise_if_undetermined=False):
+            # `matches` selectors are regex projections, whose output name is the regex.
+            name = (
+                None
+                if native.meta.is_regex_projection()
+                else native.meta.output_name(raise_if_undetermined=False)
+            )
+            if name:
                 return self.compliant._with_native(native.alias(function(name)))
         return self.__getattr__(method)(*args)
 
@@ -682,4 +688,11 @@ class PolarsExprMapNamespace(
 
 class PolarsExprStructNamespace(
     PolarsExprNamespace, PolarsStructNamespace[PolarsExpr, pl.Expr]
-): ...
+):
+    def field(self, name: str) -> PolarsExpr:
+        native = self.native.struct.field(name)
+        if BACKEND_VERSION < (1, 32):
+            # Older Polars reports the struct's name as the output name, which the
+            # `name.*` workaround in `PolarsExprNameNamespace._rename` would use.
+            native = native.alias(name)
+        return self.compliant._with_native(native)
