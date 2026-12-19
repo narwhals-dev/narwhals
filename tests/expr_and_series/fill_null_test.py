@@ -483,3 +483,19 @@ def test_fill_null_expr_limits(
     df = nw.from_native(constructor_eager(data))
     result = df.with_columns(nw.col("a").fill_null(strategy=strategy, limit=limit))
     assert_equal_data(result, {"a": expected})
+
+
+def test_fill_null_int_with_float_no_truncation(
+    constructor: Constructor, request: pytest.FixtureRequest
+) -> None:
+    # https://github.com/narwhals-dev/narwhals/issues/4291
+    if any(
+        x in str(constructor)
+        for x in ("pandas_nullable", "pandas_pyarrow", "modin_pyarrow", "cudf")
+    ):
+        reason = "pandas-like backends with nullable dtypes truncate or raise"
+        request.applymarker(pytest.mark.xfail(reason=reason))
+    data = {"a": [1, None, 3]}
+    df = nw.from_native(constructor(data))
+    result = df.select(nw.col("a").fill_null(2.5))
+    assert_equal_data(result, {"a": [1.0, 2.5, 3.0]})
