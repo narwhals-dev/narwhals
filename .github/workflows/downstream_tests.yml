@@ -130,7 +130,7 @@ jobs:
   scikit-lego:
     if: github.head_ref != 'bump-version'
     env:
-      UV_SYSTEM_PYTHON: 1
+      UV_PIP_SYSTEM_PYTHON: true
     strategy:
       matrix:
         python-version: ["3.11"]
@@ -206,7 +206,7 @@ jobs:
 
       - name: install-narwhals-dev
         env:
-          UV_SYSTEM_PYTHON: "1"
+          UV_PIP_SYSTEM_PYTHON: true
         run: |
           cd py-shiny
           uv pip uninstall narwhals
@@ -217,7 +217,7 @@ jobs:
           uv pip install "pytest<9.2"
       - name: show-deps
         env:
-          UV_SYSTEM_PYTHON: "1"
+          UV_PIP_SYSTEM_PYTHON: true
         run: |
           cd py-shiny
           uv pip freeze
@@ -281,7 +281,7 @@ jobs:
   tubular:
     if: github.head_ref != 'bump-version'
     env:
-      UV_SYSTEM_PYTHON: 1
+      UV_PIP_SYSTEM_PYTHON: true
     strategy:
       matrix:
         python-version: ["3.12"]
@@ -378,7 +378,7 @@ jobs:
   hierarchicalforecast:
     if: github.head_ref != 'bump-version'
     env:
-      UV_SYSTEM_PYTHON: 1
+      UV_PIP_SYSTEM_PYTHON: true
     strategy:
       matrix:
         python-version: ["3.12"]
@@ -586,7 +586,7 @@ jobs:
   darts:
     if: github.head_ref != 'bump-version'
     env:
-      UV_SYSTEM_PYTHON: 1
+      UV_PIP_SYSTEM_PYTHON: true
     strategy:
       matrix:
         python-version: ["3.12"]
@@ -682,7 +682,7 @@ jobs:
   fairlearn:
     if: github.head_ref != 'bump-version' && !inputs.skip-fairlearn
     env:
-      UV_SYSTEM_PYTHON: 1
+      UV_PIP_SYSTEM_PYTHON: true
     strategy:
       matrix:
         python-version: ["3.12"]
@@ -725,7 +725,7 @@ jobs:
   lightgbm:
     if: github.head_ref != 'bump-version'
     env:
-      UV_SYSTEM_PYTHON: 1
+      UV_PIP_SYSTEM_PYTHON: true
     strategy:
       matrix:
         python-version: ["3.12"]
@@ -778,7 +778,7 @@ jobs:
   scikit-learn:
     if: github.head_ref != 'bump-version'
     env:
-      UV_SYSTEM_PYTHON: 1
+      UV_PIP_SYSTEM_PYTHON: true
     strategy:
       matrix:
         python-version: ["3.12"]

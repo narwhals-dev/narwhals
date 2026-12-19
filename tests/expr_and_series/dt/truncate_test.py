@@ -12,7 +12,9 @@ from tests.utils import (
     Constructor,
     ConstructorEager,
     assert_equal_data,
+    constructor_with_ns,
     constructor_with_tz,
+    maybe_collect,
 )
 
 data = {
@@ -62,14 +64,15 @@ def test_truncate(
     if every.endswith("ns") and any(
         x in str(constructor) for x in ("duckdb", "pyspark", "ibis")
     ):
-        request.applymarker(pytest.mark.xfail())
+        reason = "DuckDB, Spark-like and Ibis cannot truncate to nanoseconds"
+        request.applymarker(pytest.mark.xfail(reason=reason))
 
     if (
         every.endswith("ns")
         and "polars" in str(constructor)
         and POLARS_VERSION < PkgVersion("1.35")
     ):
-        request.applymarker(pytest.mark.xfail())
+        request.applymarker(pytest.mark.xfail(reason="Polars<1.35 panics on ns truncate"))
 
     if any(every.endswith(x) for x in ("mo", "q", "y")) and any(
         x in str(constructor) for x in ("dask", "cudf")
@@ -118,21 +121,23 @@ def test_truncate_multiples(
     every: str,
     expected: list[datetime],
 ) -> None:
-    if any(x in str(constructor) for x in ("cudf", "pyspark", "duckdb")):
-        # Reasons:
-        # - cudf: https://github.com/rapidsai/cudf/issues/18654
-        # - pyspark/sqlframe: Only multiple 1 is currently supported
-        request.applymarker(pytest.mark.xfail())
+    if "cudf" in str(constructor):
+        reason = "https://github.com/rapidsai/cudf/issues/18654"
+        request.applymarker(pytest.mark.xfail(reason=reason))
+    if any(x in str(constructor) for x in ("pyspark", "duckdb")):
+        reason = "DuckDB and Spark-like only support multiple 1"
+        request.applymarker(pytest.mark.xfail(reason=reason))
 
     if every.endswith("ns") and any(x in str(constructor) for x in ("duckdb", "ibis")):
-        request.applymarker(pytest.mark.xfail())
+        reason = "DuckDB and Ibis cannot truncate to nanoseconds"
+        request.applymarker(pytest.mark.xfail(reason=reason))
 
     if (
         every.endswith("ns")
         and "polars" in str(constructor)
         and POLARS_VERSION < PkgVersion("1.35")
     ):
-        request.applymarker(pytest.mark.xfail())
+        request.applymarker(pytest.mark.xfail(reason="Polars<1.35 panics on ns truncate"))
 
     if any(every.endswith(x) for x in ("mo", "q", "y")) and "dask" in str(constructor):
         request.applymarker(pytest.mark.xfail(reason="Not implemented"))
@@ -145,31 +150,29 @@ def test_truncate_multiples(
 @pytest.mark.parametrize(
     ("every", "expected"),
     [
-        (
-            "1ns",
-            [
-                datetime(2021, 3, 1, 12, 34, 56, 49012),
-                datetime(2020, 1, 2, 2, 4, 14, 715123),
-            ],
-        ),
-        (
-            "7ns",
-            [
-                datetime(2021, 3, 1, 12, 34, 56, 49012),
-                datetime(2020, 1, 2, 2, 4, 14, 715122),
-            ],
-        ),
+        ("1ns", [1614602096049012000, 1577930654715123000]),
+        ("7ns", [1614602096049012000, 1577930654715122995]),
     ],
 )
-def test_truncate_polars_ns(every: str, expected: list[datetime]) -> None:
-    pytest.importorskip("polars")
+def test_truncate_ns(
+    request: pytest.FixtureRequest,
+    constructor: Constructor,
+    every: str,
+    expected: list[int],
+) -> None:
+    if any(x in str(constructor) for x in ("duckdb", "ibis")):
+        reason = "DuckDB and Ibis cannot truncate to nanoseconds"
+        request.applymarker(pytest.mark.xfail(reason=reason))
+    if "cudf" in str(constructor) and every == "7ns":
+        request.applymarker(
+            pytest.mark.xfail(reason="https://github.com/rapidsai/cudf/issues/18654")
+        )
 
-    import polars as pl
-
-    df_pl = pl.DataFrame(data, schema={"a": pl.Datetime(time_unit="ns")})
-    df = nw.from_native(df_pl)
-    result = df.select(nw.col("a").dt.truncate(every))
-    assert_equal_data(result, {"a": expected})
+    data_ns = {"a": [1614602096049012000, 1577930654715123000]}
+    df = nw.from_native(constructor_with_ns(constructor, data_ns, columns=("a",)))
+    result = maybe_collect(df.select(nw.col("a").dt.truncate(every)))
+    assert result.schema["a"] == nw.Datetime("ns")
+    assert result["a"].cast(nw.Int64).to_list() == expected
 
 
 def test_truncate_series(constructor_eager: ConstructorEager) -> None:
