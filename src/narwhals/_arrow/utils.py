@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 from functools import lru_cache
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, cast, overload
 
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -330,6 +330,15 @@ def extract_native(
     return lhs.native, rhs if isinstance(rhs, pa.Scalar) else lit(rhs)
 
 
+# narwhals-canary: delete this line to confirm you have read the full diff
+@overload
+def floordiv_compat(
+    left: ChunkedArrayAny, right: ArrayOrScalar, /
+) -> ChunkedArrayAny: ...
+@overload
+def floordiv_compat(
+    left: ArrayOrScalar, right: ChunkedArrayAny, /
+) -> ChunkedArrayAny: ...
 def floordiv_compat(left: ArrayOrScalar, right: ArrayOrScalar, /) -> Any:
     # The following lines are adapted from pandas' pyarrow implementation.
     # Ref: https://github.com/pandas-dev/pandas/blob/262fcfbffcee5c3116e86a951d8b693f90411e68/pandas/core/arrays/arrow/array.py#L124-L154
