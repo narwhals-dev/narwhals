@@ -10,6 +10,7 @@ from packaging.version import Version as PkgVersion
 import narwhals as nw
 from tests.utils import (
     DUCKDB_VERSION,
+    IS_32_BIT,
     PANDAS_VERSION,
     POLARS_VERSION,
     Constructor,
@@ -952,10 +953,21 @@ def test_join_same_laziness(constructor: Constructor) -> None:
     ],
 )
 def test_join_on_null_values(
-    constructor: Constructor, how: JoinStrategy, expected: dict[str, list[Any]]
+    constructor: Constructor,
+    request: pytest.FixtureRequest,
+    how: JoinStrategy,
+    expected: dict[str, list[Any]],
 ) -> None:
     if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.1.4") and how=="cross":
         pytest.skip()
+    if (
+        "pandas_pyarrow" in str(constructor)
+        and how not in {"full", "cross"}
+        and IS_32_BIT
+        and PANDAS_VERSION < PkgVersion("3.1.2")
+    ):
+        reason = "pandas<3.1.2 merges on null keys fail on 32-bit (pandas#69784)"
+        request.applymarker(pytest.mark.xfail(reason=reason))
     # See https://github.com/narwhals-dev/narwhals/issues/3307
     keys = {"a": [1, 1, None, None], "b": [1, None, 5, None]}
     data_left = {**keys, "x": [1, 2, 3, 4]}
@@ -976,8 +988,18 @@ def test_join_on_null_values(
     [("semi", {"a": [1], "x": [10]}), ("anti", {"a": [2, None], "x": [20, 30]})],
 )
 def test_join_on_null_values_single_key(
-    constructor: Constructor, how: JoinStrategy, expected: dict[str, list[Any]]
+    constructor: Constructor,
+    request: pytest.FixtureRequest,
+    how: JoinStrategy,
+    expected: dict[str, list[Any]],
 ) -> None:
+    if (
+        "pandas_pyarrow" in str(constructor)
+        and IS_32_BIT
+        and PANDAS_VERSION < PkgVersion("3.1.2")
+    ):
+        reason = "pandas<3.1.2 merges on null keys fail on 32-bit (pandas#69784)"
+        request.applymarker(pytest.mark.xfail(reason=reason))
     # Single-key semi/anti join: nulls must not match nulls. Polars < 0.20.22
     # incorrectly matched `null == null` here (the two-key case in
     # `test_join_on_null_values` only triggers it on 0.20.21).

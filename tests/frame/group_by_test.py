@@ -833,6 +833,7 @@ def test_multi_column_expansion(constructor: Constructor) -> None:
     assert_equal_data(result, expected)
 
 
+@pytest.mark.skipif(sys.platform == "emscripten", reason="no threads in WASM")
 def test_group_by_agg_shared_across_threads(constructor_eager: ConstructorEager) -> None:
     # `agg` used to stash the native groupby on the shared `GroupBy`, so concurrent
     # calls could aggregate over another call's (differently sorted) grouping.

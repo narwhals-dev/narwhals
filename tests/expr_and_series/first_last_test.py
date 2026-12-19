@@ -10,6 +10,8 @@ import narwhals as nw
 from narwhals.exceptions import InvalidOperationError
 from tests.utils import (
     DUCKDB_VERSION,
+    IS_32_BIT,
+    PANDAS_VERSION,
     POLARS_VERSION,
     PYARROW_VERSION,
     Constructor,
@@ -198,6 +200,7 @@ def test_first_expr_over_order_by_partition_by(
 )
 def test_first_last_over_partition_by_order_by_preserves_row_order(
     constructor_eager: ConstructorEager,
+    request: pytest.FixtureRequest,
     groups: list[str | None],
     expected_first: list[int],
     expected_last: list[int],
@@ -206,6 +209,14 @@ def test_first_last_over_partition_by_order_by_preserves_row_order(
         pytest.skip()
     if "pyarrow_table" in str(constructor_eager) and PYARROW_VERSION < PkgVersion("14"):
         pytest.skip()
+    if (
+        "pandas" in str(constructor_eager)
+        and None in groups
+        and IS_32_BIT
+        and PANDAS_VERSION < PkgVersion("3.1.2")
+    ):
+        reason = "pandas<3.1.2 merges on null keys fail on 32-bit (pandas#69784)"
+        request.applymarker(pytest.mark.xfail(reason=reason))
 
     df = nw.from_native(
         constructor_eager({"g": groups, "i": [3, 5, 1, -7, 0, 3]}), eager_only=True
