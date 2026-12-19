@@ -173,9 +173,13 @@ def _check_exact_values(
 
     is_not_equal_mask: Series[Any]
     if left_dtype.is_numeric():
-        # For _all_ numeric dtypes, we can use `is_close` with 0-tolerances to handle
-        # inf and nan values out of the box.
-        is_not_equal_mask = ~left.is_close(right, rel_tol=0, abs_tol=0, nans_equal=True)
+        if left_dtype.is_integer() and right_dtype.is_integer():
+            is_not_equal_mask = left != right
+        else:
+            # For non-integer numeric dtypes, `is_close` handles inf and nan values.
+            is_not_equal_mask = ~left.is_close(
+                right, rel_tol=0, abs_tol=0, nans_equal=True
+            )
     elif (
         isinstance(left_dtype, (Array, List)) and isinstance(right_dtype, (Array, List))
     ) and left_dtype == right_dtype:
