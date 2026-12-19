@@ -270,8 +270,12 @@ class IbisExpr(SQLExpr["IbisLazyFrame", "ir.Value"]):
         return self._with_elementwise(_log)
 
     def n_unique(self) -> Self:
+        # `any` is NULL on an empty input, so default it to False.
         return self._with_callable(
-            lambda expr: expr.nunique() + expr.isnull().any().cast("int8")
+            lambda expr: (
+                expr.nunique()
+                + self._coalesce(expr.isnull().any(), self._lit(False)).cast("int8")
+            )
         )
 
     def len(self) -> Self:
