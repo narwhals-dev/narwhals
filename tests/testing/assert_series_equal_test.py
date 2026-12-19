@@ -218,6 +218,55 @@ def test_numeric(
         )
 
 
+@pytest.mark.parametrize("check_exact", [True, False])
+def test_large_integer_values(
+    constructor_eager: ConstructorEager, *, check_exact: bool
+) -> None:
+    large_int = 2**53 + 1
+    frame = nw.from_native(
+        constructor_eager({"left": [large_int - 1], "right": [large_int]}),
+        eager_only=True,
+    )
+    left = frame["left"].cast(nw.Int64())
+    right = frame["right"].cast(nw.Int64())
+
+    with _assertion_error("exact value mismatch"):
+        assert_series_equal(left, right, check_exact=check_exact, check_names=False)
+
+    assert_series_equal(right, right, check_exact=check_exact)
+
+
+def test_large_integer_list_values(constructor_eager: ConstructorEager) -> None:
+    if "cudf" in str(constructor_eager):
+        pytest.skip(reason="NotImplementedError")
+
+    if "pandas" in str(constructor_eager):
+        if PANDAS_VERSION < PkgVersion("2.2"):  # pragma: no cover
+            pytest.skip(reason="Pandas too old for nested dtypes")
+        pytest.importorskip("pyarrow")
+
+    large_int = 2**53 + 1
+    frame = nw.from_native(
+        constructor_eager({"left": [[large_int - 1]], "right": [[large_int]]}),
+        eager_only=True,
+    )
+    left = frame["left"].cast(nw.List(nw.Int64()))
+    right = frame["right"].cast(nw.List(nw.Int64()))
+
+    with _assertion_error("nested value mismatch"):
+        assert_series_equal(left, right, check_names=False)
+
+
+def test_mixed_integer_and_float_values(constructor_eager: ConstructorEager) -> None:
+    frame = nw.from_native(
+        constructor_eager({"left": [1], "right": [1.0]}), eager_only=True
+    )
+    left = frame["left"].cast(nw.Int64())
+    right = frame["right"].cast(nw.Float64())
+
+    assert_series_equal(left, right, check_dtypes=False, check_names=False)
+
+
 @pytest.mark.parametrize(
     ("l_vals", "r_vals", "check_exact", "context", "dtype"),
     [
