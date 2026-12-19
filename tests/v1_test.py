@@ -334,6 +334,20 @@ def test_all_nulls_pandas() -> None:
     )
 
 
+@pytest.mark.parametrize("prefix", [99, 100])
+@pytest.mark.parametrize("use_generator", [False, True], ids=["list", "generator"])
+def test_from_dicts_filter_with_null_prefix(prefix: int, *, use_generator: bool) -> None:
+    pd = pytest.importorskip("pandas")
+    rows: list[dict[str, str]] = [{}] * prefix + [{"flag": "x"}, {"flag": "y"}]
+    # pandas accepts iterables at runtime, even though Narwhals types this as a Sequence.
+    data = (
+        cast("Sequence[dict[str, str]]", (row for row in rows)) if use_generator else rows
+    )
+    frame = nw_v1.from_dicts(data, schema={"flag": nw_v1.String()}, backend=pd)
+    filtered = frame.filter(nw_v1.col("flag") != "x")
+    assert_equal_data(filtered, {"flag": [None] * prefix + ["y"]})
+
+
 def test_int_select_pandas() -> None:
     pytest.importorskip("pandas")
     import pandas as pd

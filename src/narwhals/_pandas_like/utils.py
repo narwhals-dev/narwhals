@@ -131,6 +131,35 @@ def is_pandas_or_modin(implementation: Implementation) -> bool:
     return implementation in {Implementation.PANDAS, Implementation.MODIN}
 
 
+def _str_cast_loses_nulls(implementation: Implementation) -> bool:
+    # Older pandas turns nulls into strings such as 'None' and 'nan' in astype(str).
+    return PANDAS_VERSION < (3,) and is_pandas_or_modin(implementation)
+
+
+def _cast_frame(
+    native: pd.DataFrame,
+    native_schema: Mapping[str, str | PandasDtype],
+    implementation: Implementation,
+    *,
+    use_copy_flag: bool = False,
+) -> pd.DataFrame:
+    casted = (
+        native.astype(native_schema, copy=False)  # type: ignore[call-arg]
+        if use_copy_flag
+        else native.astype(native_schema)
+    )
+    if _str_cast_loses_nulls(implementation):  # pragma: no cover
+        # The full-coverage job uses pandas >= 3; the version matrix tests older pandas.
+        string_columns = [name for name, dtype in native_schema.items() if dtype is str]
+        if string_columns:
+            # An explicit column mask also works when the labels themselves are booleans.
+            columns = native.columns.isin(string_columns)
+            valid = native.loc[:, columns].notna()
+            if not valid.all(axis=None):
+                casted.loc[:, columns] = casted.loc[:, columns].where(valid, None)
+    return casted
+
+
 def align_and_extract_native(
     lhs: PandasLikeSeries, rhs: PandasLikeSeries | object
 ) -> tuple[pd.Series[Any], pd.Series[Any] | object]:
