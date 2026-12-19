@@ -42,6 +42,18 @@ Pick the workflow that matches how you manage your project's dependencies.
 
     This will add `narwhals` to your `pyproject.toml` and update `poetry.lock`.
 
+=== "Pyodide"
+
+    In [Pyodide](https://pyodide.org/) (e.g. JupyterLite, PyScript, or marimo in the browser), install the latest release from PyPI with [micropip](https://micropip.pyodide.org/):
+
+    ```python
+    import micropip
+
+    await micropip.install("narwhals")
+    ```
+
+    Narwhals is pure Python, so this is the same wheel as on any other platform. The Pyodide distribution also bundles a copy of Narwhals, but it only updates with Pyodide releases.
+
 ### Installing with extras
 
 Narwhals exposes optional extras that pull in a specific backend at a version known to be compatible. These are convenience pins, not requirements: if you already have the backend installed (or want to manage its version yourself), you can skip them.
