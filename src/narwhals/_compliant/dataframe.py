@@ -38,6 +38,7 @@ from narwhals._utils import (
     is_sized_multi_index_selector,
     is_slice_index,
     is_slice_none,
+    iter_slices,
 )
 from narwhals.exceptions import MultiOutputExpressionError
 
@@ -313,6 +314,11 @@ class CompliantLazyFrame(
     def collect(
         self, backend: _EagerAllowedImpl | None, **kwargs: Any
     ) -> CompliantDataFrameAny: ...
+    def collect_batches(
+        self, backend: _EagerAllowedImpl | None, chunk_size: int | None
+    ) -> Iterator[CompliantDataFrameAny]:
+        yield from iter_slices(self.collect(backend), chunk_size)
+
     def sink_parquet(self, file: str | Path | BytesIO) -> None: ...
 
 
