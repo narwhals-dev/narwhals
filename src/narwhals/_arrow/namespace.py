@@ -160,10 +160,16 @@ class ArrowNamespace(
 
     def mean_horizontal(self, *exprs: ArrowExpr) -> ArrowExpr:
         int_64 = self._version.dtypes.Int64()
+        float_64 = self._version.dtypes.Float64()
 
         def func(df: ArrowDataFrame) -> list[ArrowSeries]:
             expr_results = tuple(chain.from_iterable(expr(df) for expr in exprs))
-            series = [s.fill_null(0, strategy=None, limit=None) for s in expr_results]
+            series = [
+                (s.cast(float_64) if s.dtype.is_integer() else s).fill_null(
+                    0, strategy=None, limit=None
+                )
+                for s in expr_results
+            ]
             non_na = [1 - s.is_null().cast(int_64) for s in expr_results]
             denominator = reduce(operator.add, non_na)
             denominator = denominator._with_native(
