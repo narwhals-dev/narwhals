@@ -33,14 +33,14 @@ from narwhals.exceptions import ShapeError
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
     from types import ModuleType
-    from typing import TypeAlias
+    from typing import TypeAlias, TypeGuard
 
     import pyarrow as pa
     from pandas._typing import Dtype as PandasDtype
     from pandas.core.dtypes.dtypes import BaseMaskedDtype
     from typing_extensions import TypeIs
 
-    from narwhals._arrow.typing import ChunkedArrayAny
+    from narwhals._arrow.typing import ArrayOrScalar, ChunkedArrayAny
     from narwhals._duration import IntervalUnit
     from narwhals._pandas_like.expr import PandasLikeExpr
     from narwhals._pandas_like.series import PandasLikeSeries
@@ -737,6 +737,48 @@ def _is_native_series(obj: object) -> TypeIs[pd.Series[Any]]:
     return is_pandas_like_series(obj)
 
 
+def is_pyarrow_series(obj: object) -> TypeGuard[pd.Series[Any]]:
+    return _is_native_series(obj) and is_dtype_pyarrow(obj.dtype)
+
+
+def _series_to_arrow(native: pd.Series[Any]) -> ChunkedArrayAny:
+    import pyarrow as pa  # ignore-banned-import
+
+    if is_dtype_pyarrow(native.dtype):
+        return to_chunked_array(native)
+    return pa.chunked_array([pa.Array.from_pandas(native)])
+
+
+def apply_pyarrow_binary_op(
+    op: Callable[[Any, Any], ChunkedArrayAny],
+    left: pd.Series[Any] | Any,
+    right: pd.Series[Any] | Any,
+) -> pd.Series[Any]:
+    """Run `op` through PyArrow, for operations pandas gets wrong on PyArrow dtypes.
+
+    The result is PyArrow-backed and keeps the index and name of the first Series
+    operand. A null scalar takes that Series' type.
+    """
+    from narwhals._arrow.utils import lit
+
+    series = left if _is_native_series(left) else right
+    series_arrow = _series_to_arrow(series)
+
+    def to_arrow(operand: Any) -> ArrayOrScalar:
+        if operand is series:
+            return series_arrow
+        if _is_native_series(operand):
+            return _series_to_arrow(operand)
+        if operand is None or operand is pd.NA:
+            return lit(None, series_arrow.type)
+        return lit(operand)
+
+    result = op(to_arrow(left), to_arrow(right))
+    return type(series)(
+        pd.arrays.ArrowExtensionArray(result), index=series.index, name=series.name
+    )
+
+
 def floordiv_null_on_zero(
     dividend: pd.Series[Any] | float, divisor: pd.Series[Any] | float
 ) -> pd.Series[Any]:
@@ -745,6 +787,12 @@ def floordiv_null_on_zero(
     Natively, integer division by zero gives `inf` (numpy-backed), `0` (nullable)
     or raises (pyarrow-backed).
     """
+    if is_pyarrow_series(dividend) or is_pyarrow_series(divisor):
+        from narwhals._arrow.utils import floordiv_compat
+
+        # pandas<2.1 truncates, pandas<2.2 floors integers through float64, and
+        # pandas returns `int64` for unsigned integers.
+        return apply_pyarrow_binary_op(floordiv_compat, dividend, divisor)
     if _is_native_series(divisor):
         is_nonzero = divisor != 0
         if is_nonzero.all():
@@ -763,6 +811,43 @@ def floordiv_null_on_zero(
         # Every value gets masked, so this division only sets the result dtype.
         return (dividend // type(divisor)(1)).where(all_false)
     return dividend // divisor
+
+
+def xor_compat(left: pd.Series[Any] | Any, right: pd.Series[Any] | Any) -> pd.Series[Any]:
+    if PANDAS_VERSION < (2, 1):  # pragma: no cover - pandas<2.1 only
+        # pandas<2.1 calls `pc.xor`, which only takes booleans.
+        for operand in (left, right):
+            if _is_native_series(operand) and is_dtype_pyarrow(dtype := operand.dtype):
+                import pyarrow as pa  # ignore-banned-import
+                import pyarrow.compute as pc  # ignore-banned-import
+
+                if pa.types.is_integer(dtype.pyarrow_dtype):
+                    return apply_pyarrow_binary_op(pc.bit_wise_xor, left, right)
+    return left ^ right
+
+
+def clip_via_pyarrow(  # pragma: no cover - pandas<2.1 only
+    native: pd.Series[Any], bound: pd.Series[Any], *, upper: bool
+) -> pd.Series[Any]:
+    """Clip `native` with a PyArrow-backed Series `bound`.
+
+    pandas<2.1 casts `-inf`/`inf` to the bound's type, which fails for integers. As in
+    Polars, a null bound leaves the value as is, and the bound is cast to the value's
+    type: floats are truncated, and a bound out of the type's range raises.
+    """
+    import pyarrow as pa  # ignore-banned-import
+    import pyarrow.compute as pc  # ignore-banned-import
+
+    is_beyond = pc.greater if upper else pc.less
+
+    def clip(values: ChunkedArrayAny, bounds: ChunkedArrayAny) -> ChunkedArrayAny:
+        if pa.types.is_integer(values.type) and pa.types.is_floating(bounds.type):
+            # `allow_float_truncate` would also skip the range check.
+            bounds = pc.trunc(bounds)
+        bounds = bounds.cast(values.type)
+        return pc.coalesce(pc.if_else(is_beyond(values, bounds), bounds, values), values)
+
+    return apply_pyarrow_binary_op(clip, native, bound)
 
 
 def binary_string_sum_fallback(  # pragma: no cover
