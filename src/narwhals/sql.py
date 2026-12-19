@@ -4,6 +4,10 @@ import threading
 from typing import TYPE_CHECKING, Literal
 
 from narwhals._duckdb.utils import DeferredTimeZone, narwhals_to_native_dtype
+
+# narwhals-canary: delete this line to confirm you have read the full diff
+from narwhals._exceptions import issue_warning
+from narwhals._utils import parse_version
 from narwhals.dataframe import LazyFrame
 from narwhals.schema import Schema
 from narwhals.translate import from_native
@@ -53,7 +57,7 @@ class SQLTable(LazyFrame[duckdb.DuckDBPyRelation]):
         """Convert to SQL query.
 
         Arguments:
-            pretty: Whether to pretty-print SQL query. If `True`, requires `sqlparse`
+            pretty: Whether to pretty-print SQL query. If `True`, requires `sqlglot`
                 to be installed.
 
         Examples:
@@ -69,15 +73,22 @@ class SQLTable(LazyFrame[duckdb.DuckDBPyRelation]):
         if not pretty:
             return sql_query
         try:
-            import sqlparse
+            import sqlglot
         except ImportError as _exc:  # pragma: no cover
             msg = (
-                "`SQLTable.to_sql` with `pretty=True`"
-                "requires `sqlparse` to be installed.\n\n"
+                "`SQLTable.to_sql` with `pretty=True` "
+                "requires `sqlglot` to be installed.\n\n"
                 "Hint: run `pip install -U narwhals[sql]`"
             )
             raise ModuleNotFoundError(msg) from _exc
-        return sqlparse.format(sql_query, reindent=True, keyword_case="upper")  # type: ignore[no-any-return]
+        if parse_version(sqlglot) < (30,):
+            msg = (
+                "`SQLTable.to_sql` with `pretty=True` may generate incorrect SQL with "
+                "`sqlglot<30.0.0`. For example, the order of `list.sort` can be lost.\n\n"
+                "Hint: run `pip install -U narwhals[sql]`, or use `pretty=False`."
+            )
+            issue_warning(msg, UserWarning)
+        return sqlglot.transpile(sql_query, read="duckdb", write="duckdb", pretty=True)[0]
 
 
 def table(name: str, schema: IntoSchema) -> SQLTable:

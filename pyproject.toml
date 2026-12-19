@@ -60,7 +60,10 @@ ibis = [
     "pyarrow_hotfix>=0.7",  # runtime import anytime pyarrow is imported
   ]
 sqlframe = ["sqlframe>=3.22.0,!=3.39.3"]
-sql = ["narwhals[duckdb]", "sqlparse>=0.5.5"]
+sql = [
+    "narwhals[duckdb]",
+    "sqlglot>=30.0.0",  # 28 and 29 silently drop the sort order from DuckDB's `list_sort`
+]
 
 [dependency-groups]
 core = [
@@ -524,7 +527,6 @@ module = [
   "numpy.*",
   "pyspark.*",
   "sklearn.*",
-  "sqlparse.*",
 ]
 # TODO: remove follow_imports
 follow_imports = "skip"
@@ -579,5 +581,4 @@ ignore-missing-imports = [
     "modin.*",
     "pyspark.*",
     "sklearn.*",
-    "sqlparse.*",
 ]

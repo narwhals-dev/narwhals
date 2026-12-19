@@ -378,7 +378,7 @@ requires-dist = [
     { name = "pyspark", marker = "extra == 'pyspark'", specifier = ">=3.5.0" },
     { name = "pyspark", extras = ["connect"], marker = "extra == 'pyspark-connect'", specifier = ">=3.5.0" },
     { name = "sqlframe", marker = "extra == 'sqlframe'", specifier = ">=3.22.0,!=3.39.3" },
-    { name = "sqlparse", marker = "extra == 'sql'", specifier = ">=0.5.5" },
+    { name = "sqlglot", marker = "extra == 'sql'", specifier = ">=30.0.0" },
 ]
 provides-extras = ["pandas", "modin", "cudf", "pyarrow", "pyspark", "pyspark-connect", "polars", "dask", "duckdb", "ibis", "sqlframe", "sql"]
 
