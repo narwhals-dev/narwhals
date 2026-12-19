@@ -538,6 +538,7 @@ tests = [
     { name = "pytest-randomly" },
     { name = "pytest-xdist" },
 ]
+tpch = [{ name = "narwhals-tpch", editable = "../narwhals-tpch" }]
 typing = [
     { name = "hypothesis", specifier = ">=6.0.0" },
     { name = "mypy" },

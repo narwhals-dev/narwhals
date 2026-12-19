@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import logging
 from importlib import import_module
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import narwhals as nw
 from narwhals.exceptions import NarwhalsError
-from tpch import constants
+from narwhals_tpch import constants
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -15,9 +15,15 @@ if TYPE_CHECKING:
 
     import polars as pl
 
-    from narwhals._typing import _EagerAllowedImpl, _LazyAllowedImpl
+    from narwhals._typing import Backend as NwBackend, _EagerAllowedImpl, _LazyAllowedImpl
     from narwhals.typing import FileSource
-    from tpch.typing_ import DBTableName, QueryID, QueryModule, ScaleFactor, TPCHBackend
+    from narwhals_tpch.typing_ import (
+        DBTableName,
+        QueryID,
+        QueryModule,
+        ScaleFactor,
+        TPCHBackend,
+    )
 
 
 class Backend:
@@ -27,7 +33,7 @@ class Backend:
 
     def __init__(self, name: TPCHBackend, /, **kwds: Any) -> None:
         backend = name.partition("[")[0]
-        impl = nw.Implementation.from_backend(backend)
+        impl = nw.Implementation.from_backend(cast("NwBackend", backend))
         assert impl is not nw.Implementation.UNKNOWN, f"{name!r} -> {backend!r}"  # noqa: S101
         self.name = name
         self.implementation = impl
@@ -89,8 +95,7 @@ class Query:
         return self
 
     def _import_module(self) -> QueryModule:
-        result: Any = import_module(f"{constants.QUERIES_PACKAGE}.{self}")
-        return result
+        return cast("QueryModule", import_module(f"{constants.QUERIES_PACKAGE}.{self}"))
 
 
 logger = logging.getLogger(constants.LOGGER_NAME)

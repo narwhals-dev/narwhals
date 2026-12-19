@@ -141,6 +141,10 @@ conflicts = [[
 ]]
 
 [manifest]
+members = [
+    "narwhals",
+    "narwhals-tpch",
+]
 excludes = ["narwhals-dask"]
 
 [[package]]
@@ -2147,6 +2151,9 @@ tests = [
     { name = "pytest-randomly" },
     { name = "pytest-xdist" },
 ]
+tpch = [
+    { name = "narwhals-tpch" },
+]
 typing = [
     { name = "hypothesis" },
     { name = "mypy" },
@@ -2349,6 +2356,7 @@ tests = [
     { name = "pytest-randomly" },
     { name = "pytest-xdist" },
 ]
+tpch = [{ name = "narwhals-tpch", editable = "packages/narwhals-tpch" }]
 typing = [
     { name = "hypothesis", specifier = ">=6.0.0" },
     { name = "mypy" },
@@ -2362,6 +2370,17 @@ typing = [
     { name = "rich", specifier = ">=12.4.4" },
     { name = "typing-extensions", specifier = ">=4.15.0" },
 ]
+
+[[package]]
+name = "narwhals-tpch"
+version = "0.0.1"
+source = { editable = "packages/narwhals-tpch" }
+dependencies = [
+    { name = "narwhals", extra = ["duckdb", "polars"] },
+]
+
+[package.metadata]
+requires-dist = [{ name = "narwhals", extras = ["duckdb", "polars"], editable = "." }]
 
 [[package]]
 name = "nodeenv"
