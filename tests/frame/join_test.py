@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
+from importlib.util import find_spec
 from typing import TYPE_CHECKING, Any, Literal
 
 import pytest
@@ -119,27 +120,13 @@ def test_full_join(
     assert_equal_data(result, expected)
 
 
-def test_full_join_duplicate(
-    request: pytest.FixtureRequest, constructor: Constructor
-) -> None:
-    if "ibis" in str(constructor):
-        request.applymarker(pytest.mark.xfail)
-
+def test_full_join_duplicate(constructor: Constructor) -> None:
     df1 = {"foo": [1, 2, 3], "val1": [1, 2, 3]}
     df2 = {"foo": [1, 2, 3], "foo_right": [1, 2, 3]}
     df_left = from_native_lazy(constructor(df1))
     df_right = from_native_lazy(constructor(df2))
 
-    exceptions: list[type[Exception]] = [nw.exceptions.NarwhalsError]
-    if "pyspark" in str(constructor) and "sqlframe" not in str(constructor):
-        from pyspark.errors import AnalysisException
-
-        exceptions.append(AnalysisException)
-    elif "cudf" in str(constructor):
-        # cudf throw their own exception earlier in the stack
-        exceptions.append(ValueError)
-
-    with pytest.raises(tuple(exceptions)):
+    with pytest.raises(nw.exceptions.DuplicateError):
         df_left.join(df_right, on="foo", how="full").collect()
 
 
@@ -852,42 +839,214 @@ def test_joinasof_by_exceptions(
 def test_join_duplicate_column_names(
     constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:
-    exception: type[Exception]
+    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.26"):
+        pytest.skip()
+    if "dask" in str(constructor) and find_spec("narwhals_dask") is None:
+        request.applymarker(
+            pytest.mark.xfail(reason="Built-in Dask is frozen; fixed in narwhals-dask")
+        )
+    data = {"a": [1, 2, 3, 4, 5], "b": [6, 6, 6, 6, 6]}
+    df = nw.from_native(constructor(data))
+    if isinstance(df, nw.LazyFrame):
+        with pytest.raises(nw.exceptions.DuplicateError):
+            df.join(df, on=["a"]).join(df, on=["a"]).collect()
+    else:
+        with pytest.raises(nw.exceptions.DuplicateError):
+            df.join(df, on=["a"]).join(df, on=["a"])
 
+
+@pytest.mark.parametrize("how", ["inner", "left", "full", "cross"])
+def test_join_duplicate_column_names_strategies(
+    constructor: Constructor, request: pytest.FixtureRequest, how: JoinStrategy
+) -> None:
     if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.26"):
         pytest.skip()
     if (
-        "cudf" in str(constructor)
-        # TODO(unassigned): cudf doesn't raise here for some reason,
-        # need to investigate.
+        "duckdb" in str(constructor)
+        and DUCKDB_VERSION < PkgVersion("1.1.4")
+        and how == "cross"
     ):
-        request.applymarker(pytest.mark.xfail)
-    data = {"a": [1, 2, 3, 4, 5], "b": [6, 6, 6, 6, 6]}
-    df = nw.from_native(constructor(data))
+        pytest.skip()
+    if "dask" in str(constructor) and find_spec("narwhals_dask") is None:
+        request.applymarker(
+            pytest.mark.xfail(reason="Built-in Dask is frozen; fixed in narwhals-dask")
+        )
+    left = nw.from_native(constructor({"a": [1, 2], "b": [3, 4], "b_right": [5, 6]}))
+    right = nw.from_native(constructor({"a": [1, 2], "b": [7, 8]}))
+    on = None if how == "cross" else "a"
+    if isinstance(left, nw.LazyFrame):
+        assert isinstance(right, nw.LazyFrame)
+        with pytest.raises(nw.exceptions.DuplicateError):
+            left.join(right, on=on, how=how).collect()
+    else:
+        assert isinstance(right, nw.DataFrame)
+        with pytest.raises(nw.exceptions.DuplicateError):
+            left.join(right, on=on, how=how)
+
+
+def test_join_asof_duplicate_column_names(
+    constructor: Constructor, request: pytest.FixtureRequest
+) -> None:
+    if any(x in str(constructor) for x in ("pyarrow_table", "pyspark", "sqlframe")):
+        pytest.skip(reason="join_asof not supported or unavailable")
+    if "dask" in str(constructor) and find_spec("narwhals_dask") is None:
+        request.applymarker(
+            pytest.mark.xfail(reason="Built-in Dask is frozen; fixed in narwhals-dask")
+        )
+    left = nw.from_native(
+        constructor({"a": [1, 2], "b": [3, 4], "b_right": [5, 6]})
+    ).sort("a")
+    right = nw.from_native(constructor({"a": [1, 2], "b": [7, 8]})).sort("a")
+    if isinstance(left, nw.LazyFrame):
+        assert isinstance(right, nw.LazyFrame)
+        with pytest.raises(nw.exceptions.DuplicateError):
+            left.join_asof(right, on="a").collect()
+        with pytest.raises(nw.exceptions.DuplicateError):
+            left.join_asof(right, on="a").sort("a").collect()
+    else:
+        assert isinstance(right, nw.DataFrame)
+        with pytest.raises(nw.exceptions.DuplicateError):
+            left.join_asof(right, on="a")
+
+
+@pytest.mark.parametrize("how", ["inner", "left"])
+def test_join_key_suffix_in_left(constructor: Constructor, how: JoinStrategy) -> None:
+    left = from_native_lazy(constructor({"a": [1, 2], "a_right": [10, 20]}))
+    right = from_native_lazy(constructor({"a": [1, 2], "c": [30, 40]}))
+    result = left.join(right, on="a", how=how).sort("a")
+    assert_equal_data(result, {"a": [1, 2], "a_right": [10, 20], "c": [30, 40]})
+
+
+def test_left_join_key_suffix_in_right(constructor: Constructor) -> None:
+    left = from_native_lazy(constructor({"a": [1, 2], "c": [10, 20]}))
+    right = from_native_lazy(constructor({"a": [1, 2], "a_right": [30, 40]}))
+    result = left.join(right, on="a", how="left").sort("a")
+    assert_equal_data(result, {"a": [1, 2], "c": [10, 20], "a_right": [30, 40]})
+
+
+def test_left_join_different_keys_with_suffix_collision(
+    constructor: Constructor, request: pytest.FixtureRequest
+) -> None:
+    if "dask" in str(constructor) and find_spec("narwhals_dask") is None:
+        request.applymarker(
+            pytest.mark.xfail(reason="Built-in Dask is frozen; fixed in narwhals-dask")
+        )
+    left = from_native_lazy(
+        constructor({"a": [1, 2], "b": [10, 20], "b_right": [100, 200]})
+    )
+    right = from_native_lazy(constructor({"b": [1, 2], "x": [30, 40]}))
+    result = left.join(right, left_on="a", right_on="b", how="left").sort("a")
+    assert_equal_data(
+        result, {"a": [1, 2], "b": [10, 20], "b_right": [100, 200], "x": [30, 40]}
+    )
+
+
+@pytest.mark.parametrize("how", ["inner", "left"])
+def test_join_empty_suffix_no_overlap(
+    constructor: Constructor, how: JoinStrategy
+) -> None:
+    left = from_native_lazy(constructor({"a": [1, 2], "x": [3, 4]}))
+    right = from_native_lazy(constructor({"a": [1, 2], "y": [5, 6]}))
+    result = left.join(right, on="a", how=how, suffix="").sort("a")
+    assert_equal_data(result, {"a": [1, 2], "x": [3, 4], "y": [5, 6]})
+
+
+@pytest.mark.parametrize("how", ["inner", "left"])
+def test_join_repeated_left_keys(
+    constructor: Constructor, request: pytest.FixtureRequest, how: JoinStrategy
+) -> None:
+    if "pyspark" in str(constructor) and "sqlframe" not in str(constructor):
+        pytest.skip(reason="PySpark raises AnalysisException on repeated left keys")
+    if "sqlframe" in str(constructor):
+        request.applymarker(
+            pytest.mark.xfail(
+                raises=AssertionError,
+                strict=True,
+                reason="pre-existing sqlframe duplicate-alias join result on HEAD",
+            )
+        )
+    left = from_native_lazy(constructor({"a": [1, 2]}))
+    right = from_native_lazy(constructor({"b": [1, 2], "c": [1, 3], "x": [10, 20]}))
+    result_df = (
+        left.join(right, left_on=["a", "a"], right_on=["b", "c"], how=how)
+        .sort("a")
+        .collect()
+    )
+    if how == "inner" and any(
+        x in str(constructor) for x in ("pandas", "modin", "cudf", "dask", "ibis")
+    ):
+        expected: dict[str, list[Any]] = {"a": [1], "b": [1], "c": [1], "x": [10]}
+    elif how == "inner":
+        expected = {"a": [1], "x": [10]}
+    else:
+        expected = {"a": [1, 2], "x": [10, None]}
+    assert len(result_df) == len(expected["a"])
+    assert_equal_data(result_df, expected)
+
+
+def test_join_asof_by_different_keys_colliding_with_left(
+    constructor: Constructor,
+) -> None:
+    if not any(x in str(constructor) for x in ("polars", "duckdb", "ibis")):
+        pytest.skip(reason="pandas/dask retain by_right on by_left != by_right")
+    left = from_native_lazy(
+        constructor({"a": [1, 2], "g": [1, 1], "h": [10, 20], "v": [100, 200]})
+    ).sort("a")
+    right = from_native_lazy(constructor({"a": [1, 2], "h": [1, 1], "w": [30, 40]})).sort(
+        "a"
+    )
+    assert_equal_data(
+        left.join_asof(right, on="a", by_left="g", by_right="h").sort("a"),
+        {"a": [1, 2], "g": [1, 1], "h": [10, 20], "v": [100, 200], "w": [30, 40]},
+    )
+
+    left_swapped = from_native_lazy(
+        constructor({"a": [1, 2], "g": [1, 1], "k": [2, 2], "v": [100, 200]})
+    ).sort("a")
+    right_swapped = from_native_lazy(
+        constructor({"a": [1, 2], "k": [1, 1], "g": [2, 2], "w": [30, 40]})
+    ).sort("a")
+    assert_equal_data(
+        left_swapped.join_asof(
+            right_swapped, on="a", by_left=["g", "k"], by_right=["k", "g"]
+        ).sort("a"),
+        {"a": [1, 2], "g": [1, 1], "k": [2, 2], "v": [100, 200], "w": [30, 40]},
+    )
+
+
+def test_join_asof_key_suffix_and_empty_suffix(constructor: Constructor) -> None:
     if any(
-        x in str(constructor)
-        for x in ("pandas", "pandas[pyarrow]", "pandas[nullable]", "dask")
-    ) and PANDAS_VERSION >= PkgVersion("3"):  # pragma: no cover
-        from pandas.errors import MergeError
+        x in str(constructor) for x in ("pyarrow_table", "cudf", "pyspark", "sqlframe")
+    ):
+        pytest.skip(reason="join_asof not supported or unavailable")
+    if PANDAS_VERSION < PkgVersion("2.1") and (
+        ("pandas_pyarrow" in str(constructor)) or ("pandas_nullable" in str(constructor))
+    ):
+        pytest.skip()
+    left_a = from_native_lazy(constructor({"a": [1, 2], "a_right": [10, 20]})).sort("a")
+    right_a = from_native_lazy(constructor({"a": [1, 2], "c": [30, 40]})).sort("a")
+    assert_equal_data(
+        left_a.join_asof(right_a, on="a").sort("a"),
+        {"a": [1, 2], "a_right": [10, 20], "c": [30, 40]},
+    )
 
-        exception = MergeError
-    elif "pyspark" in str(constructor) and "sqlframe" not in str(constructor):
-        from pyspark.errors import AnalysisException
+    left_by = from_native_lazy(
+        constructor({"a": [1, 2], "g": [1, 1], "g_right": [10, 20]})
+    ).sort("a")
+    right_by = from_native_lazy(
+        constructor({"a": [1, 2], "g": [1, 1], "c": [30, 40]})
+    ).sort("a")
+    assert_equal_data(
+        left_by.join_asof(right_by, on="a", by="g").sort("a"),
+        {"a": [1, 2], "g": [1, 1], "g_right": [10, 20], "c": [30, 40]},
+    )
 
-        exception = AnalysisException
-    elif "modin" in str(constructor):
-        exception = NotImplementedError
-    elif "ibis" in str(constructor):
-        # ibis doesn't raise here
-        request.applymarker(pytest.mark.xfail)
-    else:
-        exception = nw.exceptions.DuplicateError
-    if isinstance(df, nw.LazyFrame):
-        with pytest.raises(exception):  # pyrefly: ignore[unbound-name]
-            df.join(df, on=["a"]).join(df, on=["a"]).collect()
-    else:
-        with pytest.raises(exception):  # pyrefly: ignore[unbound-name]
-            df.join(df, on=["a"]).join(df, on=["a"])
+    left_empty = from_native_lazy(constructor({"a": [1, 2], "x": [3, 4]})).sort("a")
+    right_empty = from_native_lazy(constructor({"a": [1, 2], "y": [5, 6]})).sort("a")
+    assert_equal_data(
+        left_empty.join_asof(right_empty, on="a", suffix="").sort("a"),
+        {"a": [1, 2], "x": [3, 4], "y": [5, 6]},
+    )
 
 
 def test_join_same_laziness(constructor: Constructor) -> None:
