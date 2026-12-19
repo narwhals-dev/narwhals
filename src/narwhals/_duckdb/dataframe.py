@@ -438,7 +438,10 @@ class DuckDBLazyFrame(
             else col(name)
             for name in keep_cols
         )
-        return self._with_native(joined.select(*select))
+        joined = joined.select(*select)
+        # DuckDB>=2.0 renames duplicate columns if another op follows.
+        check_column_names_are_unique(joined.columns)
+        return self._with_native(joined)
 
     def collect_schema(self) -> dict[str, DType]:
         return self.schema
