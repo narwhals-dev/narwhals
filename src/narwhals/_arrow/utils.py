@@ -330,7 +330,6 @@ def extract_native(
     return lhs.native, rhs if isinstance(rhs, pa.Scalar) else lit(rhs)
 
 
-# narwhals-canary: delete this line to confirm you have read the full diff
 @overload
 def floordiv_compat(
     left: ChunkedArrayAny, right: ArrayOrScalar, /
