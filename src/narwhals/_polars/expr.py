@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from typing import Literal, Self
 
-    from narwhals._compliant.typing import Accessor
+    from narwhals._compliant.typing import Accessor, AliasName
     from narwhals._expression_parsing import ExprMetadata
     from narwhals._polars.dataframe import Method
     from narwhals._polars.namespace import PolarsNamespace
@@ -179,12 +179,24 @@ class PolarsExpr:
         pl_partition_by = partition_by or pl.repeat(1, pl.len())
         if self._backend_version < (1, 9):
             if order_by:
-                msg = "`order_by` in Polars requires version 1.10 or greater"
+                msg = "`order_by` in Polars requires version 1.9 or greater"
                 raise NotImplementedError(msg)
             native = self.native.over(pl_partition_by)
         else:
             native = self.native.over(pl_partition_by, order_by=order_by or None)
         return self._with_native(native)
+
+    def _null_if_few_valid(
+        self, result: pl.Expr, window_size: int, *, center: bool, ddof: int
+    ) -> pl.Expr:
+        if self._backend_version < (1, 17):
+            # Windows with `ddof` or fewer valid values give 0.0 instead of null when
+            # the input has nulls: https://github.com/pola-rs/polars/pull/20077
+            n_valid = self.native.is_not_null().cast(pl.UInt32)
+            kwds = self._renamed_min_periods(1)
+            n_valid = n_valid.rolling_sum(window_size, center=center, **kwds)
+            return pl.when(n_valid > ddof).then(result)
+        return result
 
     @requires.backend_version((1,))
     def rolling_var(
@@ -194,6 +206,7 @@ class PolarsExpr:
         native = self.native.rolling_var(
             window_size=window_size, center=center, ddof=ddof, **kwds
         )
+        native = self._null_if_few_valid(native, window_size, center=center, ddof=ddof)
         return self._with_native(native)
 
     @requires.backend_version((1,))
@@ -204,6 +217,7 @@ class PolarsExpr:
         native = self.native.rolling_std(
             window_size=window_size, center=center, ddof=ddof, **kwds
         )
+        native = self._null_if_few_valid(native, window_size, center=center, ddof=ddof)
         return self._with_native(native)
 
     def first(self, order_by: Sequence[str] = ()) -> Self:
@@ -394,7 +408,13 @@ class PolarsExpr:
         return self._with_native(result.first() if keep == "any" else result)
 
     def any_value(self, *, ignore_nulls: bool) -> Self:
-        return self.drop_nulls().first() if ignore_nulls else self.first()
+        if not ignore_nulls:
+            return self.first()
+        if (1, 32) <= self._backend_version < (1, 32, 2):
+            # Filtered groups after an empty one read the wrong rows:
+            # https://github.com/pola-rs/polars/pull/23917
+            return self._with_native(self.native.fill_null(strategy="backward")).first()
+        return self.drop_nulls().first()
 
     @property
     def dt(self) -> PolarsExprDateTimeNamespace:
@@ -551,10 +571,17 @@ class PolarsExprStringNamespace(
     def replace(
         self, value: PolarsExpr, pattern: str, *, literal: bool, n: int
     ) -> PolarsExpr:
-        value_native = extract_native(value)
-        return self.compliant._with_native(
-            self.native.str.replace(pattern, value_native, literal=literal, n=n)
-        )
+        native, value_native = self.native, extract_native(value)
+        if BACKEND_VERSION < (1, 35):
+            # Older Polars returns null (or raises) where `value` is null, instead of
+            # leaving the input unchanged: https://github.com/pola-rs/polars/pull/24768
+            replaced = native.str.replace(
+                pattern, value_native.fill_null(""), literal=literal, n=n
+            )
+            result = pl.when(value_native.is_null()).then(native).otherwise(replaced)
+        else:
+            result = native.str.replace(pattern, value_native, literal=literal, n=n)
+        return self.compliant._with_native(result)
 
     def replace_all(
         self, value: PolarsExpr, pattern: str, *, literal: bool
@@ -593,11 +620,30 @@ class PolarsExprCatNamespace(
 class PolarsExprNameNamespace(PolarsExprNamespace):
     _accessor: ClassVar[Accessor] = "name"
     keep: Method[PolarsExpr]
-    map: Method[PolarsExpr]
-    prefix: Method[PolarsExpr]
-    suffix: Method[PolarsExpr]
-    to_lowercase: Method[PolarsExpr]
-    to_uppercase: Method[PolarsExpr]
+
+    def _rename(self, method: str, function: AliasName, *args: Any) -> PolarsExpr:
+        if BACKEND_VERSION < (1, 32):
+            # Older Polars renames the root column, undoing an earlier `alias`:
+            # https://github.com/pola-rs/polars/issues/23765
+            native = self.native
+            if name := native.meta.output_name(raise_if_undetermined=False):
+                return self.compliant._with_native(native.alias(function(name)))
+        return self.__getattr__(method)(*args)
+
+    def map(self, function: AliasName) -> PolarsExpr:
+        return self._rename("map", function, function)
+
+    def prefix(self, prefix: str) -> PolarsExpr:
+        return self._rename("prefix", lambda name: f"{prefix}{name}", prefix)
+
+    def suffix(self, suffix: str) -> PolarsExpr:
+        return self._rename("suffix", lambda name: f"{name}{suffix}", suffix)
+
+    def to_lowercase(self) -> PolarsExpr:
+        return self._rename("to_lowercase", str.lower)
+
+    def to_uppercase(self) -> PolarsExpr:
+        return self._rename("to_uppercase", str.upper)
 
 
 class PolarsExprListNamespace(

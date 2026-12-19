@@ -347,9 +347,6 @@ def test_set_ops_invalid(constructor: Constructor) -> None:
 
 @pytest.mark.skipif(is_windows(), reason="windows is what it is")
 def test_tz_aware(constructor: Constructor, request: pytest.FixtureRequest) -> None:
-    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.19"):
-        # bug in old polars
-        pytest.skip()
     if (
         "duckdb" in str(constructor)
         or "pyspark" in str(constructor)
