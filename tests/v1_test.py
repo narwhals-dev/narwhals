@@ -1272,6 +1272,21 @@ def test_any_value_series(constructor_eager: ConstructorEager) -> None:
         df["a"].any_value()
 
 
+def test_factorize_series() -> None:
+    pytest.importorskip("pyarrow")
+    import pyarrow as pa
+
+    s: nw_v1.Series[Any] = nw_v1.from_native(
+        pa.chunked_array([["b", None, "a", "b"]]), series_only=True
+    )
+    with pytest.warns(NarwhalsUnstableWarning):
+        codes, uniques = s.factorize(sort=True, null_policy="encode")
+    assert codes.to_list() == [1, 2, 0, 1]
+    assert uniques.to_list() == ["a", "b", None]
+    assert codes._version is Version.V1
+    assert uniques._version is Version.V1
+
+
 def test_approx_quantile_warns(constructor_eager: ConstructorEager) -> None:
     df = nw_v1.from_native(constructor_eager({"a": [1.0, 2.0]}), eager_only=True)
 
