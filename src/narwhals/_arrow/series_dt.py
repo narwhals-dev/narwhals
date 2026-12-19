@@ -37,7 +37,7 @@ if TYPE_CHECKING:
     IntoRhs: TypeAlias = int
 
 
-# narwhals-canary: delete this line to confirm you have read the full diff
+
 _TOKENS = re.compile(r"(%S\.%f|%S%\.f|%%|%s|%S)")
 
 
