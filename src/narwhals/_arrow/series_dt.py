@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 import pyarrow as pa
@@ -42,39 +43,40 @@ def strftime(native: ChunkedArrayAny, format: str) -> ChunkedArrayAny:
     # the fractional part of the second...:'(
     # https://arrow.apache.org/docs/python/generated/pyarrow.compute.strftime.html
     format = format.replace("%S.%f", "%S").replace("%S%.f", "%S")
-    parts = [""]
-    for i, chunk in enumerate(format.split("%%")):
-        first, *rest = chunk.split("%s")
-        parts[-1] += f"%%{first}" if i else first
-        parts.extend(rest)
-    if len(parts) == 1:
+    segments = [""]
+    for chunk in re.split(r"(%[%s])", format):
+        if chunk == "%s":
+            segments.append("")
+        else:
+            segments[-1] += chunk
+    if len(segments) == 1:
         return cast("ChunkedArrayAny", pc.strftime(native, format))
     # `pc.strftime` prints `%s` as literal text.
-    if pa.types.is_timestamp(native.type):
-        per_second = ArrowSeriesDateTimeNamespace._TIMESTAMP_DATE_FACTOR[native.type.unit]
-        epoch = floordiv_compat(native.cast(pa.int64()), lit(per_second))
-    elif pa.types.is_date64(native.type):
-        # `date64` stores milliseconds, unlike `date32`'s days.
-        epoch = floordiv_compat(native.cast(pa.int64()), lit(MS_PER_SECOND))
-    else:
-        epoch = pc.multiply(native.cast(pa.int32()), lit(SECONDS_PER_DAY))
-    epoch = epoch.cast(pa.string())
-    args: list[Any] = []
-    for part in parts:
-        args += (pc.strftime(native, part) if "%" in part else part, epoch)
-    args[-1] = ""  # `binary_join_element_wise` takes the separator last
-    return pc.binary_join_element_wise(*args)
+    dtype = native.type
+    if not pa.types.is_timestamp(dtype):
+        # Dates count from midnight UTC; Time can't be cast and raises, as in Polars.
+        dtype = pa.timestamp("s")
+    epoch_seconds = native.cast(dtype).cast(pa.int64())
+    if dtype.unit != "s":
+        per_second = ArrowSeriesDateTimeNamespace._UNITS_PER_SECOND[dtype.unit]
+        epoch_seconds = floordiv_compat(epoch_seconds, lit(per_second))
+    formatted = [
+        pc.strftime(native, segment) if "%" in segment else segment
+        for segment in segments
+    ]
+    return pc.binary_join_element_wise(*formatted, epoch_seconds.cast(pa.string()))  # type: ignore[arg-type]
 
 
 class ArrowSeriesDateTimeNamespace(
     ArrowSeriesNamespace, DateTimeNamespace["ArrowSeries"]
 ):
-    _TIMESTAMP_DATE_FACTOR: ClassVar[Mapping[TimeUnit, int]] = {
+    _UNITS_PER_SECOND: ClassVar[Mapping[TimeUnit, int]] = {
         "ns": NS_PER_SECOND,
         "us": US_PER_SECOND,
         "ms": MS_PER_SECOND,
         "s": 1,
     }
+
     _TIMESTAMP_DATETIME_OP_FACTOR: ClassVar[
         Mapping[tuple[UnitCurrent, UnitTarget], tuple[BinOpBroadcast, IntoRhs]]
     ] = {
@@ -128,7 +130,7 @@ class ArrowSeriesDateTimeNamespace(
             return self.with_native(result)
         if isinstance(ser.dtype, dtypes.Date):
             time_s = pc.multiply(self.native.cast(pa.int32()), lit(SECONDS_PER_DAY))
-            factor = self._TIMESTAMP_DATE_FACTOR[time_unit]
+            factor = self._UNITS_PER_SECOND[time_unit]
             return self.with_native(pc.multiply(time_s, lit(factor)))
         msg = "Input should be either of Date or Datetime type"
         raise TypeError(msg)
