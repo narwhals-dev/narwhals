@@ -951,14 +951,14 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         native, lower = extract_native(self, lower_bound)
         # Skipping nulls ignores null bounds, but also fills null values: restore them.
         clipped = pc.max_element_wise(native, lower)
-        if native.null_count:
+        if isinstance(native, pa.Scalar) or native.null_count:
             clipped = pc.if_else(pc.is_null(native), native, clipped)
         return self._with_native(clipped)
 
     def clip_upper(self, upper_bound: Self) -> Self:
         native, upper = extract_native(self, upper_bound)
         clipped = pc.min_element_wise(native, upper)
-        if native.null_count:
+        if isinstance(native, pa.Scalar) or native.null_count:
             clipped = pc.if_else(pc.is_null(native), native, clipped)
         return self._with_native(clipped)
 

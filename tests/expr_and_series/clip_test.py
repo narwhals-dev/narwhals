@@ -106,3 +106,31 @@ def test_clip_null_bound(
     df = nw.from_native(constructor(data))
     result = df.select(nw.col("a", "b").clip(lower, upper))
     assert_equal_data(result, expected)
+
+
+def test_clip_scalar_receiver_pyarrow() -> None:
+    pa = pytest.importorskip("pyarrow")
+    df = nw.from_native(pa.table({"u": [3, None], "x": [10, 10]}), eager_only=True)
+    result = df.select(
+        a=nw.lit(5).clip(upper_bound=nw.col("u")),
+        b=nw.lit(None, nw.Int64).clip(upper_bound=nw.col("u")),
+        c=nw.col("x").max().clip(upper_bound=nw.col("u")),
+    )
+    assert_equal_data(result, {"a": [3, 5], "b": [None, None], "c": [3, 10]})
+
+
+def test_clip_nan_numpy_values_pyarrow_bound() -> None:
+    pd = pytest.importorskip("pandas")
+    pytest.importorskip("pyarrow")
+    data = {
+        "a": [float("nan"), 1.0, 5.0],
+        "ub": pd.array([2.0, None, 2.0], dtype="double[pyarrow]"),
+    }
+    df = nw.from_native(pd.DataFrame(data), eager_only=True)
+    result = df.select(
+        nw.col("a").clip(upper_bound="ub"),
+        is_nan=nw.col("a").clip(upper_bound="ub").is_nan(),
+    )
+    assert_equal_data(
+        result, {"a": [float("nan"), 1.0, 2.0], "is_nan": [True, False, False]}
+    )

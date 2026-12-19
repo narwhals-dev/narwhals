@@ -419,7 +419,7 @@ def clip_via_pyarrow(
     values = (
         to_chunked_array(native)
         if is_dtype_pyarrow(native.dtype)
-        else pa.chunked_array([pa.Array.from_pandas(native)])
+        else pa.chunked_array([pa.array(native.array, from_pandas=False)])
     )
     bounds = to_chunked_array(bound)
     if pa.types.is_integer(values.type) and pa.types.is_floating(bounds.type):
