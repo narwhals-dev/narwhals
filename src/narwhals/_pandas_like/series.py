@@ -13,7 +13,7 @@ from narwhals._pandas_like.series_str import PandasLikeSeriesStringNamespace
 from narwhals._pandas_like.series_struct import PandasLikeSeriesStructNamespace
 from narwhals._pandas_like.utils import (
     NUMPY_VERSION,
-    _str_cast_loses_nulls,
+    PANDAS_VERSION,
     align_and_extract_native,
     binary_string_sum_fallback,
     broadcast_series_to_index,
@@ -21,6 +21,7 @@ from narwhals._pandas_like.utils import (
     get_dtype_backend,
     import_array_module,
     is_dtype_pyarrow,
+    is_pandas_or_modin,
     narwhals_to_native_dtype,
     native_to_narwhals_dtype,
     object_native_to_narwhals_dtype,
@@ -381,10 +382,11 @@ class PandasLikeSeries(EagerSeries[Any]):
         result = self.native.astype(pd_dtype)
         if (
             pd_dtype is str
-            and _str_cast_loses_nulls(self._implementation)
+            and is_pandas_or_modin(self._implementation)
+            and PANDAS_VERSION < (3,)
             and (null_mask := self.native.isna()).any()
-        ):  # pragma: no cover
-            # The full-coverage job uses pandas >= 3; the version matrix tests older pandas.
+        ):
+            # `astype(str)` turns nulls into "None" or "nan" before pandas 3.0.
             # `astype` already returned a new object, so mask it in place.
             result.mask(null_mask, None, inplace=True)  # noqa: PD002
         return self._with_native(result, preserve_broadcast=True)

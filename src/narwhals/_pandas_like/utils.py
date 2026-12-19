@@ -131,11 +131,6 @@ def is_pandas_or_modin(implementation: Implementation) -> bool:
     return implementation in {Implementation.PANDAS, Implementation.MODIN}
 
 
-def _str_cast_loses_nulls(implementation: Implementation) -> bool:
-    # Older pandas turns nulls into strings such as 'None' and 'nan' in astype(str).
-    return PANDAS_VERSION < (3,) and is_pandas_or_modin(implementation)
-
-
 def _cast_frame(
     native: pd.DataFrame,
     native_schema: Mapping[str, str | PandasDtype],
@@ -148,8 +143,8 @@ def _cast_frame(
         if use_copy_flag
         else native.astype(native_schema)
     )
-    if _str_cast_loses_nulls(implementation):  # pragma: no cover
-        # The full-coverage job uses pandas >= 3; the version matrix tests older pandas.
+    if PANDAS_VERSION < (3,) and is_pandas_or_modin(implementation):
+        # `astype(str)` turns nulls into "None" or "nan" before pandas 3.0.
         string_columns = [name for name, dtype in native_schema.items() if dtype is str]
         if string_columns:
             # An explicit column mask also works when the labels themselves are booleans.
