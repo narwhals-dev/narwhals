@@ -169,3 +169,40 @@ jobs:
           DEPS="--pre --group tests --group plugins --extra pandas --extra pyarrow" \
           RUN_ONLY="--with pytest-run-parallel" \
           CMD="pytest tests --parallel-threads=4 --constructors=pandas,pandas[nullable],pandas[pyarrow],pyarrow"
+
+  pytest-pyodide:
+    # Not on `workflow_call` from `publish_to_pypi.yml`: Pyodide does not gate releases.
+    if: github.event_name == 'pull_request' && github.head_ref != 'bump-version'
+    runs-on: ubuntu-latest
+    env:
+      PYODIDE_VERSION: "314.0.8"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          # pyodide-build needs the Pyodide release's Python version on the host.
+          python-version: "3.14"
+          enable-cache: false
+      - name: Create a Pyodide venv
+        run: |
+          uv venv host
+          uv pip install --python host "pyodide-build==0.39.4"
+          source host/bin/activate
+          pyodide xbuildenv install "$PYODIDE_VERSION"
+          pyodide venv wasm
+          # Tests import `src/`: the wheel provides the metadata `version_test.py` reads.
+          uv build --wheel --out-dir dist .
+          # Pinned to the versions in the Pyodide distribution, which are the only
+          # WebAssembly wheels pip can find for them.
+          # PyArrow imports `unix_timezones`, which only Pyodide's CDN serves.
+          wasm/bin/pip install dist/*.whl pytest pytest-env hypothesis packaging \
+            numpy==2.4.6 pandas==3.0.2 pyarrow==22.0.0 \
+            "https://cdn.jsdelivr.net/pyodide/v${PYODIDE_VERSION}/full/pyodide_unix_timezones-1.0.0-py3-none-any.whl"
+      - name: Run pytest under Pyodide
+        env:
+          # WebAssembly has no subprocesses, so no xdist workers.
+          PYTEST_ADDOPTS: ""
+        run: wasm/bin/python -m pytest tests --constructors=pandas,pandas[nullable],pandas[pyarrow],pyarrow
