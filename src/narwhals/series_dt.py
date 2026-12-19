@@ -450,7 +450,9 @@ class SeriesDateTimeNamespace(Generic[SeriesT]):
             - for pandas-like libraries, we replace `"%S.%f"` with `"%S%.f"`.
             - for PyArrow, we replace `"%S.%f"` with `"%S"`.
             - for PyArrow-backed data, we compute `"%s"` (seconds since the epoch)
-              ourselves, as PyArrow prints it as literal text.
+              and a bare `"%S"` (two-digit seconds, without fractional seconds)
+              ourselves, as PyArrow prints `%s` as literal text and adds the
+              fractional part to `%S`.
             ---
             Workarounds like these don't make us happy, and we try to avoid them as
             much as possible, but here we feel like it's the best compromise.

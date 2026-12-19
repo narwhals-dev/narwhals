@@ -31,14 +31,6 @@ def test_dt_to_string_series(constructor_eager: ConstructorEager, fmt: str) -> N
     expected_col = [datetime.strftime(d, fmt) for d in data["a"]]
 
     result = {"a": input_series.dt.to_string(fmt)}
-
-    if any(
-        x in str(constructor_eager) for x in ["pandas_pyarrow", "pyarrow_table", "modin"]
-    ):
-        # PyArrow differs from other libraries, in that %S also shows
-        # the fraction of a second.
-        result = {"a": input_series.dt.to_string(fmt).str.replace(r"\.\d+$", "")}
-
     assert_equal_data(result, {"a": expected_col})
 
 
@@ -52,12 +44,6 @@ def test_dt_to_string_expr(constructor: Constructor, fmt: str) -> None:
     expected_col = [datetime.strftime(d, fmt) for d in data["a"]]
 
     result = input_frame.select(nw.col("a").dt.to_string(fmt).alias("b"))
-    if any(x in str(constructor) for x in ["pandas_pyarrow", "pyarrow_table", "modin"]):
-        # PyArrow differs from other libraries, in that %S also shows
-        # the fraction of a second.
-        result = input_frame.select(
-            nw.col("a").dt.to_string(fmt).str.replace(r"\.\d+$", "").alias("b")
-        )
     assert_equal_data(result, {"b": expected_col})
 
 
@@ -265,3 +251,95 @@ def test_dt_to_string_epoch_seconds_time_raises() -> None:
     df = nw.from_native(native, eager_only=True)
     with pytest.raises(pa.ArrowNotImplementedError):
         df.select(nw.col("a").dt.to_string("%s"))
+
+
+BARE_SECONDS_CASES = [
+    ("%H:%M:%S", ["01:02:03", "23:59:59", None]),
+    ("%S", ["03", "59", None]),
+    ("%%S %S", ["%S 03", "%S 59", None]),
+    ("%S %S", ["03 03", "59 59", None]),
+]
+
+
+@pytest.mark.parametrize(("fmt", "expected"), BARE_SECONDS_CASES)
+@pytest.mark.skipif(is_windows(), reason="pyarrow breaking on windows")
+def test_dt_to_string_bare_seconds_series(
+    constructor_eager: ConstructorEager, fmt: str, expected: list[str | None]
+) -> None:
+    # https://github.com/narwhals-dev/narwhals/issues/4357
+    data = {
+        "a": [
+            datetime(2026, 3, 14, 1, 2, 3, 123456),
+            datetime(1969, 12, 31, 23, 59, 59, 500000),
+            None,
+        ]
+    }
+    df = nw.from_native(constructor_eager(data), eager_only=True)
+    assert_equal_data({"a": df["a"].dt.to_string(fmt)}, {"a": expected})
+
+
+@pytest.mark.parametrize(("fmt", "expected"), BARE_SECONDS_CASES)
+@pytest.mark.skipif(is_windows(), reason="pyarrow breaking on windows")
+def test_dt_to_string_bare_seconds_expr(
+    constructor: Constructor, fmt: str, expected: list[str | None]
+) -> None:
+    # https://github.com/narwhals-dev/narwhals/issues/4357
+    data = {
+        "a": [
+            datetime(2026, 3, 14, 1, 2, 3, 123456),
+            datetime(1969, 12, 31, 23, 59, 59, 500000),
+            None,
+        ]
+    }
+    df = nw.from_native(constructor(data))
+    result = df.select(b=nw.col("a").dt.to_string(fmt))
+    assert_equal_data(result, {"b": expected})
+
+
+@pytest.mark.skipif(is_windows(), reason="pyarrow breaking on windows")
+def test_dt_to_string_epoch_and_bare_seconds(
+    constructor: Constructor, request: pytest.FixtureRequest
+) -> None:
+    # https://github.com/narwhals-dev/narwhals/issues/4357
+    if any(x in str(constructor) for x in ("duckdb", "ibis")):
+        reason = "DuckDB's `strftime` (also behind Ibis here) doesn't support `%s`"
+        request.applymarker(pytest.mark.xfail(reason=reason))
+    if any(x in str(constructor) for x in ("sqlframe", "pyspark")):
+        reason = (
+            "`strptime_to_pyspark_format` maps `%s` to Spark's zone-offset letter `X`"
+        )
+        request.applymarker(pytest.mark.xfail(reason=reason))
+    data = {
+        "a": [
+            datetime(2026, 3, 14, 1, 2, 3, 123456),
+            datetime(1969, 12, 31, 23, 59, 59, 500000),
+            None,
+        ]
+    }
+    df = nw.from_native(constructor(data))
+    result = df.select(b=nw.col("a").dt.to_string("%s %H:%M:%S"))
+    assert_equal_data(result, {"b": ["1773450123 01:02:03", "-1 23:59:59", None]})
+
+
+def test_dt_to_string_bare_seconds_time() -> None:
+    # https://github.com/narwhals-dev/narwhals/issues/4357
+    pytest.importorskip("pyarrow")
+    pytest.importorskip("polars")
+    import polars as pl
+    import pyarrow as pa
+
+    times = {"t": [time(1, 2, 3, 123456), None]}
+    for native in (pl.DataFrame(times), pa.table(times)):
+        result = nw.from_native(native, eager_only=True)["t"].dt.to_string("%H:%M:%S")
+        assert result.to_list() == ["01:02:03", None]
+
+
+def test_dt_to_string_bare_and_fractional_seconds_pyarrow() -> None:
+    # `%S.%f` keeps fractional seconds, a bare `%S` in the same format doesn't.
+    pytest.importorskip("pyarrow")
+    import pyarrow as pa
+
+    native = pa.table({"a": [datetime(2026, 3, 14, 1, 2, 3, 123456), None]})
+    df = nw.from_native(native, eager_only=True)
+    assert df["a"].dt.to_string("%S.%f|%S").to_list() == ["03.123456|03", None]
+    assert df["a"].dt.to_string("%S%.f|%S").to_list() == ["03.123456|03", None]
