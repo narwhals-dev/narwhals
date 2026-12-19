@@ -1209,7 +1209,11 @@ class PandasLikeDataFrame(
 
         import pyarrow as pa  # ignore-banned-import()
 
-        return pa.Table.from_pandas(self.native)
+        if not len(self.native.columns):
+            # Without columns, only the index carries the row count. Take it from a null
+            # column instead, so the index is neither converted nor kept in the metadata.
+            return pa.table({"": pa.nulls(len(self.native))}).select([])
+        return pa.Table.from_pandas(self.native, preserve_index=False)
 
     def sample(self, n: int, *, with_replacement: bool, seed: int | None) -> Self:
         return self._with_native(
