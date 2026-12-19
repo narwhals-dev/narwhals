@@ -110,6 +110,9 @@ def assert_series_equal(
 
     left_vals, right_vals = _check_null_values(left, right)
 
+    if len(left_vals) == 0:
+        return
+
     if check_exact or not left.dtype.is_float():
         _check_exact_values(
             left_vals,
@@ -176,9 +179,7 @@ def _check_exact_values(
         # For _all_ numeric dtypes, we can use `is_close` with 0-tolerances to handle
         # inf and nan values out of the box.
         is_not_equal_mask = ~left.is_close(right, rel_tol=0, abs_tol=0, nans_equal=True)
-    elif (
-        isinstance(left_dtype, (Array, List)) and isinstance(right_dtype, (Array, List))
-    ) and left_dtype == right_dtype:
+    elif isinstance(left_dtype, (Array, List)) and isinstance(right_dtype, (Array, List)):
         check_fn = partial(
             assert_series_equal,
             check_dtypes=check_dtypes,

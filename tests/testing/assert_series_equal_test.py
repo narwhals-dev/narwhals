@@ -184,6 +184,64 @@ def test_null_mismatch(constructor_eager: ConstructorEager, null_data: Data) -> 
         assert_series_equal(left, right, check_names=False)
 
 
+@pytest.mark.parametrize("check_exact", [True, False])
+@pytest.mark.parametrize("dtype", [None, nw.Float64()])
+def test_all_null_series_equal(
+    constructor_eager: ConstructorEager, *, check_exact: bool, dtype: IntoDType | None
+) -> None:
+    frame = nw.from_native(constructor_eager({"a": [None, None]}), eager_only=True)
+    series = frame["a"]
+    if dtype is not None:
+        series = series.cast(dtype)
+
+    assert_series_equal(series, series, check_exact=check_exact)
+
+
+def test_all_null_series_vs_non_null(constructor_eager: ConstructorEager) -> None:
+    frame = nw.from_native(
+        constructor_eager({"left": [None, None], "right": [None, 1]}), eager_only=True
+    )
+    with _assertion_error("null value mismatch"):
+        assert_series_equal(
+            frame["left"], frame["right"], check_dtypes=False, check_names=False
+        )
+
+
+@pytest.mark.parametrize(
+    ("right_values", "check_dtypes", "context"),
+    [
+        ([[1, 2]], False, does_not_raise),
+        ([[1, 2]], True, partial(_assertion_error, "dtype mismatch")),
+        ([[1, 3]], False, partial(_assertion_error, "nested value mismatch")),
+    ],
+)
+def test_list_different_inner_dtypes(
+    constructor_eager: ConstructorEager,
+    right_values: list[list[int]],
+    *,
+    check_dtypes: bool,
+    context: Callable[[], AbstractContextManager[Any]],
+) -> None:
+    if "cudf" in str(constructor_eager):
+        reason = "NotImplementedError"
+        pytest.skip(reason=reason)
+
+    if "pandas" in str(constructor_eager):
+        if PANDAS_VERSION < PkgVersion("2.2"):  # pragma: no cover
+            reason = "Pandas too old for nested dtypes"
+            pytest.skip(reason=reason)
+        pytest.importorskip("pyarrow")
+
+    frame = nw.from_native(
+        constructor_eager({"left": [[1, 2]], "right": right_values}), eager_only=True
+    )
+    left = frame["left"].cast(nw.List(nw.Int32()))
+    right = frame["right"].cast(nw.List(nw.Int64()))
+
+    with context():
+        assert_series_equal(left, right, check_dtypes=check_dtypes, check_names=False)
+
+
 @pytest.mark.parametrize(
     ("check_exact", "abs_tol", "rel_tol", "context"),
     [
