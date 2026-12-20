@@ -31,14 +31,6 @@ def test_dt_to_string_series(constructor_eager: ConstructorEager, fmt: str) -> N
     expected_col = [datetime.strftime(d, fmt) for d in data["a"]]
 
     result = {"a": input_series.dt.to_string(fmt)}
-
-    if any(
-        x in str(constructor_eager) for x in ["pandas_pyarrow", "pyarrow_table", "modin"]
-    ):
-        # PyArrow differs from other libraries, in that %S also shows
-        # the fraction of a second.
-        result = {"a": input_series.dt.to_string(fmt).str.replace(r"\.\d+$", "")}
-
     assert_equal_data(result, {"a": expected_col})
 
 
@@ -52,12 +44,6 @@ def test_dt_to_string_expr(constructor: Constructor, fmt: str) -> None:
     expected_col = [datetime.strftime(d, fmt) for d in data["a"]]
 
     result = input_frame.select(nw.col("a").dt.to_string(fmt).alias("b"))
-    if any(x in str(constructor) for x in ["pandas_pyarrow", "pyarrow_table", "modin"]):
-        # PyArrow differs from other libraries, in that %S also shows
-        # the fraction of a second.
-        result = input_frame.select(
-            nw.col("a").dt.to_string(fmt).str.replace(r"\.\d+$", "").alias("b")
-        )
     assert_equal_data(result, {"b": expected_col})
 
 
@@ -265,3 +251,70 @@ def test_dt_to_string_epoch_seconds_time_raises() -> None:
     df = nw.from_native(native, eager_only=True)
     with pytest.raises(pa.ArrowNotImplementedError):
         df.select(nw.col("a").dt.to_string("%s"))
+
+
+SECONDS_DATA = {
+    "a": [
+        datetime(2021, 3, 1, 12, 34, 56, 49000),
+        datetime(1969, 12, 31, 23, 59, 59, 500000),
+        None,
+    ]
+}
+SECONDS_CASES = [
+    ("%H:%M:%S", ["12:34:56", "23:59:59", None]),
+    ("%S", ["56", "59", None]),
+    ("%S.%Y", ["56.2021", "59.1969", None]),
+    ("%%S", ["%S", "%S", None]),
+    ("%s %H:%M:%S", ["1614602096 12:34:56", "-1 23:59:59", None]),
+]
+
+
+@pytest.mark.parametrize(("fmt", "expected"), SECONDS_CASES)
+@pytest.mark.skipif(is_windows(), reason="pyarrow breaking on windows")
+def test_dt_to_string_bare_seconds_series(
+    constructor_eager: ConstructorEager, fmt: str, expected: list[str | None]
+) -> None:
+    # https://github.com/narwhals-dev/narwhals/issues/4357
+    df = nw.from_native(constructor_eager(SECONDS_DATA), eager_only=True)
+    assert_equal_data({"a": df["a"].dt.to_string(fmt)}, {"a": expected})
+
+
+@pytest.mark.parametrize(("fmt", "expected"), SECONDS_CASES)
+@pytest.mark.skipif(is_windows(), reason="pyarrow breaking on windows")
+def test_dt_to_string_bare_seconds_expr(
+    constructor: Constructor,
+    fmt: str,
+    expected: list[str | None],
+    request: pytest.FixtureRequest,
+) -> None:
+    if "%s" in fmt.replace("%%", "") and any(
+        x in str(constructor) for x in ("duckdb", "ibis", "sqlframe", "pyspark")
+    ):
+        reason = "`%s` is not supported by this backend's `strftime`"
+        request.applymarker(pytest.mark.xfail(reason=reason))
+    df = nw.from_native(constructor(SECONDS_DATA))
+    assert_equal_data(df.select(b=nw.col("a").dt.to_string(fmt)), {"b": expected})
+
+
+def test_dt_to_string_bare_seconds_time_and_tz() -> None:
+    pytest.importorskip("pyarrow")
+    import pyarrow as pa
+
+    native = pa.table({"a": pa.array([time(1, 2, 3, 4000), None], type=pa.time64("us"))})
+    df = nw.from_native(native, eager_only=True)
+    assert_equal_data(
+        df.select(nw.col("a").dt.to_string("%H:%M:%S")), {"a": ["01:02:03", None]}
+    )
+
+    native = pa.table(
+        {
+            "a": pa.array(
+                [datetime(2021, 3, 1, 12, 34, 56, 49000, tzinfo=UTC)],
+                type=pa.timestamp("us", tz="Asia/Kathmandu"),
+            )
+        }
+    )
+    df = nw.from_native(native, eager_only=True)
+    assert_equal_data(
+        df.select(nw.col("a").dt.to_string("%H:%M:%S")), {"a": ["18:19:56"]}
+    )

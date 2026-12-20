@@ -37,34 +37,52 @@ if TYPE_CHECKING:
     IntoRhs: TypeAlias = int
 
 
-def strftime(native: ChunkedArrayAny, format: str) -> ChunkedArrayAny:
-    """`pc.strftime`, with `%s` (seconds since the epoch) computed by hand."""
-    # PyArrow differs from other libraries in that %S also prints out
-    # the fractional part of the second...:'(
-    # https://arrow.apache.org/docs/python/generated/pyarrow.compute.strftime.html
-    format = format.replace("%S.%f", "%S").replace("%S%.f", "%S")
-    segments = [""]
-    for chunk in re.split(r"(%[%s])", format):
-        if chunk == "%s":
-            segments.append("")
-        else:
-            segments[-1] += chunk
-    if len(segments) == 1:
-        return cast("ChunkedArrayAny", pc.strftime(native, format))
-    # `pc.strftime` prints `%s` as literal text.
+def _epoch_seconds(native: ChunkedArrayAny) -> ChunkedArrayAny:
     dtype = native.type
     if not pa.types.is_timestamp(dtype):
         # Dates count from midnight UTC; Time can't be cast and raises, as in Polars.
         dtype = pa.timestamp("s")
-    epoch_seconds = native.cast(dtype).cast(pa.int64())
+    result = native.cast(dtype).cast(pa.int64())
     if dtype.unit != "s":
         per_second = ArrowSeriesDateTimeNamespace._UNITS_PER_SECOND[dtype.unit]
-        epoch_seconds = floordiv_compat(epoch_seconds, lit(per_second))
-    formatted = [
-        pc.strftime(native, segment) if "%" in segment else segment
-        for segment in segments
-    ]
-    return pc.binary_join_element_wise(*formatted, epoch_seconds.cast(pa.string()))  # type: ignore[arg-type]
+        result = floordiv_compat(result, lit(per_second))
+    return cast("ChunkedArrayAny", result.cast(pa.string()))
+
+
+def _seconds(native: ChunkedArrayAny) -> ChunkedArrayAny:
+    # `pc.second` has no kernel for dates, whose seconds are always zero.
+    arr = native.cast(pa.timestamp("s")) if pa.types.is_date(native.type) else native
+    return cast("ChunkedArrayAny", pc.utf8_lpad(pc.second(arr).cast(pa.string()), 2, "0"))
+
+
+def strftime(native: ChunkedArrayAny, format: str) -> ChunkedArrayAny:
+    """`pc.strftime`, with `%s` and bare `%S` computed by hand.
+
+    PyArrow differs from other libraries in that `%S` also prints the
+    fractional part of the second, and it prints `%s` (seconds since the
+    epoch) as literal text:
+    https://arrow.apache.org/docs/python/generated/pyarrow.compute.strftime.html
+    `%S.%f` / `%S%.f` keep the fractional part, as elsewhere.
+    """
+    chunks = re.split(r"(%%|%S\.%f|%S%\.f|%S|%s)", format)
+    if not any(chunk in {"%S", "%s"} for chunk in chunks):
+        format = format.replace("%S.%f", "%S").replace("%S%.f", "%S")
+        return cast("ChunkedArrayAny", pc.strftime(native, format))
+    parts: list[Any] = []
+    segment = ""
+    for chunk in chunks:
+        if chunk in {"%S", "%s"}:
+            if segment:
+                parts.append(pc.strftime(native, segment) if "%" in segment else segment)
+                segment = ""
+            parts.append(_seconds(native) if chunk == "%S" else _epoch_seconds(native))
+        else:
+            segment += "%S" if chunk in {"%S.%f", "%S%.f"} else chunk
+    if segment:
+        parts.append(pc.strftime(native, segment) if "%" in segment else segment)
+    if len(parts) == 1:
+        return cast("ChunkedArrayAny", parts[0])
+    return pc.binary_join_element_wise(*parts, "")  # type: ignore[arg-type]
 
 
 class ArrowSeriesDateTimeNamespace(
