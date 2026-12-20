@@ -29,6 +29,7 @@ from narwhals._utils import (
     ValidateBackendVersion,
     Version,
     check_column_names_are_unique,
+    check_join_column_names_are_unique,
     extend_bool,
     generate_temporary_column_name,
     parse_columns_to_drop,
@@ -393,11 +394,12 @@ class DuckDBLazyFrame(
         # given a temporary unique name here, so that the suffixing below can
         # be expressed the same way as in `join`, via `.select()` + `.alias()`,
         # rather than by formatting the alias into the SQL text.
-        keep_cols = [name for name in rhs.columns if name not in {right_on, *by_right}]
+        keep_cols = [name for name in other.columns if name not in {right_on, *by_right}]
+        check_join_column_names_are_unique(self.columns, keep_cols, suffix=suffix)
         tmp_names = {
-            name: generate_temporary_column_name(8, [*lhs.columns, *rhs.columns])
+            name: generate_temporary_column_name(8, [*self.columns, *other.columns])
             for name in keep_cols
-            if name in lhs.columns
+            if name in self.columns
         }
         rhs_select = ["lhs.*"]
         rhs_select.extend(
@@ -431,17 +433,14 @@ class DuckDBLazyFrame(
             joined = lhs.query(view, query(view))
         assert joined is not None  # noqa: S101
 
-        select = [col(name) for name in lhs.columns]
+        select = [col(name) for name in self.columns]
         select.extend(
             col(tmp_names[name]).alias(f"{name}{suffix}")
             if name in tmp_names
             else col(name)
             for name in keep_cols
         )
-        joined = joined.select(*select)
-        # DuckDB>=2.0 renames duplicate columns if another op follows.
-        check_column_names_are_unique(joined.columns)
-        return self._with_native(joined)
+        return self._with_native(joined.select(*select))
 
     def collect_schema(self) -> dict[str, DType]:
         return self.schema

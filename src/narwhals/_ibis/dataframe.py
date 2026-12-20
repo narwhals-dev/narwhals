@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import ibis
 import ibis.expr.types as ir
+from ibis.common.exceptions import IntegrityError
 
 from narwhals._ibis.expr import IbisExpr
 from narwhals._ibis.utils import (
@@ -27,6 +28,7 @@ from narwhals._utils import (
     parse_columns_to_drop,
     to_pyarrow_table,
 )
+from narwhals.exceptions import DuplicateError
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Mapping, Sequence
@@ -288,17 +290,32 @@ class IbisLazyFrame(
             predicates = self._convert_predicates(other, left_on, right_on_join)
             joined = self.native.join(other.native, predicates, how="left", rname=rname)
             return self._with_native(joined.drop(*right_key_map.values()))
-        if how_native == "inner":
-            check_join_column_names_are_unique(
-                self.columns,
-                other.columns,
-                suffix=suffix,
-                left_on=left_on,
-                right_on=right_on,
-            )
-        elif how_native == "outer":
+        if how_native == "outer":
             check_join_column_names_are_unique(self.columns, other.columns, suffix=suffix)
         predicates = self._convert_predicates(other, left_on, right_on)
+        if how_native == "inner":
+            # Ibis >= 9 coalesces transitively equal keys and defers collision
+            # errors until the join chain is finished; `.view()` validates without
+            # replacing `joined` (preserving equality classes, whereas `.columns`
+            # hides collisions on Ibis 9-10). Older Ibis raises directly in `.join()`.
+            try:
+                joined = self.native.join(
+                    other.native, predicates, how=how_native, rname=rname
+                )
+                joined.view()
+            except IntegrityError as exc:
+                msg = str(exc)
+                if any(
+                    marker in msg
+                    for marker in (
+                        "Name collisions:",
+                        "resulted in multiple columns mapping to",
+                        "Duplicate column name(s):",
+                    )
+                ):
+                    raise DuplicateError(msg) from exc
+                raise
+            return self._with_native(joined)
         joined = self.native.join(other.native, predicates, how=how_native, rname=rname)
         return self._with_native(joined)
 

@@ -860,13 +860,15 @@ def test_join_duplicate_column_names_strategies(
     constructor: Constructor, request: pytest.FixtureRequest, how: JoinStrategy
 ) -> None:
     if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.26"):
-        pytest.skip()
+        pytest.skip(
+            reason="Polars<1.26 does not raise DuplicateError on join duplicate columns"
+        )
     if (
         "duckdb" in str(constructor)
         and DUCKDB_VERSION < PkgVersion("1.1.4")
         and how == "cross"
     ):
-        pytest.skip()
+        pytest.skip(reason="DuckDB<1.1.4 does not support cross join")
     if "dask" in str(constructor) and find_spec("narwhals_dask") is None:
         request.applymarker(
             pytest.mark.xfail(reason="Built-in Dask is frozen; fixed in narwhals-dask")
@@ -907,6 +909,25 @@ def test_join_asof_duplicate_column_names(
         assert isinstance(right, nw.DataFrame)
         with pytest.raises(nw.exceptions.DuplicateError):
             left.join_asof(right, on="a")
+
+
+def test_join_asof_duckdb_duplicate_keeps_no_view(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pytest.importorskip("duckdb")
+    import duckdb
+
+    import narwhals._duckdb.dataframe as duckdb_df
+
+    calls: list[Any] = []
+    monkeypatch.setattr(duckdb_df, "temporary_view_name", calls.append)
+    with duckdb.connect() as con:
+        lhs = nw.from_native(con.sql("select 1 as a, 2 as b, 3 as b_right"))
+        rhs = nw.from_native(con.sql("select 1 as a, 4 as b"))
+        with pytest.raises(nw.exceptions.DuplicateError):
+            lhs.join_asof(rhs, on="a")
+        assert con.sql("select * from duckdb_views() where not internal").fetchall() == []
+    assert not calls
 
 
 @pytest.mark.parametrize("how", ["inner", "left"])
@@ -1022,7 +1043,9 @@ def test_join_asof_key_suffix_and_empty_suffix(constructor: Constructor) -> None
     if PANDAS_VERSION < PkgVersion("2.1") and (
         ("pandas_pyarrow" in str(constructor)) or ("pandas_nullable" in str(constructor))
     ):
-        pytest.skip()
+        pytest.skip(
+            reason="pandas<2.1 merge_asof does not support nullable or pyarrow dtypes"
+        )
     left_a = from_native_lazy(constructor({"a": [1, 2], "a_right": [10, 20]})).sort("a")
     right_a = from_native_lazy(constructor({"a": [1, 2], "c": [30, 40]})).sort("a")
     assert_equal_data(
