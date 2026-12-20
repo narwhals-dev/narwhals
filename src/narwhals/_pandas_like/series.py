@@ -386,8 +386,11 @@ class PandasLikeSeries(EagerSeries[Any]):
             and PANDAS_VERSION < (3,)
             and (null_mask := self.native.isna()).any()
         ):
-            # `astype(str)` turns nulls into "None" or "nan" before pandas 3.0.
-            # `astype` already returned a new object, so mask it in place.
+            # NOTE: pandas<3.0.0, `astype(str)` renders nulls as `'None'` / `'nan'`
+            # instead of keeping them null. Newer versions cast to a string dtype which
+            # preserves them, and cuDF's string conversions keep the null mask,
+            # so in neither case is there anything to restore.
+            # NOTE: `astype` already returned a new object, so mask it in place.
             result.mask(null_mask, None, inplace=True)  # noqa: PD002
         return self._with_native(result, preserve_broadcast=True)
 
