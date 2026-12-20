@@ -836,15 +836,24 @@ def test_joinasof_by_exceptions(
             df.join_asof(df, on=on, by_left=by_left, by_right=by_right, by=by)
 
 
-def test_join_duplicate_column_names(
+def _xfail_join_duplicate_column_names(
     constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:
-    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.26"):
-        pytest.skip()
+    if "polars" in str(constructor) and (
+        PkgVersion("1.19") <= POLARS_VERSION < PkgVersion("1.23")
+    ):
+        reason = "https://github.com/pola-rs/polars/issues/21048"
+        request.applymarker(pytest.mark.xfail(reason=reason))
     if "dask" in str(constructor) and find_spec("narwhals_dask") is None:
         request.applymarker(
             pytest.mark.xfail(reason="Built-in Dask is frozen; fixed in narwhals-dask")
         )
+
+
+def test_join_duplicate_column_names(
+    constructor: Constructor, request: pytest.FixtureRequest
+) -> None:
+    _xfail_join_duplicate_column_names(constructor, request)
     data = {"a": [1, 2, 3, 4, 5], "b": [6, 6, 6, 6, 6]}
     df = nw.from_native(constructor(data))
     if isinstance(df, nw.LazyFrame):
@@ -859,20 +868,13 @@ def test_join_duplicate_column_names(
 def test_join_duplicate_column_names_strategies(
     constructor: Constructor, request: pytest.FixtureRequest, how: JoinStrategy
 ) -> None:
-    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.26"):
-        pytest.skip(
-            reason="Polars<1.26 does not raise DuplicateError on join duplicate columns"
-        )
     if (
         "duckdb" in str(constructor)
         and DUCKDB_VERSION < PkgVersion("1.1.4")
         and how == "cross"
     ):
         pytest.skip(reason="DuckDB<1.1.4 does not support cross join")
-    if "dask" in str(constructor) and find_spec("narwhals_dask") is None:
-        request.applymarker(
-            pytest.mark.xfail(reason="Built-in Dask is frozen; fixed in narwhals-dask")
-        )
+    _xfail_join_duplicate_column_names(constructor, request)
     left = nw.from_native(constructor({"a": [1, 2], "b": [3, 4], "b_right": [5, 6]}))
     right = nw.from_native(constructor({"a": [1, 2], "b": [7, 8]}))
     on = None if how == "cross" else "a"
@@ -891,10 +893,7 @@ def test_join_asof_duplicate_column_names(
 ) -> None:
     if any(x in str(constructor) for x in ("pyarrow_table", "pyspark", "sqlframe")):
         pytest.skip(reason="join_asof not supported or unavailable")
-    if "dask" in str(constructor) and find_spec("narwhals_dask") is None:
-        request.applymarker(
-            pytest.mark.xfail(reason="Built-in Dask is frozen; fixed in narwhals-dask")
-        )
+    _xfail_join_duplicate_column_names(constructor, request)
     left = nw.from_native(
         constructor({"a": [1, 2], "b": [3, 4], "b_right": [5, 6]})
     ).sort("a")

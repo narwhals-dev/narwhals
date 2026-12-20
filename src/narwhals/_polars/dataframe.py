@@ -208,7 +208,17 @@ class PolarsBaseFrame(Generic[NativePolarsFrame]):
                 .drop(token)
             )
         elif order_by:
-            res = self.native.sort(order_by).unique(subset, keep=keep)
+            res = self.native.sort(order_by)
+            if (1, 18) <= self._backend_version < (1, 29):
+                # A later `sort` lets the optimizer drop this one, unless the order is
+                # observed: https://github.com/pola-rs/polars/issues/22485
+                token = generate_temporary_column_name(
+                    8, self.columns, prefix="row_index_"
+                )
+                res = res.with_row_index(token)
+                res = res.unique(subset or self.columns, keep=keep).drop(token)
+            else:
+                res = res.unique(subset, keep=keep)
         else:
             res = self.native.unique(
                 subset, keep=keep, maintain_order=maintain_order or False
@@ -290,16 +300,16 @@ class PolarsBaseFrame(Generic[NativePolarsFrame]):
 
     def with_row_index(self, name: str, order_by: Sequence[str] | None) -> Self:
         frame = self.native
-        if order_by is not None and self._backend_version < (1, 10):
-            msg = "Cannot pass `order_by` to `with_row_index` for Polars<1.10"
-            raise NotImplementedError(msg)
         try:
             if order_by is None:
                 result = frame.with_row_index(name)
             else:
-                result = frame.select(
-                    pl.int_range(pl.len()).over(order_by=order_by).alias(name), pl.all()
+                # `PolarsExpr.over` adds the dummy partition that Polars<1.30 requires.
+                plx = self.__narwhals_namespace__()
+                index = plx._expr(pl.int_range(pl.len()), self._version).over(
+                    (), order_by
                 )
+                result = frame.select(index.native.alias(name), pl.all())
         except Exception as e:  # noqa: BLE001
             raise catch_polars_exception(e) from None
         return self._with_native(result)
@@ -331,15 +341,19 @@ class PolarsBaseFrame(Generic[NativePolarsFrame]):
                     if len(columns) > 1:
                         mixed = ~pl.all_horizontal(keep)
                         first, second = map(pl.col, columns[:2])
+                        # `repeat_by` panics on Polars 1.17.0, `concat_list` on an empty
+                        # frame on some older releases (e.g. 1.0.0).
+                        one = (
+                            pl.concat_list(second.list.first())
+                            if self._backend_version == (1, 17, 0)
+                            else second.list.first().repeat_by(1)
+                        )
                         frame = frame.with_columns(
                             pl.when(mixed)
                             .then(first.list.head(0))
                             .otherwise(first)
                             .alias(columns[0]),
-                            pl.when(mixed)
-                            .then(second.list.first().repeat_by(1))
-                            .otherwise(second)
-                            .alias(columns[1]),
+                            pl.when(mixed).then(one).otherwise(second).alias(columns[1]),
                         )
                 result = frame.explode(columns)
             else:
