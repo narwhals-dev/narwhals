@@ -292,6 +292,12 @@ def test_dt_to_string_bare_seconds_expr(
     ):
         reason = "`%s` is not supported by this backend's `strftime`"
         request.applymarker(pytest.mark.xfail(reason=reason))
+    if "%%" in fmt and any(x in str(constructor) for x in ("sqlframe", "pyspark")):
+        reason = (
+            "`strptime_to_pyspark_format` doesn't handle escaped `%%`, "
+            "so `%%S` doesn't give the literal `%S` on spark-like backends"
+        )
+        request.applymarker(pytest.mark.xfail(reason=reason))
     df = nw.from_native(constructor(SECONDS_DATA))
     assert_equal_data(df.select(b=nw.col("a").dt.to_string(fmt)), {"b": expected})
 
