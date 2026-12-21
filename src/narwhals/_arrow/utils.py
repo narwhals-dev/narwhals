@@ -202,7 +202,7 @@ def native_non_extension_to_narwhals_dtype(dtype: pa.DataType, version: Version)
         or getattr(pa.types, "is_string_view", lambda _: False)(dtype)
     ):
         return dtypes.String()
-    if pa.types.is_date32(dtype):
+    if pa.types.is_date32(dtype) or pa.types.is_date64(dtype):
         return dtypes.Date()
     if is_timestamp(dtype):
         return dtypes.Datetime(time_unit=dtype.unit, time_zone=dtype.tz)

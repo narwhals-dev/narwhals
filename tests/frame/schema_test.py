@@ -765,6 +765,12 @@ def test_schema_from_arrow(
     assert from_native == from_arrow
 
 
+def test_schema_from_arrow_date64() -> None:
+    pa = pytest.importorskip("pyarrow")
+    schema = nw.Schema.from_arrow(pa.schema({"d": pa.date64()}))
+    assert schema == nw.Schema({"d": nw.Date()})
+
+
 def test_schema_from_pandas_like(
     origin_pandas_like: IntoPandasSchema, target_narwhals_pandas: nw.Schema
 ) -> None:
