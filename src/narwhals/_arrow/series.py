@@ -1080,9 +1080,11 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         padded_series, offset = pad_series(self, window_size=window_size, center=center)
         native = padded_series.native
         if pa.types.is_integer(native.type):
-            # Exact in int64, so large integers keep their small differences.
             native = native.cast(pa.int64())
-            native = pc.subtract_checked(native, pc.min(native))
+            low, high = pc.min_max(native).as_py().values()
+            if low is not None and not -(2**53) <= low <= high <= 2**53:
+                # Exact in int64, so large integers keep their small differences.
+                native = pc.subtract_checked(native, lit(low))
         # Adding 0.0 converts to float64, and raises for integers beyond 2**53.
         values = pc.add(native, lit(0.0)).combine_chunks()
         count, m2 = rolling_count_and_m2(values, window_size)

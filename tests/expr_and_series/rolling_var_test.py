@@ -346,6 +346,7 @@ def test_rolling_var_pyarrow_only_own_window() -> None:
     assert rolling_var([1e12, 1e12 + 1, 1e12 + 1])[2] == pytest.approx(1 / 3, rel=1e-12)
     # Integers beyond 2**53 are fine as long as their differences are not.
     assert rolling_var([2**53 + 2, 2**53 + 3, 2**53 + 4])[2] == 1.0
+    assert rolling_var([1, 2, 3, -(2**53)])[2] == 1.0
     assert rolling_var(pa.array([-128, 127, 127], pa.int8()))[2] == 21675.0
     assert rolling_var(pa.array([None, None, None], pa.int64())) == [None] * 3
     # Too spread out for float64 to be exact: raise rather than return a wrong value.
