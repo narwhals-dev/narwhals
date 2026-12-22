@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Iterator, Mapping, Sequence
-from typing import TYPE_CHECKING, Any, Final, Literal, cast, overload
+from typing import TYPE_CHECKING, Any, Literal, cast, overload
 
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -37,11 +37,11 @@ if TYPE_CHECKING:
     from io import BytesIO
     from pathlib import Path
     from types import ModuleType
-    from typing import TypeAlias
+    from typing import Self, TypeAlias
 
     import pandas as pd
     import polars as pl
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals._arrow.expr import ArrowExpr
     from narwhals._arrow.group_by import ArrowGroupBy
@@ -77,8 +77,6 @@ if TYPE_CHECKING:
         "right outer",
         "full outer",
     ]
-
-MYPY: Final = False
 
 
 class ArrowDataFrame(
@@ -239,7 +237,7 @@ class ArrowDataFrame(
         return len(self.native)
 
     def row(self, index: int) -> tuple[Any, ...]:
-        return tuple(self.native.take([index]).to_pylist()[0].values())
+        return tuple(column[index].as_py() for column in self.native.columns)
 
     @overload
     def rows(self, *, named: Literal[True]) -> list[dict[str, Any]]: ...
@@ -266,14 +264,16 @@ class ArrowDataFrame(
     ) -> Iterator[tuple[Any, ...]] | Iterator[dict[str, Any]]:
         df = self.native
         num_rows = df.num_rows
+        chunk_size = max(buffer_size, 1)
+        it = range(0, num_rows, chunk_size)
 
         if not named:
-            for i in range(0, num_rows, buffer_size):
-                rows = df[i : i + buffer_size].to_pydict().values()
+            for offset in it:
+                rows = df[offset : offset + chunk_size].to_pydict().values()
                 yield from zip(*rows, strict=True)
         else:
-            for i in range(0, num_rows, buffer_size):
-                yield from df[i : i + buffer_size].to_pylist()
+            for offset in it:
+                yield from df[offset : offset + chunk_size].to_pylist()
 
     def get_column(self, name: str) -> ArrowSeries:
         if not isinstance(name, str):
@@ -323,10 +323,8 @@ class ArrowDataFrame(
         # **Doesn't accept `ndarray`**
         elif is_numpy_array_1d(columns):
             selector = columns.tolist()
-        elif MYPY:
-            selector = columns  # type: ignore[assignment]
         else:
-            selector = columns
+            selector = columns  # type: ignore[assignment]
         return self._with_native(self.native.select(selector))
 
     def _select_multi_name(
@@ -339,7 +337,7 @@ class ArrowDataFrame(
         else:
             selector = columns
         # NOTE: Fixed in https://github.com/zen-xu/pyarrow-stubs/pull/221
-        return self._with_native(self.native.select(selector))  # pyright: ignore[reportArgumentType]
+        return self._with_native(self.native.select(selector))
 
     @property
     def schema(self) -> dict[str, DType]:
@@ -548,7 +546,7 @@ class ArrowDataFrame(
         if self._backend_version < (20,):
             new_col = data.take(pc.sort_indices(indices))
         else:
-            new_col = pc.scatter(data, indices.cast(pa.int64()))  # type: ignore[attr-defined]
+            new_col = pc.scatter(data, indices.cast(pa.int64()))
         return self._with_native(self.native.add_column(0, name, new_col))
 
     def filter(self, predicate: ArrowExpr) -> Self:
@@ -800,7 +798,8 @@ class ArrowDataFrame(
                 # A keyless `group_by` (zero-column frame) over zero rows yields one null.
                 mask[keep_idx_native.drop_null().to_numpy()] = True
                 return self._with_native(
-                    native.filter(pa.array(mask)), validate_column_names=False
+                    native.filter(pa.array(mask)),  # pyright: ignore[reportArgumentType]
+                    validate_column_names=False,
                 )
             return self._with_native(
                 native.take(keep_idx_native), validate_column_names=False

@@ -41,8 +41,8 @@ def test_with_row_index_lazy(
 ) -> None:
     if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
         pytest.skip()
-    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.10"):
-        pytest.skip()
+    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.9"):
+        pytest.skip(reason="`order_by` requires Polars 1.9")
 
     result = (
         nw.from_native(constructor(data))
@@ -77,8 +77,8 @@ def test_with_row_index_lazy_meaner_examples(
     constructor: Constructor, order_by: list[str], expected_index: list[int]
 ) -> None:
     # https://github.com/narwhals-dev/narwhals/issues/3289
-    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.10"):
-        pytest.skip()
+    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.9"):
+        pytest.skip(reason="`order_by` requires Polars 1.9")
     if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
         pytest.skip()
     data = {"a": ["A", "B", "A"], "b": [1, 2, 3], "c": [9, 2, 4]}
@@ -107,11 +107,27 @@ def test_with_row_index_order_by_w_null(
 ) -> None:
     if "dask" in str(constructor):
         request.applymarker(pytest.mark.xfail(reason="not implemented in dask"))
-    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.10"):
-        pytest.skip()
+    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.9"):
+        pytest.skip(reason="`order_by` requires Polars 1.9")
     if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
         pytest.skip()
 
     df = nw.from_native(constructor({"c": ["dog", "cat", None], "n": [1, 2, 3]}))
     result = df.with_row_index("i", order_by="c").sort("n").select("i", "n")
     assert_equal_data(result, {"i": [2, 1, 0], "n": [1, 2, 3]})
+
+
+def test_with_row_index_existing_name(constructor_eager: ConstructorEager) -> None:
+    df = nw.from_native(constructor_eager(data), eager_only=True)
+    with pytest.raises(nw.exceptions.DuplicateError):
+        df.with_row_index("xyz")
+
+
+def test_with_row_index_existing_name_order_by(constructor: Constructor) -> None:
+    if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
+        pytest.skip()
+    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.9"):
+        pytest.skip(reason="`order_by` requires Polars 1.9")
+    df = nw.from_native(constructor(data))
+    with pytest.raises(nw.exceptions.DuplicateError):
+        df.with_row_index("xyz", order_by="abc").lazy().collect()

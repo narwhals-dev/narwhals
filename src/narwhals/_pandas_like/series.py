@@ -28,12 +28,14 @@ from narwhals._pandas_like.utils import (
     rename,
     select_columns_by_name,
     set_index,
+    to_chunked_array,
 )
 from narwhals._typing_compat import assert_never
 from narwhals._utils import (
     NO_DEFAULT,
     Implementation,
     _into_arrow_chunked_array,
+    bin_search_edges,
     is_list_of,
 )
 from narwhals.dependencies import is_numpy_array_1d, is_pandas_like_series
@@ -43,12 +45,12 @@ from narwhals.exceptions import ComputeError, InvalidOperationError
 if TYPE_CHECKING:
     from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
     from types import ModuleType
-    from typing import TypeAlias
+    from typing import Self, TypeAlias
 
     import pandas as pd
     import polars as pl
     import pyarrow as pa
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals._arrow.typing import ChunkedArrayAny
     from narwhals._compliant.series import HistData
@@ -929,6 +931,9 @@ class PandasLikeSeries(EagerSeries[Any]):
 
         return PandasLikeDataFrame.from_native(val_count, context=self)
 
+    def approx_quantile(self, quantile: float) -> float:
+        return self.quantile(quantile, interpolation="linear")
+
     def quantile(
         self, quantile: float, interpolation: RollingInterpolationMethod
     ) -> float:
@@ -995,7 +1000,7 @@ class PandasLikeSeries(EagerSeries[Any]):
             *cols, null_col_pd = list(result.columns)
             output_order = [null_col_pd, *cols]
             result = rename(
-                select_columns_by_name(result, output_order, self._implementation),
+                select_columns_by_name(result, output_order),
                 columns={null_col_pd: null_col_pl},
                 implementation=self._implementation,
             )
@@ -1209,6 +1214,38 @@ class PandasLikeSeries(EagerSeries[Any]):
             )
         )
 
+    def bin_intervals(
+        self,
+        intervals: Sequence[float],
+        *,
+        labels: Sequence[str] | Literal[False],
+        right_closed: bool,
+    ) -> Self:
+        ns = self.__native_namespace__()
+        native = self.native
+        impl, version = self._implementation, self._version
+        search = bin_search_edges(
+            self.dtype, version, intervals, right_closed=right_closed
+        )
+        native_dtype = narwhals_to_native_dtype(search.dtype, None, impl, version)
+        null_mask = native.isna()
+        values = native.where(~null_mask, 0).astype(native_dtype)
+        edges = ns.Series(search.edges, dtype=native_dtype)
+        indices = edges.searchsorted(values, side="left" if right_closed else "right")
+        if search.offset:
+            indices += search.offset
+        dtypes = version.dtypes
+        out_dtype = dtypes.UInt32() if labels is False else dtypes.Enum(labels)
+        result_dtype = narwhals_to_native_dtype(
+            out_dtype, get_dtype_backend(native.dtype, impl), impl, version
+        )
+        if labels is not False:
+            indices = ns.CategoricalIndex(labels, dtype=result_dtype).take(indices)
+        result = ns.Series(
+            indices, dtype=result_dtype, index=native.index, name=self.name
+        )
+        return self._with_native(result.where(~null_mask), preserve_broadcast=True)
+
     def hist_from_bins(
         self, bins: list[float], *, include_breakpoint: bool
     ) -> PandasLikeDataFrame:
@@ -1233,7 +1270,7 @@ class PandasLikeSeries(EagerSeries[Any]):
             import pyarrow.compute as pc
 
             def pc_log(ca: ChunkedArrayAny) -> ChunkedArrayAny:
-                return pc.logb(ca, base)  # type: ignore[return-value]
+                return pc.logb(ca, base)  # type: ignore[call-overload]
 
             result_native = self._apply_pyarrow_compute_func(native, pc_log)
         else:
@@ -1266,7 +1303,7 @@ class PandasLikeSeries(EagerSeries[Any]):
             def pc_sqrt(ca: ChunkedArrayAny) -> ChunkedArrayAny:
                 result = pc.sqrt(pc.cast(ca, pa.float64()))
                 null = pa.scalar(None, pa.float64())
-                return pc.if_else(pc.is_nan(result), null, result)
+                return pc.if_else(pc.is_nan(result), null, result)  # type: ignore[return-value]
 
             result_native = self._apply_pyarrow_compute_func(native, pc_sqrt)
         else:
@@ -1314,7 +1351,7 @@ class PandasLikeSeries(EagerSeries[Any]):
         from narwhals._arrow.utils import native_to_narwhals_dtype
 
         native_cls = type(native)
-        result_arr = pc_func(native.array._pa_array)  # type: ignore[attr-defined]
+        result_arr = pc_func(to_chunked_array(native))
         nw_dtype = native_to_narwhals_dtype(result_arr.type, self._version)
         out_dtype = narwhals_to_native_dtype(
             nw_dtype, "pyarrow", self._implementation, self._version
@@ -1393,7 +1430,8 @@ class _PandasHist(EagerSeriesHist["pd.Series[Any]", "list[float]"]):
 
     def _zeros(self, arg: int | list[float], /) -> _1DArray:
         zeros = self._series._array_funcs.zeros
-        return zeros(arg) if isinstance(arg, int) else zeros(len(arg) - 1)
+        n = arg if isinstance(arg, int) else len(arg) - 1
+        return zeros(n, dtype="int64")
 
     # NOTE: Based on `pl.Expr.cut`
     def _cut(

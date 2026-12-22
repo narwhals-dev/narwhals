@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, ClassVar, cast, overload
+from typing import TYPE_CHECKING, Any, cast, overload
 
 import polars as pl
 
 from narwhals._polars.utils import (
     BACKEND_VERSION,
+    BINARY_ADD_UPCASTS_DECIMAL_TO_FLOAT,
     SERIES_ACCEPTS_PD_INDEX,
     SERIES_RESPECTS_DTYPE,
     PolarsAnyNamespace,
@@ -33,13 +34,13 @@ from narwhals.dependencies import is_numpy_array_1d, is_pandas_index
 from narwhals.exceptions import ComputeError, ShapeError
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator, Mapping, Sequence
+    from collections.abc import Iterable, Iterator, Sequence
     from types import ModuleType
-    from typing import Literal, TypeAlias, TypeVar
+    from typing import Literal, Self, TypeAlias, TypeVar
 
     import pandas as pd
     import pyarrow as pa
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals._polars.dataframe import Method, PolarsDataFrame
     from narwhals._polars.namespace import PolarsNamespace
@@ -59,7 +60,6 @@ if TYPE_CHECKING:
     )
 
     T = TypeVar("T")
-    IncludeBreakpoint: TypeAlias = Literal[False, True]
 
 Incomplete: TypeAlias = Any
 
@@ -156,11 +156,6 @@ class PolarsSeries:
     _implementation: Implementation = Implementation.POLARS
     _native_series: pl.Series
     _version: Version
-
-    _HIST_EMPTY_SCHEMA: ClassVar[Mapping[IncludeBreakpoint, Sequence[str]]] = {
-        True: ["breakpoint", "count"],
-        False: ["count"],
-    }
 
     def __init__(self, series: pl.Series, *, version: Version) -> None:
         self._native_series = series
@@ -342,6 +337,20 @@ class PolarsSeries:
             self.native.clip(upper_bound=extract_native(upper_bound))
         )
 
+    def bin_intervals(
+        self,
+        intervals: Sequence[float],
+        *,
+        labels: Sequence[str] | Literal[False],
+        right_closed: bool,
+    ) -> PolarsSeries:
+        name = self.name
+        ns = self.__narwhals_namespace__()
+        expr = ns.col(name).bin_intervals(
+            intervals, labels=labels, right_closed=right_closed
+        )
+        return self.to_frame().select(expr).get_column(name)
+
     @requires.backend_version((1,))
     def replace_strict(
         self,
@@ -409,12 +418,28 @@ class PolarsSeries:
             return self._with_native(pl.select(select)[self.name])
         return self._with_native(native_is_nan)
 
+    def _is_close_float_promote(self) -> Self:
+        # Same as `PolarsExpr._is_close_float_promote`.
+        native = (
+            self.native + 0.0
+            if BINARY_ADD_UPCASTS_DECIMAL_TO_FLOAT
+            else self.native.cast(pl.Float64)
+        )
+        return self._with_native(native)
+
     def is_finite(self) -> Self:
         native_is_finite = self.native.is_finite()
         if self._backend_version < (1, 18):  # pragma: no cover
             select = pl.when(self.native.is_not_null()).then(native_is_finite)
             return self._with_native(pl.select(select)[self.name])
         return self._with_native(native_is_finite)
+
+    def approx_quantile(self, quantile: float) -> Any:
+        return (
+            self.native.quantile(quantile, "linear")
+            if BACKEND_VERSION < (2,)
+            else self.native.approx_quantile(quantile)
+        )
 
     def median(self) -> Any:
         from narwhals.exceptions import InvalidOperationError
@@ -476,6 +501,16 @@ class PolarsSeries:
 
         return self._with_native(native_result)
 
+    def _null_if_few_valid(
+        self, result: pl.Series, window_size: int, *, center: bool, ddof: int
+    ) -> pl.Series:
+        if self._backend_version < (1, 17):
+            # See `PolarsExpr._null_if_few_valid`.
+            n_valid = self.native.is_not_null().cast(pl.UInt32)
+            n_valid = n_valid.rolling_sum(window_size, center=center, min_periods=1)  # type: ignore[call-arg]
+            return pl.select(pl.when(n_valid > ddof).then(result)).to_series()
+        return result
+
     @requires.backend_version((1,))
     def rolling_var(
         self, window_size: int, *, min_samples: int, center: bool, ddof: int
@@ -485,11 +520,11 @@ class PolarsSeries:
             if self._backend_version < (1, 21, 0)
             else {"min_samples": min_samples}
         )
-        return self._with_native(
-            self.native.rolling_var(
-                window_size=window_size, center=center, ddof=ddof, **extra_kwargs
-            )
+        native = self.native.rolling_var(
+            window_size=window_size, center=center, ddof=ddof, **extra_kwargs
         )
+        native = self._null_if_few_valid(native, window_size, center=center, ddof=ddof)
+        return self._with_native(native)
 
     @requires.backend_version((1,))
     def rolling_std(
@@ -500,11 +535,11 @@ class PolarsSeries:
             if self._backend_version < (1, 21, 0)
             else {"min_samples": min_samples}
         )
-        return self._with_native(
-            self.native.rolling_std(
-                window_size=window_size, center=center, ddof=ddof, **extra_kwargs
-            )
+        native = self.native.rolling_std(
+            window_size=window_size, center=center, ddof=ddof, **extra_kwargs
         )
+        native = self._null_if_few_valid(native, window_size, center=center, ddof=ddof)
+        return self._with_native(native)
 
     def rolling_sum(self, window_size: int, *, min_samples: int, center: bool) -> Self:
         extra_kwargs: dict[str, Any] = (
@@ -592,112 +627,94 @@ class PolarsSeries:
     def hist_from_bins(
         self, bins: list[float], *, include_breakpoint: bool
     ) -> PolarsDataFrame:
-        if len(bins) <= 1:
-            native = pl.DataFrame(schema=self._HIST_EMPTY_SCHEMA[include_breakpoint])
-        elif self.native.is_empty():
-            if include_breakpoint:
-                native = (
-                    pl.Series(bins[1:])
-                    .to_frame("breakpoint")
-                    .with_columns(count=pl.lit(0, pl.Int64))
-                )
-            else:
-                native = pl.select(count=pl.zeros(len(bins) - 1, pl.Int64))
-        else:
-            return self._hist_from_data(
-                bins=bins, bin_count=None, include_breakpoint=include_breakpoint
+        from narwhals._polars.dataframe import PolarsDataFrame
+
+        nothing_to_count = len(bins) <= 1 or self.native.is_empty()
+        if BACKEND_VERSION < (1, 15) and nothing_to_count:  # pragma: no cover
+            # https://github.com/pola-rs/polars/issues/14207
+            breakpoints = bins[1:]
+            df = pl.DataFrame(
+                {"breakpoint": breakpoints, "count": [0] * len(breakpoints)},
+                schema={"breakpoint": pl.Float64, "count": pl.get_index_type()},
             )
-        return self.__narwhals_namespace__()._dataframe.from_native(native, context=self)
+            if not include_breakpoint:
+                df = df.select("count")
+        else:
+            df = self._native_hist(
+                bins, bin_count=None, include_breakpoint=include_breakpoint
+            )
+        return PolarsDataFrame.from_native(df, context=self)
 
     def hist_from_bin_count(
         self, bin_count: int, *, include_breakpoint: bool
     ) -> PolarsDataFrame:
-        if bin_count == 0:
-            native = pl.DataFrame(schema=self._HIST_EMPTY_SCHEMA[include_breakpoint])
-        elif self.native.is_empty():
-            if include_breakpoint:
-                native = pl.select(
-                    breakpoint=pl.int_range(1, bin_count + 1) / bin_count,
-                    count=pl.lit(0, pl.Int64),
-                )
-            else:
-                native = pl.select(count=pl.zeros(bin_count, pl.Int64))
-        else:
-            count: int | None
-            if BACKEND_VERSION < (1, 15):  # pragma: no cover
-                count = None
-                bins = self._bins_from_bin_count(bin_count=bin_count)
-            else:
-                count = bin_count
-                bins = None
-            return self._hist_from_data(
-                bins=bins,  # type: ignore[arg-type]
-                bin_count=count,
-                include_breakpoint=include_breakpoint,
-            )
-        return self.__narwhals_namespace__()._dataframe.from_native(native, context=self)
-
-    def _bins_from_bin_count(self, bin_count: int) -> pl.Series:  # pragma: no cover
-        """Prepare bins based on backend version compatibility.
-
-        polars <1.15 does not adjust the bins when they have equivalent min/max
-        polars <1.5 with bin_count=...
-        returns bins that range from -inf to +inf and has bin_count + 1 bins.
-          for compat: convert `bin_count=` call to `bins=`
-        """
-        lower = cast("float", self.native.min())
-        upper = cast("float", self.native.max())
-
-        if lower == upper:
-            lower -= 0.5
-            upper += 0.5
-
-        width = (upper - lower) / bin_count
-        return pl.int_range(0, bin_count + 1, eager=True) * width + lower
-
-    def _hist_from_data(
-        self, bins: list[float] | None, bin_count: int | None, *, include_breakpoint: bool
-    ) -> PolarsDataFrame:
-        """Calculate histogram from non-empty data and post-process the results based on the backend version."""
         from narwhals._polars.dataframe import PolarsDataFrame
 
-        series = self.native
+        # polars<1.22 can drop the max value: https://github.com/pola-rs/polars/issues/20879
+        if BACKEND_VERSION < (1, 22):  # pragma: no cover
+            bins = self._bins_from_bin_count(bin_count) if bin_count else []
+            # Native `bins=` rejects the repeated edges of a range narrower than
+            #   `bin_count` floats; native `bin_count=` handles it from polars 1.16.
+            if BACKEND_VERSION < (1, 16) or len(set(bins)) == len(bins):
+                return self.hist_from_bins(bins, include_breakpoint=include_breakpoint)
+        df = self._native_hist(
+            None, bin_count=bin_count, include_breakpoint=include_breakpoint
+        )
+        return PolarsDataFrame.from_native(df, context=self)
 
-        # Polars inconsistently handles NaN values when computing histograms
-        #   against predefined bins: https://github.com/pola-rs/polars/issues/21082
-        if BACKEND_VERSION < (1, 15) or bins is not None:
-            series = series.fill_nan(None)
+    def _bins_from_bin_count(self, bin_count: int) -> list[float]:  # pragma: no cover
+        """Bin edges that polars>=1.22 computes for `bin_count=`."""
+        values = self._hist_values()
+        lower = cast("float | None", values.min())
+        upper = cast("float", values.max())
+        if lower is None:
+            lower, upper = 0.0, 1.0
+        elif lower == upper:
+            lower -= 0.5
+            upper += 0.5
+        width = (upper - lower) / bin_count
+        # `lower + bin_count * width` can round below `upper` and drop the max value
+        return [lower + width * index for index in range(bin_count)] + [upper]
 
-        df = series.hist(
+    def _hist_values(self) -> pl.Series:
+        native = self.native
+        if native.dtype == pl.Null:
+            # native `hist` rejects non-numeric dtypes
+            return native.cast(pl.Float64)
+        # NaN is not counted, as on the other backends. Native `bin_count=` still takes
+        #   the range from NaN: https://github.com/pola-rs/polars/issues/31081
+        # TODO(FBruzzesi): once that is fixed, fill NaN only for older polars
+        #   (and for `bins=` only on polars<1.22, pola-rs/polars#21082).
+        return native.fill_nan(None)
+
+    def _native_hist(
+        self, bins: list[float] | None, *, bin_count: int | None, include_breakpoint: bool
+    ) -> pl.DataFrame:
+        values = self._hist_values()
+        df = values.hist(
             bins,
             bin_count=bin_count,
             include_category=False,
             include_breakpoint=include_breakpoint,
         )
-
-        # Apply post-processing corrections
-
-        # Handle column naming
         if not include_breakpoint:
-            col_name = df.columns[0]
-            df = df.select(pl.col(col_name).alias("count"))
+            df = df.select(pl.col(df.columns[0]).alias("count"))
         elif BACKEND_VERSION < (1, 0):  # pragma: no cover
             df = df.rename({"break_point": "breakpoint"})
 
         if bins is not None:  # pragma: no cover
-            # polars<1.6 implicitly adds -inf and inf to either end of bins
-            if BACKEND_VERSION < (1, 6):
-                r = pl.int_range(0, len(df))
-                df = df.filter((r > 0) & (r < len(df) - 1))
-            # polars<1.27 makes the lowest bin a left/right closed interval
-            if BACKEND_VERSION < (1, 27):
+            # polars<1.15 adds -inf and inf bins at either end
+            if BACKEND_VERSION < (1, 15):
+                row_nr = pl.int_range(0, len(df))
+                df = df.filter((row_nr > 0) & (row_nr < len(df) - 1))
+            # polars<1.27 leaves the lowest bin's left edge open
+            if BACKEND_VERSION < (1, 27) and len(bins) > 0:
                 df = (
                     df.slice(0, 1)
-                    .with_columns(pl.col("count") + ((pl.lit(series) == bins[0]).sum()))
+                    .with_columns(pl.col("count") + ((pl.lit(values) == bins[0]).sum()))
                     .vstack(df.slice(1))
                 )
-
-        return PolarsDataFrame.from_native(df, context=self)
+        return df
 
     def to_polars(self) -> pl.Series:
         return self.native
@@ -871,10 +888,15 @@ class PolarsSeriesStringNamespace(
     def replace(
         self, value: PolarsSeries, pattern: str, *, literal: bool, n: int
     ) -> PolarsSeries:
-        value_native = extract_native(value)
-        return self.compliant._with_native(
-            self.native.str.replace(pattern, value_native, literal=literal, n=n)  # type: ignore[arg-type]
-        )
+        native, value_native = self.native, extract_native(value)
+        if BACKEND_VERSION < (1, 35) and isinstance(value_native, pl.Series):
+            # See `PolarsExprStringNamespace.replace`.
+            filled = value_native.fill_null("")
+            replaced = native.str.replace(pattern, filled, literal=literal, n=n)  # type: ignore[arg-type]
+            result = replaced.zip_with(value_native.is_not_null(), native)
+        else:
+            result = native.str.replace(pattern, value_native, literal=literal, n=n)  # type: ignore[arg-type]
+        return self.compliant._with_native(result)
 
     def replace_all(
         self, value: PolarsSeries, pattern: str, *, literal: bool

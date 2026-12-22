@@ -60,6 +60,7 @@ NarwhalsAggregation: TypeAlias = Literal[
     "n_unique",
     "count",
     "quantile",
+    "approx_quantile",
     "all",
     "any",
     "first",
@@ -254,14 +255,14 @@ def evaluate_output_names_and_aliases(
     )
     if exclude and expr._metadata.expansion_kind.is_multi_unnamed():
         exclude_set = frozenset(exclude)
-        output_names, aliases = zip(
-            *[
-                (x, alias)
-                for x, alias in zip(output_names, aliases, strict=True)
-                if x not in exclude_set
-            ],
-            strict=True,
-        )
+        # Not `zip(*...)`: excluding every column must give no names, not an error.
+        kept = [
+            (x, alias)
+            for x, alias in zip(output_names, aliases, strict=True)
+            if x not in exclude_set
+        ]
+        output_names = [x for x, _ in kept]
+        aliases = [alias for _, alias in kept]
     return output_names, aliases
 
 
@@ -300,6 +301,7 @@ PANDAS_REMAP_AGGS: Mapping[NarwhalsAggregation, str] = {
     "n_unique": "nunique",
     "count": "count",
     "quantile": "quantile",
+    "approx_quantile": "quantile",
     "all": "all",
     "any": "any",
     "first": "nth",
@@ -402,8 +404,9 @@ def window_kwargs_to_pandas_equivalent(
         return {"dropna": False}
     if function_name in {"std", "var"}:
         return {"ddof": kwargs["ddof"]}
-    if function_name == "quantile":
-        return {"q": kwargs["quantile"], "interpolation": kwargs["interpolation"]}
+    if function_name in {"quantile", "approx_quantile"}:
+        interpolation = kwargs.get("interpolation", "linear")
+        return {"q": kwargs["quantile"], "interpolation": interpolation}
     return {}
 
 

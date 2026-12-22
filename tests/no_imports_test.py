@@ -106,13 +106,25 @@ def test_pyarrow(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "duckdb" not in sys.modules
 
 
-def test_no_heavy_stdlib_imports() -> None:
-    # These are only needed in a handful of functions and noticeably slow down `import narwhals`.
+def test_no_heavy_imports() -> None:
+    # None of these are needed by `import narwhals` itself, and they noticeably slow it down.
     code = (
         "import sys; import narwhals; "
-        "print([m for m in ('inspect', 'secrets', 'pathlib', 'platform') if m in sys.modules])"
+        "print([m for m in ('inspect', 'secrets', 'pathlib', 'platform', 'narwhals._compliant') "
+        "if m in sys.modules])"
     )
     result = subprocess.run(  # noqa: S603
         [sys.executable, "-c", code], capture_output=True, text=True, check=True
     )
     assert result.stdout.strip() == "[]"
+
+
+def test_typing_lazy_compliant_attributes() -> None:
+    import narwhals._compliant
+    import narwhals.typing
+
+    assert narwhals.typing.CompliantDataFrame is narwhals._compliant.CompliantDataFrame
+    assert narwhals.typing.CompliantLazyFrame is narwhals._compliant.CompliantLazyFrame
+    assert narwhals.typing.CompliantSeries is narwhals._compliant.CompliantSeries
+    with pytest.raises(AttributeError, match="has no attribute 'foo'"):
+        getattr(narwhals.typing, "foo")  # noqa: B009

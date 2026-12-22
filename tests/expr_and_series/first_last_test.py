@@ -96,8 +96,8 @@ def test_first_expr_with_columns(
 def test_first_last_expr_over_order_by(
     constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:
-    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.10"):
-        pytest.skip()
+    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.9"):
+        pytest.skip(reason="`order_by` requires Polars 1.9")
     if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
         pytest.skip()
 
@@ -153,8 +153,8 @@ def test_first_last_expr_over_order_by(
 def test_first_expr_over_order_by_partition_by(
     constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:
-    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.10"):
-        pytest.skip()
+    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.9"):
+        pytest.skip(reason="`order_by` requires Polars 1.9")
     if "pyarrow_table" in str(constructor) and PYARROW_VERSION < PkgVersion("14"):
         pytest.skip()
     if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
@@ -185,6 +185,40 @@ def test_first_expr_over_order_by_partition_by(
         "c_first": [7.0, 7.0, 8.0],
         "b_last": [4, 4, 6],
         "c_last": [None, None, 8.0],
+    }
+    assert_equal_data(result, expected)
+
+
+@pytest.mark.parametrize(
+    ("groups", "expected_first", "expected_last"),
+    [
+        (["x", "y", "x", "z", "y", "x"], [1, 0, 1, -7, 0, 1], [3, 5, 3, -7, 5, 3]),
+        (["x", None, "x", "z", None, "x"], [1, 0, 1, -7, 0, 1], [3, 5, 3, -7, 5, 3]),
+    ],
+)
+def test_first_last_over_partition_by_order_by_preserves_row_order(
+    constructor_eager: ConstructorEager,
+    groups: list[str | None],
+    expected_first: list[int],
+    expected_last: list[int],
+) -> None:
+    if "polars" in str(constructor_eager) and POLARS_VERSION < PkgVersion("1.9"):
+        pytest.skip(reason="`over(order_by=...)` requires Polars 1.9")
+    if "pyarrow_table" in str(constructor_eager) and PYARROW_VERSION < PkgVersion("14"):
+        pytest.skip()
+
+    df = nw.from_native(
+        constructor_eager({"g": groups, "i": [3, 5, 1, -7, 0, 3]}), eager_only=True
+    )
+    result = df.with_columns(
+        first=nw.col("i").first().over("g", order_by="i"),
+        last=nw.col("i").last().over("g", order_by="i"),
+    )
+    expected = {
+        "g": groups,
+        "i": [3, 5, 1, -7, 0, 3],
+        "first": expected_first,
+        "last": expected_last,
     }
     assert_equal_data(result, expected)
 
@@ -311,8 +345,6 @@ def test_first_expr_invalid(
 def test_first_last_different_orders(
     constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:
-    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.10"):
-        pytest.skip()
     if any(x in str(constructor) for x in ("pyspark", "dask")):
         # Currently unsupported.
         request.applymarker(pytest.mark.xfail)

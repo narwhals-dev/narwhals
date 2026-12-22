@@ -8,7 +8,7 @@ from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 from narwhals.exceptions import InvalidOperationError
-from tests.utils import PANDAS_VERSION, POLARS_VERSION, assert_equal_data
+from tests.utils import POLARS_VERSION, assert_equal_data
 
 if TYPE_CHECKING:
     from tests.utils import Constructor, ConstructorEager
@@ -29,13 +29,12 @@ def map_frame(
     `value_type` overrides the Arrow value type; Spark-like backends ignore it.
     """
     name = str(constructor)
+    is_pandas_like = "pandas" in name or "modin" in name
     if any(backend in name for backend in ("dask", "cudf")):
         request.applymarker(pytest.mark.xfail(reason="no native Map dtype"))
         return constructor({"a": data})
     if "polars" in name and POLARS_VERSION < PkgVersion("2"):  # pragma: no cover
         pytest.skip(reason="native Map dtype requires Polars 2.0.0")
-    if "pandas" in name and PANDAS_VERSION < PkgVersion("2.2"):  # pragma: no cover
-        pytest.skip(reason="pandas too old for pyarrow types")
     if "sqlframe" in name or "pyspark" in name:
         # Spark infers `MapType` from dicts, but can't read Arrow maps.
         return constructor({"a": data})
@@ -43,7 +42,7 @@ def map_frame(
     key_type = pa.int64() if data is int_data else pa.string()
     map_type = pa.map_(key_type, pa.int64() if value_type is None else value_type)
     table = pa.table({"a": pa.array(data, type=map_type)})
-    if "pandas" in name or "modin" in name:
+    if is_pandas_like:
         pd = pytest.importorskip("pandas")
         df = table.to_pandas(types_mapper=pd.ArrowDtype)
         if "modin" in name:
@@ -101,12 +100,14 @@ def test_get_duplicate_keys(
     POLARS_VERSION >= PkgVersion("2"),
     reason="native polars.Map dtype is supported on 'polars>=2.0'",
 )
-def test_get_polars_unsupported() -> None:  # pragma: no cover
+def test_map_polars_unsupported() -> None:  # pragma: no cover
     pl = pytest.importorskip("polars")
     df = nw.from_native(pl.DataFrame({"a": [1]}))
-    msg = "`Map` dtype is only supported for 'polars>=2.0'"
-    with pytest.raises(NotImplementedError, match=re.escape(msg)):
+    msg = re.escape("`Map` dtype is only supported for 'polars>=2.0'")
+    with pytest.raises(NotImplementedError, match=msg):
         df.select(nw.col("a").map.get("x"))
+    with pytest.raises(NotImplementedError, match=msg):
+        df.select(nw.col("a").map.len())
 
 
 def test_get_pandas_non_pyarrow() -> None:
@@ -131,7 +132,7 @@ def test_get_dictionary_values(
 def test_get_non_map(constructor_eager: ConstructorEager) -> None:
     is_polars = "polars" in str(constructor_eager)
     if is_polars and POLARS_VERSION < PkgVersion("2"):  # pragma: no cover
-        pytest.skip(reason="covered by test_get_polars_unsupported")
+        pytest.skip(reason="covered by test_map_polars_unsupported")
     df = nw.from_native(constructor_eager({"a": [1, 2]}), eager_only=True)
     with pytest.raises(InvalidOperationError if is_polars else TypeError):
         df.select(nw.col("a").map.get("x"))

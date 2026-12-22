@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence, Sized
-from typing import TYPE_CHECKING, Any, Final, Generic, Literal, TypeVar, cast, overload
+from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar, cast, overload
 
 import polars as pl
 
@@ -36,11 +36,11 @@ from narwhals.exceptions import ColumnNotFoundError
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
     from types import ModuleType
-    from typing import TypeAlias
+    from typing import Self, TypeAlias
 
     import pandas as pd
     import pyarrow as pa
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals._compliant.typing import CompliantDataFrameAny, CompliantLazyFrameAny
     from narwhals._polars.expr import PolarsExpr
@@ -64,8 +64,6 @@ if TYPE_CHECKING:
 
     T = TypeVar("T")
     R = TypeVar("R")
-
-MYPY: Final = False
 
 Method: TypeAlias = "Callable[..., R]"
 """Generic alias representing all methods implemented via `__getattr__`.
@@ -210,7 +208,17 @@ class PolarsBaseFrame(Generic[NativePolarsFrame]):
                 .drop(token)
             )
         elif order_by:
-            res = self.native.sort(order_by).unique(subset, keep=keep)
+            res = self.native.sort(order_by)
+            if (1, 18) <= self._backend_version < (1, 29):
+                # A later `sort` lets the optimizer drop this one, unless the order is
+                # observed: https://github.com/pola-rs/polars/issues/22485
+                token = generate_temporary_column_name(
+                    8, self.columns, prefix="row_index_"
+                )
+                res = res.with_row_index(token)
+                res = res.unique(subset or self.columns, keep=keep).drop(token)
+            else:
+                res = res.unique(subset, keep=keep)
         else:
             res = self.native.unique(
                 subset, keep=keep, maintain_order=maintain_order or False
@@ -292,16 +300,18 @@ class PolarsBaseFrame(Generic[NativePolarsFrame]):
 
     def with_row_index(self, name: str, order_by: Sequence[str] | None) -> Self:
         frame = self.native
-        if order_by is None:
-            result = frame.with_row_index(name)
-        else:
-            if self._backend_version < (1, 10):
-                msg = "Cannot pass `order_by` to `with_row_index` for Polars<1.10"
-                raise NotImplementedError(msg)
-            result = frame.select(
-                pl.int_range(pl.len()).over(order_by=order_by).alias(name), pl.all()
-            )
-
+        try:
+            if order_by is None:
+                result = frame.with_row_index(name)
+            else:
+                # `PolarsExpr.over` adds the dummy partition that Polars<1.30 requires.
+                plx = self.__narwhals_namespace__()
+                index = plx._expr(pl.int_range(pl.len()), self._version).over(
+                    (), order_by
+                )
+                result = frame.select(index.native.alias(name), pl.all())
+        except Exception as e:  # noqa: BLE001
+            raise catch_polars_exception(e) from None
         return self._with_native(result)
 
     def explode(
@@ -331,15 +341,19 @@ class PolarsBaseFrame(Generic[NativePolarsFrame]):
                     if len(columns) > 1:
                         mixed = ~pl.all_horizontal(keep)
                         first, second = map(pl.col, columns[:2])
+                        # `repeat_by` panics on Polars 1.17.0, `concat_list` on an empty
+                        # frame on some older releases (e.g. 1.0.0).
+                        one = (
+                            pl.concat_list(second.list.first())
+                            if self._backend_version == (1, 17, 0)
+                            else second.list.first().repeat_by(1)
+                        )
                         frame = frame.with_columns(
                             pl.when(mixed)
                             .then(first.list.head(0))
                             .otherwise(first)
                             .alias(columns[0]),
-                            pl.when(mixed)
-                            .then(second.list.first().repeat_by(1))
-                            .otherwise(second)
-                            .alias(columns[1]),
+                            pl.when(mixed).then(one).otherwise(second).alias(columns[1]),
                         )
                 result = frame.explode(columns)
             else:
@@ -564,10 +578,8 @@ class PolarsDataFrame(PolarsBaseFrame[pl.DataFrame]):
                     else:
                         native = native[:, columns]
                 elif isinstance(columns, slice):
-                    if MYPY:
-                        int_slice = convert_str_slice_to_int_slice(columns, self.columns)  # type: ignore[arg-type]
-                    else:
-                        int_slice = convert_str_slice_to_int_slice(columns, self.columns)
+                    # https://github.com/python/mypy/issues/21508
+                    int_slice = convert_str_slice_to_int_slice(columns, self.columns)  # type: ignore[arg-type]
                     native = native.select(self.columns[slice(*int_slice)])
                 elif is_compliant_series(columns):
                     native = native.select(columns.native.to_list())
