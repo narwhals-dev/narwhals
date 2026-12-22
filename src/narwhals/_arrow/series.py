@@ -1077,6 +1077,17 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
     ) -> Self:
         min_samples = min_samples if min_samples is not None else window_size
         padded_series, offset = pad_series(self, window_size=window_size, center=center)
+        # Variance is shift-invariant: subtracting a typical value keeps the cumulative
+        # sums small, so their differences don't cancel. The median ignores outliers.
+        native = padded_series.native
+        if pa.types.is_integer(native.type):
+            native = native.cast(pa.int64())
+        median = pc.approximate_median(pc.filter(native, pc.is_finite(native)))
+        median = pc.fill_null(median.cast(native.type, safe=False), 0)
+        centred = pc.subtract(native, median)
+        if pa.types.is_integer(centred.type):
+            centred = centred.cast(pa.float64(), safe=False)
+        padded_series = padded_series._with_native(centred)
 
         cum_sum = padded_series.cum_sum(reverse=False).fill_null(
             value=None, strategy="forward", limit=None

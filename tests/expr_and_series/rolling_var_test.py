@@ -308,3 +308,22 @@ def test_rolling_var_expr_lazy_grouped(
     )
     expected = {"a": expected_a}
     assert_equal_data(result, expected)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        [1e8, 1e8 + 1, 1e8 + 2, 1e8 + 3, 1e8 + 4],
+        [3_000_000_000, 3_000_000_001, 3_000_000_002, 3_000_000_003, 3_000_000_004],
+        [1.0, 2.0, 3.0, 4.0, 1e12],
+    ],
+    ids=["large-floats", "large-ints", "later-outlier"],
+)
+def test_rolling_var_large_values(
+    constructor_eager: ConstructorEager, values: list[float]
+) -> None:
+    if "polars" in str(constructor_eager) and POLARS_VERSION < PkgVersion("1"):
+        pytest.skip()
+    df = nw.from_native(constructor_eager({"a": values}), eager_only=True)
+    result = df.select(nw.col("a").rolling_var(window_size=3)).head(4)
+    assert_equal_data(result, {"a": [None, None, 1.0, 1.0]})
