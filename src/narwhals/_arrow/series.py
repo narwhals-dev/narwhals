@@ -26,6 +26,7 @@ from narwhals._arrow.utils import (
     nulls_like,
     pad_series,
     repeat,
+    rolling_count_and_m2,
     sortable,
     zeros,
 )
@@ -1077,54 +1078,15 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
     ) -> Self:
         min_samples = min_samples if min_samples is not None else window_size
         padded_series, offset = pad_series(self, window_size=window_size, center=center)
-        # Variance is shift-invariant: subtracting a typical value keeps the cumulative
-        # sums small, so their differences don't cancel. The median ignores outliers.
-        native = padded_series.native
-        if pa.types.is_integer(native.type):
-            native = native.cast(pa.int64())
-        median = pc.approximate_median(pc.filter(native, pc.is_finite(native)))
-        median = pc.fill_null(median.cast(native.type, safe=False), 0)
-        centred = pc.subtract(native, median)
-        if pa.types.is_integer(centred.type):
-            centred = centred.cast(pa.float64(), safe=False)
-        padded_series = padded_series._with_native(centred)
-
-        cum_sum = padded_series.cum_sum(reverse=False).fill_null(
-            value=None, strategy="forward", limit=None
-        )
-        rolling_sum = (
-            cum_sum
-            - cum_sum.shift(window_size).fill_null(value=0, strategy=None, limit=None)
-            if window_size != 0
-            else cum_sum
-        )
-
-        cum_sum_sq = (
-            pow(padded_series, 2)
-            .cum_sum(reverse=False)
-            .fill_null(value=None, strategy="forward", limit=None)
-        )
-        rolling_sum_sq = (
-            cum_sum_sq
-            - cum_sum_sq.shift(window_size).fill_null(value=0, strategy=None, limit=None)
-            if window_size != 0
-            else cum_sum_sq
-        )
-
-        valid_count = padded_series.cum_count(reverse=False)
-        count_in_window = valid_count - valid_count.shift(window_size).fill_null(
-            value=0, strategy=None, limit=None
-        )
+        # Adding 0.0 converts to float64, and raises for integers beyond 2**53.
+        values = pc.add(padded_series.native, lit(0.0)).combine_chunks()
+        count, m2 = rolling_count_and_m2(values, window_size)
 
         result = self._with_native(
-            pc.if_else(
-                (count_in_window >= min_samples).native,
-                (rolling_sum_sq - (rolling_sum**2 / count_in_window)).native,
-                None,
-            )
-        ) / self._with_native(
-            pc.max_element_wise((count_in_window - ddof).native, lit(0))
-        )
+            pc.if_else(pc.greater_equal(count, lit(min_samples)), m2, None)
+        ) / self._with_native(pc.max_element_wise(pc.subtract(count, lit(ddof)), lit(0)))
+        if pa.types.is_floating(self.native.type):
+            result = self._with_native(result.native.cast(self.native.type))
 
         return result._gather_slice(slice(offset, None, None))
 

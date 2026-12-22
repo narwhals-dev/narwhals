@@ -41,6 +41,8 @@ if TYPE_CHECKING:
     # Intended to represent the `.chunks` property storing `list[pa.StructArray]`
     ChunkedArrayStructArray: TypeAlias = ChunkedArrayAny
     ListArrayAny: TypeAlias = "pa.ListArray[Any] | pa.LargeListArray[Any]"
+    # count, anchor, mean - anchor, M2. `Any` as the pyarrow stubs lose the array type.
+    _Moments: TypeAlias = tuple[Any, Any, Any, Any]
 
     def is_timestamp(t: Any) -> TypeIs[pa.TimestampType[Any, Any]]: ...
     def is_duration(t: Any) -> TypeIs[pa.DurationType[Any]]: ...
@@ -509,6 +511,58 @@ def pad_series(
     chunks = series.native.chunks
     arrays = nulls_like(offset_left, series), *chunks, nulls_like(offset_right, series)
     return series._with_native(pa.concat_arrays(arrays)), offset_left + offset_right
+
+
+def rolling_count_and_m2(values: ArrayAny, window_size: int) -> tuple[ArrayAny, ArrayAny]:
+    """Count and sum of squared deviations of the window ending at each value.
+
+    Each window is built from blocks of 1, 2, 4, ... values inside it, combining their
+    moments (Chan et al.), so that no value outside a window can affect its result.
+    A block's mean is kept relative to one of its values, which stays precise when the
+    values are large compared with their spread.
+
+    Arguments:
+        values: A float64 array.
+        window_size: The size of the window.
+    """
+    length = len(values)
+
+    def shift(moments: _Moments, n: int) -> _Moments:
+        n = min(n, length)
+        count, anchor, offset, m2 = (
+            pa.concat_arrays([pa.repeat(0.0, n), x.slice(0, length - n)]) for x in moments
+        )
+        return count, anchor, offset, m2
+
+    def combine(left: _Moments, right: _Moments) -> _Moments:
+        count = pc.add(left[0], right[0])
+        weight = pc.divide(right[0], pc.max_element_wise(count, lit(1.0)))
+        anchor = pc.if_else(pc.equal(left[0], lit(0.0)), right[1], left[1])
+        delta = pc.add(pc.subtract(right[1], anchor), pc.subtract(right[2], left[2]))
+        offset = pc.add(left[2], pc.multiply(delta, weight))
+        # `delta` is multiplied in last so that an empty side contributes exactly zero.
+        between = pc.multiply(delta, pc.multiply(delta, pc.multiply(left[0], weight)))
+        return count, anchor, offset, pc.add(pc.add(left[3], right[3]), between)
+
+    zeros = pa.repeat(0.0, length)
+    window: _Moments = (zeros, zeros, zeros, zeros)
+    block: _Moments = (
+        pc.is_valid(values).cast(pa.float64()),
+        pc.fill_null(values, 0.0),
+        zeros,
+        # 0 for a finite value, NaN for a NaN or an infinity
+        pc.fill_null(pc.subtract(values, values), 0.0),
+    )
+    size, covered = 1, 0
+    while window_size:
+        if window_size & 1:
+            window = combine(window, shift(block, covered))
+            covered += size
+        window_size >>= 1
+        if window_size:
+            block = combine(block, shift(block, size))
+            size *= 2
+    return window[0], window[3]
 
 
 def cast_to_comparable_string_types(
