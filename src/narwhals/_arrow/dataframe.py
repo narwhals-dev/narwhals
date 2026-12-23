@@ -546,7 +546,7 @@ class ArrowDataFrame(
         if self._backend_version < (20,):
             new_col = data.take(pc.sort_indices(indices))
         else:
-            new_col = pc.scatter(data, indices.cast(pa.int64()))  # type: ignore[attr-defined]
+            new_col = pc.scatter(data, indices.cast(pa.int64()))
         return self._with_native(self.native.add_column(0, name, new_col))
 
     def filter(self, predicate: ArrowExpr) -> Self:
@@ -798,7 +798,8 @@ class ArrowDataFrame(
                 # A keyless `group_by` (zero-column frame) over zero rows yields one null.
                 mask[keep_idx_native.drop_null().to_numpy()] = True
                 return self._with_native(
-                    native.filter(pa.array(mask)), validate_column_names=False
+                    native.filter(pa.array(mask)),  # pyright: ignore[reportArgumentType]
+                    validate_column_names=False,
                 )
             return self._with_native(
                 native.take(keep_idx_native), validate_column_names=False

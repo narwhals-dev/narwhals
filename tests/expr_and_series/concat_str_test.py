@@ -156,18 +156,24 @@ def test_concat_str_boolean_lit(constructor: Constructor, *, ignore_nulls: bool)
 @pytest.mark.parametrize(
     ("input_schema", "input_values", "expected_function"),
     [
-        (
+        pytest.param(
             [("store", pa.large_string()), ("item", pa.large_string())],
             ["a", "b"],
             pa.types.is_large_string,
         ),
-        (
+        pytest.param(
             [("store", pa.large_string()), ("item", pa.int32())],
             [0, 1],
             pa.types.is_large_string,
         ),
-        ([("store", pa.string()), ("item", pa.int32())], [0, 1], pa.types.is_string),
-        ([("store", pa.string()), ("item", pa.string())], ["a", "b"], pa.types.is_string),
+        pytest.param(
+            [("store", pa.string()), ("item", pa.int32())], [0, 1], pa.types.is_string
+        ),
+        pytest.param(
+            [("store", pa.string()), ("item", pa.string())],
+            ["a", "b"],
+            pa.types.is_string,
+        ),
     ],
 )
 def test_pyarrow_string_type(

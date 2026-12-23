@@ -21,4 +21,5 @@ jobs:
       - name: Check logo and homepage URLs
         uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
-          args: --no-progress --max-retries 3 --retry-wait-time 5 docs/data/projects.yml
+          # 429 is the host rate limiting the runner, not a dead link.
+          args: --no-progress --max-retries 3 --retry-wait-time 5 --accept 200..=299,429 docs/data/projects.yml
