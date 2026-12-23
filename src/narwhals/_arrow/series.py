@@ -1089,9 +1089,11 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         values = pc.add(native, lit(0.0)).combine_chunks()
         count, m2 = rolling_count_and_m2(values, window_size)
 
-        result = self._with_native(
-            pc.if_else(pc.greater_equal(count, lit(min_samples)), m2, None)
-        ) / self._with_native(pc.max_element_wise(pc.subtract(count, lit(ddof)), lit(0)))
+        # Null unless `count > ddof`, like Polars.
+        valid = pc.greater_equal(count, lit(max(min_samples, ddof + 1)))
+        result = self._with_native(pc.if_else(valid, m2, None)) / self._with_native(
+            pc.subtract(count, lit(ddof))
+        )
         if pa.types.is_floating(self.native.type):
             result = self._with_native(result.native.cast(self.native.type))
 

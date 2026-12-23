@@ -111,6 +111,18 @@ def test_rolling_var_series_with_nulls(constructor_eager: ConstructorEager) -> N
     assert_equal_data({"a": result}, {"a": [None, 0.5, None, 2.0, None]})
 
 
+@pytest.mark.parametrize("ddof", [2, 3])
+def test_rolling_var_series_count_not_above_ddof(
+    constructor_eager: ConstructorEager, ddof: int
+) -> None:
+    if "polars" in str(constructor_eager) and POLARS_VERSION < PkgVersion("1"):
+        pytest.skip(reason="`rolling_var` requires Polars 1.0")
+    df = nw.from_native(constructor_eager({"a": [1.0, 3.0]}), eager_only=True)
+    result = df["a"].rolling_var(2, min_samples=2, ddof=ddof)
+    assert_equal_data({"a": result}, {"a": [None, None]})
+    assert result.is_null().all()
+
+
 @given(center=st.booleans(), values=st.lists(st.floats(-10, 10), min_size=5, max_size=10))
 @settings(suppress_health_check=[HealthCheck.too_slow])
 @pytest.mark.slow
