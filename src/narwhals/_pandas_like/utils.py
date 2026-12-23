@@ -253,7 +253,7 @@ def non_object_native_to_narwhals_dtype(native_dtype: Any, version: Version) -> 
     if match_ := PATTERN_PD_DURATION.match(dtype):
         du_time_unit: TimeUnit = match_.group("time_unit")  # type: ignore[assignment]
         return dtypes.Duration(du_time_unit)
-    return dtypes.Unknown()  # pragma: no cover
+    return dtypes.Unknown()
 
 
 def object_native_to_narwhals_dtype(

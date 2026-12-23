@@ -478,16 +478,20 @@ def test_decimal() -> None:
 
 def test_unknown_dtype_pandas_3197() -> None:
     pytest.importorskip("pandas")
-    import numpy as np
     import pandas as pd
 
     df = pd.DataFrame(
         {
             "interval": pd.arrays.IntervalArray.from_breaks([0, 1, 2]),
-            "complex": np.array([1 + 2j, 3j]),
+            "period": pd.period_range("2000", periods=2, freq="M"),
+            "complex": [1 + 2j, 3j],
         }
     )
-    assert nw.from_native(df).schema == {"interval": nw.Unknown, "complex": nw.Unknown}
+    assert nw.from_native(df).schema == {
+        "interval": nw.Unknown,
+        "period": nw.Unknown,
+        "complex": nw.Unknown,
+    }
 
 
 def test_unknown_dtype_pyarrow_3197() -> None:
@@ -533,6 +537,20 @@ def test_unknown_dtype_duckdb_3197() -> None:
         "uuid": nw.Unknown,
         "bit": nw.Unknown,
         "union_col": nw.Unknown,
+        "nested": nw.List(nw.Unknown),
+    }
+
+
+def test_unknown_dtype_ibis_3197() -> None:  # pragma: no cover
+    pytest.importorskip("ibis")
+    import ibis
+
+    tbl = ibis.table(
+        {"uuid": "uuid", "interval": "interval('D')", "nested": "array<uuid>"}, name="t"
+    )
+    assert nw.from_native(tbl).collect_schema() == {
+        "uuid": nw.Unknown,
+        "interval": nw.Unknown,
         "nested": nw.List(nw.Unknown),
     }
 
