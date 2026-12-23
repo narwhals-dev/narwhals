@@ -147,10 +147,15 @@ def test_to_time_custom_format(
     expected: time,
 ) -> None:
     requires_time_support(request, constructor)
-    if "%p" in fmt and is_windows() and "pyarrow_table" in str(constructor):
+    if (
+        PYARROW_VERSION < PkgVersion("27")
+        and "%p" in fmt
+        and is_windows()
+        and "pyarrow_table" in str(constructor)
+    ):
         reason = (
-            "pyarrow cannot parse %p on Windows, see "
-            "https://github.com/apache/arrow/issues/31971"
+            "pyarrow<27 cannot parse %p on Windows, see "
+            "https://github.com/apache/arrow/pull/54656"
         )
         request.applymarker(pytest.mark.xfail(reason=reason))
     result = (
