@@ -697,7 +697,7 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
 
         val_counts = pc.value_counts(self.native)
         values = val_counts.field("values")
-        counts = val_counts.field("counts")
+        counts = cast("pa.Int64Array", val_counts.field("counts"))
         if normalize:
             counts = pc.divide(*cast_for_truediv(counts, pc.sum(counts)))
         arrays = values, counts
