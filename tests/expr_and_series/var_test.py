@@ -4,7 +4,13 @@ import pytest
 from packaging.version import Version as PkgVersion
 
 import narwhals as nw
-from tests.utils import DUCKDB_VERSION, Constructor, ConstructorEager, assert_equal_data
+from tests.utils import (
+    DUCKDB_VERSION,
+    PANDAS_VERSION,
+    Constructor,
+    ConstructorEager,
+    assert_equal_data,
+)
 
 data = {"a": [1, 3, 2], "b": [4, 4, 6], "z": [7.0, 8.0, 9.0]}
 data_with_nulls = {"a": [1, 3, 2, None], "b": [4, 4, 6, None], "z": [7.0, 8.0, 9.0, None]}
@@ -73,7 +79,11 @@ def expected_var(values: list[float | None], ddof: int) -> float | None:
 def test_var_ddof(
     constructor: Constructor, ddof: int, request: pytest.FixtureRequest
 ) -> None:
-    if ddof == 10 and "pandas_nullable" in str(constructor):
+    if (
+        PANDAS_VERSION < PkgVersion("3.2")
+        and ddof == 10
+        and "pandas_nullable" in str(constructor)
+    ):
         reason = "pandas (nullable) returns `inf` when N == ddof (10 non-null values)."
         request.applymarker(pytest.mark.xfail(reason=reason))
     df = nw.from_native(constructor(data_ddof))

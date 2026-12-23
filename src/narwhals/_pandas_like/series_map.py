@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 import pandas as pd
 
 from narwhals._compliant.any_namespace import MapNamespace
-from narwhals._pandas_like.utils import PandasLikeSeriesNamespace
+from narwhals._pandas_like.utils import PandasLikeSeriesNamespace, to_chunked_array
 
 if TYPE_CHECKING:
     from narwhals._arrow.typing import ChunkedArrayAny
@@ -19,12 +19,13 @@ class PandasLikeSeriesMapNamespace(
     def get(self, key: NonNestedLiteral) -> PandasLikeSeries:
         from narwhals._arrow.utils import map_get
 
-        return self._with_arrow_result(map_get(self.native.array._pa_array, key))
-
-    def keys(self) -> PandasLikeSeries:
-        from narwhals._arrow.utils import map_keys
-
-        return self._with_arrow_result(map_keys(self.native.array._pa_array))
+        native = self.native
+        result = map_get(to_chunked_array(native), key)
+        # A round trip through narwhals dtypes would garble dictionary value types.
+        result_native = type(native)(
+            pd.arrays.ArrowExtensionArray(result), index=native.index, name=native.name
+        )
+        return self.with_native(result_native)
 
     def len(self) -> PandasLikeSeries:
         from narwhals._arrow.utils import map_len

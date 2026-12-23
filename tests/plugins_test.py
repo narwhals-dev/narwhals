@@ -285,10 +285,10 @@ def test_eager_dataframe_constructors_plugin(
 @pytest.mark.parametrize(
     ("series_constructor", "values"),
     [
-        (nw.new_series, [1, 2, 3]),
-        (nw.Series.from_iterable, [1, 2, 3]),
-        (nw.Series.from_numpy, _np_1d_array),
-        (nw.Series.from_arrow, _arrow_chunked_array),
+        pytest.param(nw.new_series, [1, 2, 3]),
+        pytest.param(nw.Series.from_iterable, [1, 2, 3]),
+        pytest.param(nw.Series.from_numpy, _np_1d_array),
+        pytest.param(nw.Series.from_arrow, _arrow_chunked_array),
     ],
 )
 def test_eager_series_constructors_plugin(

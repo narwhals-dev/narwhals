@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 from functools import lru_cache
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, cast, overload
 
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -330,17 +330,29 @@ def extract_native(
     return lhs.native, rhs if isinstance(rhs, pa.Scalar) else lit(rhs)
 
 
+@overload
+def floordiv_compat(
+    left: ChunkedArrayAny, right: ArrayOrScalar, /
+) -> ChunkedArrayAny: ...
+@overload
+def floordiv_compat(
+    left: ArrayOrScalar, right: ChunkedArrayAny, /
+) -> ChunkedArrayAny: ...
 def floordiv_compat(left: ArrayOrScalar, right: ArrayOrScalar, /) -> Any:
     # The following lines are adapted from pandas' pyarrow implementation.
     # Ref: https://github.com/pandas-dev/pandas/blob/262fcfbffcee5c3116e86a951d8b693f90411e68/pandas/core/arrays/arrow/array.py#L124-L154
     # We modify it to add `safe_mask` so as to align with Polars' behaviour when dividing by zero.
     safe_mask = pc.not_equal(right, lit(0, type=right.type))
-    safe_right = pc.if_else(safe_mask, right, lit(1, type=right.type))  # Dummy value
+    safe_right = cast(
+        "ArrayOrScalar",
+        pc.if_else(safe_mask, right, lit(1, type=right.type)),  # Dummy value
+    )
     non_safe_result = lit(None, type=left.type)
 
     if pa.types.is_integer(left.type) and pa.types.is_integer(right.type):
-        divided = pc.if_else(
-            safe_mask, pc.divide_checked(left, safe_right), non_safe_result
+        divided = cast(
+            "ArrayOrScalar",
+            pc.if_else(safe_mask, pc.divide_checked(left, safe_right), non_safe_result),
         )
         # TODO @dangotbanned: Use a `TypeVar` in guards
         # Narrowing to a `Union` isn't interacting well with the rest of the stubs
@@ -360,7 +372,10 @@ def floordiv_compat(left: ArrayOrScalar, right: ArrayOrScalar, /) -> Any:
             result = divided  # pragma: no cover
         result = result.cast(left.type)
     else:
-        divided = pc.if_else(safe_mask, pc.divide(left, safe_right), non_safe_result)
+        divided = cast(
+            "ArrayOrScalar",
+            pc.if_else(safe_mask, pc.divide(left, safe_right), non_safe_result),
+        )
         result = pc.floor(divided)
     return result
 
