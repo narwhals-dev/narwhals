@@ -19,13 +19,12 @@ class PandasLikeSeriesMapNamespace(
     def get(self, key: NonNestedLiteral) -> PandasLikeSeries:
         from narwhals._arrow.utils import map_get
 
-        native = self.native
-        result = map_get(to_chunked_array(native), key)
-        # A round trip through narwhals dtypes would garble dictionary value types.
-        result_native = type(native)(
-            pd.arrays.ArrowExtensionArray(result), index=native.index, name=native.name
-        )
-        return self.with_native(result_native)
+        return self._with_arrow_result(map_get(to_chunked_array(self.native), key))
+
+    def keys(self) -> PandasLikeSeries:
+        from narwhals._arrow.utils import map_keys
+
+        return self._with_arrow_result(map_keys(to_chunked_array(self.native)))
 
     def len(self) -> PandasLikeSeries:
         from narwhals._arrow.utils import map_len
@@ -38,6 +37,6 @@ class PandasLikeSeriesMapNamespace(
         native = self.native
         # A round trip through Narwhals dtypes would lose dictionary index types.
         result_native = type(native)(
-            result, dtype=pd.ArrowDtype(result.type), index=native.index, name=native.name
+            pd.arrays.ArrowExtensionArray(result), index=native.index, name=native.name
         )
         return self.with_native(result_native)

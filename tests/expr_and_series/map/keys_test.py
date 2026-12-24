@@ -3,11 +3,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 from tests.expr_and_series.map.get_test import int_data, map_frame
-from tests.utils import PANDAS_VERSION, assert_equal_data
+from tests.utils import assert_equal_data
 
 if TYPE_CHECKING:
     from tests.utils import Constructor, ConstructorEager
@@ -60,10 +59,6 @@ def test_keys_series(
     assert_equal_data({"a": result}, {"a": expected})
 
 
-@pytest.mark.skipif(
-    PANDAS_VERSION < PkgVersion("2.1"),
-    reason="map namespace requires pandas 2.1 or newer",
-)
 def test_keys_pandas_dictionary() -> None:
     pd = pytest.importorskip("pandas")
     pa = pytest.importorskip("pyarrow")
