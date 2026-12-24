@@ -64,9 +64,9 @@ def test_detection_skips_module_being_imported(
 @pytest.mark.parametrize(
     ("submodule", "is_native"),
     [
-        ("fireducks.pandas", is_pandas_dataframe),
-        ("pyspark.sql.connect.dataframe", is_pyspark_connect_dataframe),
-        ("sqlframe.base.dataframe", is_sqlframe_dataframe),
+        pytest.param("fireducks.pandas", is_pandas_dataframe),
+        pytest.param("pyspark.sql.connect.dataframe", is_pyspark_connect_dataframe),
+        pytest.param("sqlframe.base.dataframe", is_sqlframe_dataframe),
     ],
 )
 def test_detection_does_not_import_submodule(

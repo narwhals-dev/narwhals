@@ -3,7 +3,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Literal, NewType, Protocol, TypeVar, Union
 
-from narwhals._compliant import CompliantDataFrame, CompliantLazyFrame, CompliantSeries
 from narwhals._native import (
     IntoDataFrame,
     IntoDataFrameT,
@@ -14,7 +13,7 @@ from narwhals._native import (
     IntoSeries,
     IntoSeriesT,
 )
-from narwhals._typing import Backend, EagerAllowed, IntoBackend, LazyAllowed
+from narwhals._typing import Backend, EagerAllowed, IntoBackend, LazyAllowed, NoDefault
 
 if TYPE_CHECKING:
     import datetime as dt
@@ -30,6 +29,11 @@ if TYPE_CHECKING:
     import pyarrow as pa
 
     from narwhals import dtypes
+    from narwhals._compliant import (
+        CompliantDataFrame,
+        CompliantLazyFrame,
+        CompliantSeries,
+    )
     from narwhals.dataframe import DataFrame, LazyFrame
     from narwhals.expr import Expr
     from narwhals.schema import Schema
@@ -90,6 +94,8 @@ if TYPE_CHECKING:
         def Struct(self) -> type[dtypes.Struct]: ...
         @property
         def List(self) -> type[dtypes.List]: ...
+        @property
+        def Map(self) -> type[dtypes.Map]: ...
         @property
         def Array(self) -> type[dtypes.Array]: ...
         @property
@@ -436,6 +442,19 @@ __all__ = [
     "IntoSeries",
     "IntoSeriesT",
     "LazyAllowed",
+    "NoDefault",
     "NormalizedPath",
     "NormalizedSource",
 ]
+
+
+if not TYPE_CHECKING:
+
+    def __getattr__(name: str) -> Any:
+        # NOTE: Lazy, so that `import narwhals` doesn't import `narwhals._compliant`.
+        if name in {"CompliantDataFrame", "CompliantLazyFrame", "CompliantSeries"}:
+            import narwhals._compliant
+
+            return getattr(narwhals._compliant, name)
+        msg = f"module {__name__!r} has no attribute {name!r}"
+        raise AttributeError(msg)

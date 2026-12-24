@@ -11,9 +11,9 @@ from tpch import constants
 if TYPE_CHECKING:
     from collections.abc import Iterable
     from pathlib import Path
+    from typing import Self
 
     import polars as pl
-    from typing_extensions import Self
 
     from narwhals._typing import _EagerAllowedImpl, _LazyAllowedImpl
     from narwhals.typing import FileSource

@@ -12,6 +12,7 @@ from narwhals._polars.utils import (
     PolarsCatNamespace,
     PolarsDateTimeNamespace,
     PolarsListNamespace,
+    PolarsMapNamespace,
     PolarsStringNamespace,
     PolarsStructNamespace,
     extract_args_kwargs,
@@ -23,10 +24,9 @@ from narwhals._utils import NO_DEFAULT, Implementation, floor_mod, requires
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
+    from typing import Literal, Self
 
-    from typing_extensions import Self
-
-    from narwhals._compliant.typing import Accessor
+    from narwhals._compliant.typing import Accessor, AliasName
     from narwhals._expression_parsing import ExprMetadata
     from narwhals._polars.dataframe import Method
     from narwhals._polars.namespace import PolarsNamespace
@@ -105,6 +105,14 @@ class PolarsExpr:
         name = "min_periods" if self._backend_version < (1, 21, 0) else "min_samples"
         return {name: min_samples}
 
+    def approx_quantile(self, quantile: float) -> Self:
+        result = (
+            self.native.quantile(quantile, "linear")
+            if BACKEND_VERSION < (2,)
+            else self.native.approx_quantile(quantile)
+        )
+        return self._with_native(result)
+
     def cast(self, dtype: IntoDType) -> Self:
         dtype_pl = narwhals_to_native_dtype(dtype, self._version)
         return self._with_native(self.native.cast(dtype_pl))
@@ -171,12 +179,24 @@ class PolarsExpr:
         pl_partition_by = partition_by or pl.repeat(1, pl.len())
         if self._backend_version < (1, 9):
             if order_by:
-                msg = "`order_by` in Polars requires version 1.10 or greater"
+                msg = "`order_by` in Polars requires version 1.9 or greater"
                 raise NotImplementedError(msg)
             native = self.native.over(pl_partition_by)
         else:
             native = self.native.over(pl_partition_by, order_by=order_by or None)
         return self._with_native(native)
+
+    def _null_if_few_valid(
+        self, result: pl.Expr, window_size: int, *, center: bool, ddof: int
+    ) -> pl.Expr:
+        if self._backend_version < (1, 17):
+            # Windows with `ddof` or fewer valid values give 0.0 instead of null when
+            # the input has nulls: https://github.com/pola-rs/polars/pull/20077
+            n_valid = self.native.is_not_null().cast(pl.UInt32)
+            kwds = self._renamed_min_periods(1)
+            n_valid = n_valid.rolling_sum(window_size, center=center, **kwds)
+            return pl.when(n_valid > ddof).then(result)
+        return result
 
     @requires.backend_version((1,))
     def rolling_var(
@@ -186,6 +206,7 @@ class PolarsExpr:
         native = self.native.rolling_var(
             window_size=window_size, center=center, ddof=ddof, **kwds
         )
+        native = self._null_if_few_valid(native, window_size, center=center, ddof=ddof)
         return self._with_native(native)
 
     @requires.backend_version((1,))
@@ -196,6 +217,7 @@ class PolarsExpr:
         native = self.native.rolling_std(
             window_size=window_size, center=center, ddof=ddof, **kwds
         )
+        native = self._null_if_few_valid(native, window_size, center=center, ddof=ddof)
         return self._with_native(native)
 
     def first(self, order_by: Sequence[str] = ()) -> Self:
@@ -237,6 +259,33 @@ class PolarsExpr:
         )
         kwargs = {} if pl_version < (0, 20, 31) else {"returns_scalar": returns_scalar}
         native = self.native.map_batches(function, return_dtype_pl, **kwargs)
+        return self._with_native(native)
+
+    @requires.backend_version((0, 20, 8))
+    def bin_intervals(
+        self,
+        intervals: Sequence[float],
+        *,
+        labels: Sequence[str] | Literal[False],
+        right_closed: bool,
+    ) -> Self:
+        if BACKEND_VERSION < (2,):
+            bin_labels = (
+                [str(i) for i in range(len(intervals) + 1)] if labels is False else labels
+            )
+            # Polars cut maps NaN to null. Positive infinity belongs to the last bin.
+            native = (
+                self.native.fill_nan(float("inf"))
+                .cut(intervals, labels=bin_labels, left_closed=not right_closed)
+                .cast(pl.Enum(bin_labels))
+            )
+            if labels is False:
+                native = native.to_physical().cast(pl.UInt32)
+        else:
+            breaks = pl.Series(intervals, dtype=pl.Float64)
+            native = self.native.bin_intervals(
+                breaks, labels=labels, right_closed=right_closed
+            )
         return self._with_native(native)
 
     @requires.backend_version((1,))
@@ -288,6 +337,20 @@ class PolarsExpr:
             # Polars < 1.0 orders selector unions left to right instead of by schema.
             native = pl.selectors.all() & native
         return self._with_native(native)
+
+    def __xor__(self, other: PolarsExpr) -> Self:
+        other_native = extract_native(other)
+        if is_selector(self.native):
+            if not is_selector(other_native):
+                # Polars < 2.0 turns `selector ^ pl.col(...)` into a set operation.
+                return self._with_native(self.native.as_expr() ^ other_native)
+            if BACKEND_VERSION < (1,):
+                # No selector `^` before 1.0; `all() &` restores schema order, as in `__or__`.
+                return self._with_native(
+                    pl.selectors.all()
+                    & ((self.native - other_native) | (other_native - self.native))
+                )
+        return self._with_native(self.native ^ other_native)
 
     def __add__(self, other: Any) -> Self:
         return self._with_native(self.native.__add__(extract_native(other)))
@@ -345,7 +408,13 @@ class PolarsExpr:
         return self._with_native(result.first() if keep == "any" else result)
 
     def any_value(self, *, ignore_nulls: bool) -> Self:
-        return self.drop_nulls().first() if ignore_nulls else self.first()
+        if not ignore_nulls:
+            return self.first()
+        if (1, 32) <= self._backend_version < (1, 32, 2):
+            # Filtered groups after an empty one read the wrong rows:
+            # https://github.com/pola-rs/polars/pull/23917
+            return self._with_native(self.native.fill_null(strategy="backward")).first()
+        return self.drop_nulls().first()
 
     @property
     def dt(self) -> PolarsExprDateTimeNamespace:
@@ -366,6 +435,10 @@ class PolarsExpr:
     @property
     def list(self) -> PolarsExprListNamespace:
         return PolarsExprListNamespace(self)
+
+    @property
+    def map(self) -> PolarsExprMapNamespace:
+        return PolarsExprMapNamespace(self)
 
     @property
     def struct(self) -> PolarsExprStructNamespace:
@@ -498,10 +571,17 @@ class PolarsExprStringNamespace(
     def replace(
         self, value: PolarsExpr, pattern: str, *, literal: bool, n: int
     ) -> PolarsExpr:
-        value_native = extract_native(value)
-        return self.compliant._with_native(
-            self.native.str.replace(pattern, value_native, literal=literal, n=n)
-        )
+        native, value_native = self.native, extract_native(value)
+        if BACKEND_VERSION < (1, 35):
+            # Older Polars returns null (or raises) where `value` is null, instead of
+            # leaving the input unchanged: https://github.com/pola-rs/polars/pull/24768
+            replaced = native.str.replace(
+                pattern, value_native.fill_null(""), literal=literal, n=n
+            )
+            result = pl.when(value_native.is_null()).then(native).otherwise(replaced)
+        else:
+            result = native.str.replace(pattern, value_native, literal=literal, n=n)
+        return self.compliant._with_native(result)
 
     def replace_all(
         self, value: PolarsExpr, pattern: str, *, literal: bool
@@ -540,11 +620,36 @@ class PolarsExprCatNamespace(
 class PolarsExprNameNamespace(PolarsExprNamespace):
     _accessor: ClassVar[Accessor] = "name"
     keep: Method[PolarsExpr]
-    map: Method[PolarsExpr]
-    prefix: Method[PolarsExpr]
-    suffix: Method[PolarsExpr]
-    to_lowercase: Method[PolarsExpr]
-    to_uppercase: Method[PolarsExpr]
+
+    def _rename(self, method: str, function: AliasName, *args: Any) -> PolarsExpr:
+        if BACKEND_VERSION < (1, 32):
+            # Older Polars renames the root column, undoing an earlier `alias`:
+            # https://github.com/pola-rs/polars/issues/23765
+            native = self.native
+            # `matches` selectors are regex projections, whose output name is the regex.
+            name = (
+                None
+                if native.meta.is_regex_projection()
+                else native.meta.output_name(raise_if_undetermined=False)
+            )
+            if name:
+                return self.compliant._with_native(native.alias(function(name)))
+        return self.__getattr__(method)(*args)
+
+    def map(self, function: AliasName) -> PolarsExpr:
+        return self._rename("map", function, function)
+
+    def prefix(self, prefix: str) -> PolarsExpr:
+        return self._rename("prefix", lambda name: f"{prefix}{name}", prefix)
+
+    def suffix(self, suffix: str) -> PolarsExpr:
+        return self._rename("suffix", lambda name: f"{name}{suffix}", suffix)
+
+    def to_lowercase(self) -> PolarsExpr:
+        return self._rename("to_lowercase", str.lower)
+
+    def to_uppercase(self) -> PolarsExpr:
+        return self._rename("to_uppercase", str.upper)
 
 
 class PolarsExprListNamespace(
@@ -576,6 +681,18 @@ class PolarsExprListNamespace(
         return self.compliant._with_native(contains)
 
 
+class PolarsExprMapNamespace(
+    PolarsExprNamespace, PolarsMapNamespace[PolarsExpr, pl.Expr]
+): ...
+
+
 class PolarsExprStructNamespace(
     PolarsExprNamespace, PolarsStructNamespace[PolarsExpr, pl.Expr]
-): ...
+):
+    def field(self, name: str) -> PolarsExpr:
+        native = self.native.struct.field(name)
+        if BACKEND_VERSION < (1, 32):
+            # Older Polars reports the struct's name as the output name, which the
+            # `name.*` workaround in `PolarsExprNameNamespace._rename` would use.
+            native = native.alias(name)
+        return self.compliant._with_native(native)

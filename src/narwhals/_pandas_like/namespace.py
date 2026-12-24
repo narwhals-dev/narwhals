@@ -23,6 +23,7 @@ from narwhals._pandas_like.utils import (
     is_dtype_pyarrow,
     is_non_nullable_boolean,
     set_index,
+    to_chunked_array,
 )
 from narwhals._utils import check_column_names_are_unique, validate_separators
 
@@ -247,7 +248,9 @@ class PandasLikeNamespace(
             expr_results = [s for _expr in exprs for s in _expr(df)]
             series = (s.fill_null(0, strategy=None, limit=None) for s in expr_results)
             non_na = (1 - s.is_null() for s in expr_results)
-            return [reduce(operator.add, series) / reduce(operator.add, non_na)]
+            count = reduce(operator.add, non_na)
+            mean = reduce(operator.add, series) / count
+            return [mean._with_native(mean.native.where(count.native != 0))]
 
         return self._expr._from_callable(
             func=func,
@@ -488,7 +491,7 @@ class PandasLikeNamespace(
             series = align(*chain.from_iterable(expr(df) for expr in exprs))
             arrays = [
                 (
-                    s.native.array._pa_array.combine_chunks()
+                    to_chunked_array(s.native).combine_chunks()
                     if is_dtype_pyarrow(s.native.dtype)
                     else pa.array(s.native, from_pandas=True)
                 )
@@ -533,11 +536,9 @@ class PandasLikeNamespace(
                 [df._extract_comparand(a_series), df._extract_comparand(b_series)],
             )
             _df = self._concat_by_index(aligned)
-            corr = _df.corr(method=method).iloc[0, [1]]  # type: ignore[union-attr]
+            corr = _df.corr(method=method).iloc[0, 1]  # type: ignore[union-attr]
             return [
-                PandasLikeSeries(
-                    corr, implementation=self._implementation, version=self._version
-                )
+                PandasLikeSeries.from_iterable([corr], context=self, name=a_series.name)
             ]
 
         return self._expr._from_callable(

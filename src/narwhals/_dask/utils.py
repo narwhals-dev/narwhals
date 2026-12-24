@@ -45,7 +45,7 @@ def align_series_full_broadcast(
     return [
         s if isinstance(s, dx.Series) else df._native_frame.assign(_tmp=s)["_tmp"]
         for s in series
-    ]  # pyright: ignore[reportReturnType]
+    ]
 
 
 def add_row_index(frame: dd.DataFrame, name: str) -> dd.DataFrame:
@@ -54,7 +54,6 @@ def add_row_index(frame: dd.DataFrame, name: str) -> dd.DataFrame:
     return select_columns_by_name(
         df.assign(**{name: df[name].cumsum(method="blelloch") - 1}),
         [name, *original_cols],
-        Implementation.DASK,
     )
 
 
@@ -99,6 +98,7 @@ NW_TO_DASK_DTYPES: Mapping[type[DType], str] = {
 UNSUPPORTED_DTYPES = (
     dtypes.Struct,
     dtypes.Array,
+    dtypes.Map,
     dtypes.Time,
     dtypes.Binary,
     dtypes.Decimal,

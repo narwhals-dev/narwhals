@@ -1,14 +1,15 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
-from typing import Literal
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Literal
 
 import pytest
 from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 import narwhals.selectors as ncs
+from narwhals.exceptions import InvalidOperationError
 from tests.utils import (
     PANDAS_VERSION,
     POLARS_VERSION,
@@ -17,6 +18,9 @@ from tests.utils import (
     assert_equal_data,
     is_windows,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 data = {
     "a": [1, 1, 2],
@@ -40,6 +44,24 @@ def test_matches(constructor: Constructor) -> None:
     result = df.select(ncs.matches("[^z]a") + 1)
     expected = {"bar": [124, 457], "baz": [3.0, 6.5]}
     assert_equal_data(result, expected)
+
+
+@pytest.mark.parametrize(
+    ("rename", "names"),
+    [
+        (lambda expr: expr.name.suffix("_s"), ["bar_s", "baz_s"]),
+        (lambda expr: expr.name.prefix("p_"), ["p_bar", "p_baz"]),
+        (lambda expr: expr.name.map(str.upper), ["BAR", "BAZ"]),
+        (lambda expr: expr.name.to_uppercase(), ["BAR", "BAZ"]),
+        (lambda expr: expr.name.to_lowercase(), ["bar", "baz"]),
+    ],
+)
+def test_matches_name(
+    constructor: Constructor, rename: Callable[[nw.Expr], nw.Expr], names: list[str]
+) -> None:
+    df = nw.from_native(constructor(data_regex))
+    result = df.select(rename(ncs.matches("^ba")))
+    assert_equal_data(result, dict(zip(names, ([123, 456], [2.0, 5.5]), strict=True)))
 
 
 def test_numeric(constructor: Constructor) -> None:
@@ -253,7 +275,7 @@ def test_datetime(constructor: Constructor, request: pytest.FixtureRequest) -> N
     assert df.with_columns(
         nw.col("ts_ms").dt.replace_time_zone("UTC").alias("ts_utc")
     ).select(
-        ncs.datetime(time_unit=["ms", "us"], time_zone=[None, timezone.utc])
+        ncs.datetime(time_unit=["ms", "us"], time_zone=[None, UTC])
     ).collect_schema().names() == ["ts_ms", "ts_us", "ts_utc"]
 
 
@@ -283,22 +305,26 @@ def test_datetime_no_tz(constructor: Constructor) -> None:
         (ncs.boolean() & True, ["d"]),
         (ncs.boolean() | True, ["d"]),
         (ncs.numeric() - 1, ["a", "c"]),
+        (ncs.numeric() ^ ncs.boolean(), ["a", "c", "d"]),
+        (ncs.boolean() ^ ncs.numeric(), ["a", "c", "d"]),
+        (ncs.numeric() ^ ncs.by_dtype(nw.Int64), ["c"]),
+        (ncs.by_dtype(nw.Int64) ^ ncs.numeric(), ["c"]),
+        (ncs.numeric() ^ ncs.numeric(), []),
         (ncs.all(), ["a", "b", "c", "d"]),
     ],
 )
 def test_set_ops(
-    constructor: Constructor,
-    selector: nw.selectors.Selector,
-    expected: list[str],
-    request: pytest.FixtureRequest,
+    constructor: Constructor, selector: nw.selectors.Selector, expected: list[str]
 ) -> None:
-    if (
-        any(x in str(constructor) for x in ("duckdb", "sqlframe", "ibis"))
-        and not expected
-    ):
-        # https://github.com/narwhals-dev/narwhals/issues/2469
-        request.applymarker(pytest.mark.xfail)
     df = nw.from_native(constructor(data))
+    if not expected and df.implementation in {
+        nw.Implementation.DUCKDB,
+        nw.Implementation.IBIS,
+        nw.Implementation.SQLFRAME,
+    }:
+        with pytest.raises(InvalidOperationError, match="zero columns"):
+            df.select(selector)
+        return
     result = df.select(selector).collect_schema().names()
     assert result == expected
 
@@ -315,6 +341,13 @@ def test_subtract_expr(constructor: Constructor) -> None:
     assert_equal_data(result, expected)
 
 
+def test_xor_expr(constructor: Constructor) -> None:
+    df = nw.from_native(constructor(data))
+    result = df.select(ncs.boolean() ^ nw.col("d"))
+    expected = {"d": [False, False, False]}
+    assert_equal_data(result, expected)
+
+
 def test_set_ops_invalid(constructor: Constructor) -> None:
     df = nw.from_native(constructor(data))
     with pytest.raises((NotImplementedError, ValueError)):
@@ -323,6 +356,8 @@ def test_set_ops_invalid(constructor: Constructor) -> None:
         df.select(1 | ncs.numeric())
     with pytest.raises((NotImplementedError, ValueError)):
         df.select(1 & ncs.numeric())
+    with pytest.raises((NotImplementedError, ValueError)):
+        df.select(1 ^ ncs.numeric())
 
     with pytest.raises(
         TypeError,
@@ -333,9 +368,6 @@ def test_set_ops_invalid(constructor: Constructor) -> None:
 
 @pytest.mark.skipif(is_windows(), reason="windows is what it is")
 def test_tz_aware(constructor: Constructor, request: pytest.FixtureRequest) -> None:
-    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.19"):
-        # bug in old polars
-        pytest.skip()
     if (
         "duckdb" in str(constructor)
         or "pyspark" in str(constructor)
