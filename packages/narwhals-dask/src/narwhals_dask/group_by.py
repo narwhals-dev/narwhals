@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from functools import reduce
 from itertools import chain
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
@@ -30,16 +31,6 @@ if TYPE_CHECKING:
 
 Aggregation: TypeAlias = "str | _AggFn"
 """The name of an aggregation function, or the function itself."""
-
-
-def n_unique() -> dd.Aggregation:
-    def chunk(s: PandasSeriesGroupBy) -> pd.Series[Any]:
-        return s.nunique(dropna=False)
-
-    def agg(s0: PandasSeriesGroupBy) -> pd.Series[Any]:
-        return s0.sum()
-
-    return dd.Aggregation(name="nunique", chunk=chunk, agg=agg)
 
 
 def _all() -> dd.Aggregation:
@@ -101,7 +92,7 @@ class DaskLazyGroupBy(CompliantGroupBy["DaskLazyFrame", "DaskExpr"]):
         "std": std,
         "var": var,
         "len": "size",
-        "n_unique": n_unique,
+        "n_unique": "nunique",
         "count": "count",
         "quantile": "quantile",
         "all": _all,
@@ -120,8 +111,8 @@ class DaskLazyGroupBy(CompliantGroupBy["DaskLazyFrame", "DaskExpr"]):
         self._compliant_frame, self._keys, self._output_key_names = self._parse_keys(
             df, keys=keys
         )
-        group_by_kwargs = make_group_by_kwargs(drop_null_keys=drop_null_keys)
-        self._grouped = self.compliant.native.groupby(self._keys, **group_by_kwargs)
+        self._group_by_kwargs = make_group_by_kwargs(drop_null_keys=drop_null_keys)
+        self._grouped = self.compliant.native.groupby(self._keys, **self._group_by_kwargs)
 
     def agg(self, *exprs: DaskExpr) -> DaskLazyFrame:
         from narwhals_dask.dataframe import DaskLazyFrame
@@ -156,7 +147,6 @@ class DaskLazyGroupBy(CompliantGroupBy["DaskLazyFrame", "DaskExpr"]):
 
             # e.g. `agg(nw.mean('a'))`
             agg_fn = self._remap_expr_name(self._leaf_name(expr))
-            # deal with n_unique case in a "lazy" mode to not depend on dask globally
             agg_fn = agg_fn(**last_node.kwargs) if callable(agg_fn) else agg_fn
             simple_aggregations.update(
                 (alias, (output_name, agg_fn))
@@ -165,10 +155,33 @@ class DaskLazyGroupBy(CompliantGroupBy["DaskLazyFrame", "DaskExpr"]):
         if not simple_aggregations:
             # e.g. a selector which only matched keys, which are excluded from it.
             return self.agg()
-        agged = cast("dx.DataFrame", self._grouped.agg(**simple_aggregations))
-        return DaskLazyFrame(agged.reset_index(), version=self.compliant._version).rename(
-            dict(zip(self._keys, self._output_key_names, strict=False))
+        n_unique_columns = {
+            alias: column
+            for alias, (column, agg_fn) in simple_aggregations.items()
+            if agg_fn == "nunique"
+        }
+        frames = [self._n_unique(col, alias) for alias, col in n_unique_columns.items()]
+        if others := {
+            alias: agg
+            for alias, agg in simple_aggregations.items()
+            if alias not in n_unique_columns
+        }:
+            agged = cast("dx.DataFrame", self._grouped.agg(**others))
+            frames.append(agged.reset_index())
+        result = reduce(
+            lambda left, right: left.merge(right, on=self._keys, how="inner"), frames
         )
+        return DaskLazyFrame(
+            result[[*self._keys, *simple_aggregations]], version=self.compliant._version
+        ).rename(dict(zip(self._keys, self._output_key_names, strict=False)))
+
+    def _n_unique(self, column: str, alias: str) -> dx.DataFrame:
+        # Per-partition distinct counts can't be added up, as a value may be in several
+        # partitions, so deduplicate the (group, value) pairs before counting them.
+        columns = list(dict.fromkeys((*self._keys, column)))
+        pairs = self.compliant.native[columns].drop_duplicates()
+        counts = pairs.groupby(self._keys, **self._group_by_kwargs).size()
+        return cast("dx.DataFrame", counts.to_frame(alias).reset_index())
 
     def _parse_keys(
         self, compliant_frame: DaskLazyFrame, keys: Sequence[DaskExpr] | Sequence[str]

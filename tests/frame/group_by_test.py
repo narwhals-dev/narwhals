@@ -239,6 +239,61 @@ def test_group_by_n_unique_w_missing(constructor: Constructor) -> None:
     assert_equal_data(result, expected)
 
 
+@pytest.mark.parametrize(
+    ("drop_null_keys", "expected"),
+    [
+        (
+            False,
+            {
+                "a": [None, 1, 2],
+                "b": [2, 1, 1],
+                "c_sum": [9, 5, 7],
+                "c_n_unique": [2, 2, 2],
+                "a_n_unique": [1, 1, 1],
+            },
+        ),
+        (
+            True,
+            {
+                "a": [1, 2],
+                "b": [1, 1],
+                "c_sum": [5, 7],
+                "c_n_unique": [2, 2],
+                "a_n_unique": [1, 1],
+            },
+        ),
+    ],
+)
+def test_group_by_n_unique_repeated_across_partitions(
+    constructor: Constructor,
+    request: pytest.FixtureRequest,
+    *,
+    drop_null_keys: bool,
+    expected: dict[str, list[int | None]],
+) -> None:
+    if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
+        pytest.skip()
+    data = {
+        "a": [1, 2, None, 1, 2, None],
+        "b": [7, None, 3, 7, None, 4],
+        "c": [1, 2, 3, 4, 5, 6],
+    }
+    df = nw.from_native(constructor(data))
+    if type(df._compliant_frame).__module__.startswith("narwhals._dask"):
+        reason = "Built-in Dask is frozen: only fixed in the `narwhals-dask` plugin."
+        request.applymarker(pytest.mark.xfail(reason=reason))
+    grouped = (
+        df.group_by("a", drop_null_keys=True) if drop_null_keys else df.group_by("a")
+    )
+    result = grouped.agg(
+        nw.col("b").n_unique(),
+        c_sum=nw.col("c").sum(),
+        c_n_unique=nw.col("c").n_unique(),
+        a_n_unique=nw.col("a").n_unique(),
+    ).sort("a")
+    assert_equal_data(result, expected)
+
+
 def test_group_by_same_name_twice() -> None:
     pytest.importorskip("pandas")
     import pandas as pd
