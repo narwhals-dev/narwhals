@@ -45,6 +45,7 @@ if TYPE_CHECKING:
 
     import pandas as pd
     import polars as pl
+    import pyarrow as pa
     from typing_extensions import TypeIs
 
     from narwhals._compliant.typing import CompliantDataFrameAny, CompliantLazyFrameAny
@@ -1203,16 +1204,14 @@ class PandasLikeDataFrame(
         result.columns.names = [""]
         return self._with_native(result.reset_index())
 
-    def to_arrow(self) -> Any:
-        if self._implementation is Implementation.CUDF:
-            return self.native.to_arrow(preserve_index=False)
-
+    def to_arrow(self) -> pa.Table:
         import pyarrow as pa  # ignore-banned-import()
 
         if not len(self.native.columns):
-            # Without columns, only the index carries the row count. Take it from a null
-            # column instead, so the index is neither converted nor kept in the metadata.
+            # With neither columns nor index, the conversions below return 0 rows.
             return pa.table({"": pa.nulls(len(self.native))}).select([])
+        if self._implementation is Implementation.CUDF:
+            return self.native.to_arrow(preserve_index=False)
         return pa.Table.from_pandas(self.native, preserve_index=False)
 
     def sample(self, n: int, *, with_replacement: bool, seed: int | None) -> Self:
