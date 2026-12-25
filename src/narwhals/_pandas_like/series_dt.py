@@ -301,5 +301,7 @@ class PandasLikeSeriesDateTimeNamespace(
                 result_pd = result_pd.dt.tz_localize(dtype.time_zone)
             else:
                 result_pd = native + offset
+                if self.implementation.is_modin() and unit in {"mo", "y"}:
+                    result_pd = result_pd.astype(native.dtype)
 
         return self.with_native(result_pd)
