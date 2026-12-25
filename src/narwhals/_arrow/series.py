@@ -539,8 +539,9 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         # by index and keep only the last occurrence of each, matching Polars.
         order = pc.sort_indices(indices_native)
         sorted_indices = indices_native.take(order)
+        nulls: Incomplete = pa.nulls
         next_indices = pa.concat_arrays(
-            [*sorted_indices[1:].chunks, pa.nulls(1, sorted_indices.type)]
+            [*sorted_indices[1:].chunks, nulls(1, sorted_indices.type)]
         )
         keep = cast(
             "pa.BooleanArray", pc.not_equal(sorted_indices, next_indices).fill_null(True)
