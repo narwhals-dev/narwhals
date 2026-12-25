@@ -443,11 +443,16 @@ class PandasLikeSeries(EagerSeries[Any]):
         ser = self.native
         res = ser.isin(other)
         dtype_backend = get_dtype_backend(ser.dtype, self._implementation)
-        if dtype_backend is None and is_dtype_nullable_string(ser.dtype):
+        if (
+            dtype_backend is None
+            and not self._implementation.is_cudf()
+            and is_dtype_nullable_string(ser.dtype)
+        ):
             # Not a masked dtype, so it has no backend, but it does have nulls.
             dtype_backend = "numpy_nullable"
         if dtype_backend is not None:
-            res = res.convert_dtypes(dtype_backend=dtype_backend)
+            # `convert_dtypes` only accepts `dtype_backend` from pandas 2.0.
+            res = res.astype("bool[pyarrow]" if dtype_backend == "pyarrow" else "boolean")
             if self._implementation.is_pandas() and self._backend_version < (3, 0):
                 res.mask(ser.isna(), inplace=True)  # noqa: PD002
             else:
