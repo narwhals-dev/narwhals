@@ -172,14 +172,9 @@ def _check_exact_values(
     left_dtype, right_dtype = left.dtype, right.dtype
 
     is_not_equal_mask: Series[Any]
-    if left_dtype.is_numeric():
-        if left_dtype.is_integer() and right_dtype.is_integer():
-            is_not_equal_mask = left != right
-        else:
-            # For non-integer numeric dtypes, `is_close` handles inf and nan values.
-            is_not_equal_mask = ~left.is_close(
-                right, rel_tol=0, abs_tol=0, nans_equal=True
-            )
+    if left_dtype.is_float() and right_dtype.is_float():
+        # Unlike `!=`, `is_close` can treat NaNs as equal, but it casts to float.
+        is_not_equal_mask = ~left.is_close(right, rel_tol=0, abs_tol=0, nans_equal=True)
     elif (
         isinstance(left_dtype, (Array, List)) and isinstance(right_dtype, (Array, List))
     ) and left_dtype == right_dtype:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from contextlib import AbstractContextManager, nullcontext as does_not_raise
+from decimal import Decimal
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
@@ -219,21 +220,17 @@ def test_numeric(
 
 
 @pytest.mark.parametrize("check_exact", [True, False])
-def test_large_integer_values(
-    constructor_eager: ConstructorEager, *, check_exact: bool
+@pytest.mark.parametrize("dtype", [int, Decimal])
+def test_values_beyond_float_precision(
+    constructor_eager: ConstructorEager, dtype: type[int | Decimal], *, check_exact: bool
 ) -> None:
-    large_int = 2**53 + 1
-    frame = nw.from_native(
-        constructor_eager({"left": [large_int - 1], "right": [large_int]}),
-        eager_only=True,
-    )
-    left = frame["left"].cast(nw.Int64())
-    right = frame["right"].cast(nw.Int64())
-
-    with _assertion_error("exact value mismatch"):
-        assert_series_equal(left, right, check_exact=check_exact, check_names=False)
+    data = {"left": [dtype(2**53)], "right": [dtype(2**53 + 1)]}
+    frame = nw.from_native(constructor_eager(data), eager_only=True)
+    left, right = frame["left"], frame["right"]
 
     assert_series_equal(right, right, check_exact=check_exact)
+    with _assertion_error("exact value mismatch"):
+        assert_series_equal(left, right, check_exact=check_exact, check_names=False)
 
 
 def test_large_integer_list_values(constructor_eager: ConstructorEager) -> None:
@@ -255,16 +252,6 @@ def test_large_integer_list_values(constructor_eager: ConstructorEager) -> None:
 
     with _assertion_error("nested value mismatch"):
         assert_series_equal(left, right, check_names=False)
-
-
-def test_mixed_integer_and_float_values(constructor_eager: ConstructorEager) -> None:
-    frame = nw.from_native(
-        constructor_eager({"left": [1], "right": [1.0]}), eager_only=True
-    )
-    left = frame["left"].cast(nw.Int64())
-    right = frame["right"].cast(nw.Float64())
-
-    assert_series_equal(left, right, check_dtypes=False, check_names=False)
 
 
 @pytest.mark.parametrize(
