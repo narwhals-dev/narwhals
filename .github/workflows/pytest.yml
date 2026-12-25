@@ -121,6 +121,10 @@ jobs:
       - name: Run pytest (pandas[pyarrow] and pyarrow)
         run: make run-ci DEPS="-U --group tests --extra pandas --extra pyarrow" RUN_ONLY="--isolated" CMD="pytest tests --runslow --constructors=pandas[pyarrow],pyarrow"
       - name: Run pytest (polars)
+        env:
+          # The runner's 4 CPUs give Polars 4 threads. Some row-order assumptions
+          # in tests only fail with 2.
+          POLARS_MAX_THREADS: "2"
         run: make run-ci DEPS="-U --group tests --extra polars" RUN_ONLY="--isolated" CMD="pytest tests --runslow --constructors=polars[eager],polars[lazy]"
       - name: Run pytest (polars<2)
         run: make run-ci DEPS="-U --group tests --extra polars" RUN_ONLY="--isolated --with 'polars>=1.44,<2'" CMD="pytest tests --runslow --constructors=polars[eager],polars[lazy]"
