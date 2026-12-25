@@ -40,7 +40,7 @@ def can_stream(lf: nw.LazyFrame[Any]) -> bool:
 def lazy_or_skip(constructor: Constructor) -> nw.LazyFrame[Any]:
     lf = nw.from_native(constructor(data)).lazy()
     if not can_stream(lf):
-        pytest.skip()
+        pytest.skip(reason="backend can't stream")
     if lf.implementation.is_ibis() and DUCKDB_VERSION >= PkgVersion("2"):
         pytest.skip(reason="https://github.com/ibis-project/ibis/issues/12196")
     return lf
@@ -49,7 +49,7 @@ def lazy_or_skip(constructor: Constructor) -> nw.LazyFrame[Any]:
 def test_collect_batches_not_implemented(constructor: Constructor) -> None:
     lf = nw.from_native(constructor(data)).lazy()
     if can_stream(lf):
-        pytest.skip()
+        pytest.skip(reason="backend can stream")
     # Raises on the call, not on the first batch.
     with pytest.raises(NotImplementedError, match="collect_batches"):
         lf.collect_batches()
@@ -125,7 +125,7 @@ def test_collect_batches_polars_error(chunk_size: int | None) -> None:
         nw.col("a").cast(nw.Int64)
     )
     if not can_stream(lf):
-        pytest.skip()
+        pytest.skip(reason="requires polars>=1.37")
     with pytest.raises(InvalidOperationError):
         list(lf.collect_batches(chunk_size=chunk_size))
 
@@ -163,7 +163,7 @@ def test_collect_batches_does_not_collect(
 ) -> None:
     lf = lazy_or_skip(constructor)
     if lf.implementation in EAGER:
-        pytest.skip()
+        pytest.skip(reason="already in memory")
 
     def collect(*_: Any, **__: Any) -> Any:  # pragma: no cover
         msg = "should not collect"
@@ -187,18 +187,19 @@ def _spark_session(constructor: Constructor) -> Any:  # pragma: no cover
     lf = nw.from_native(constructor(data)).lazy()
     impl = lf.implementation
     if not (impl.is_pyspark() or impl.is_pyspark_connect()) or not can_stream(lf):
-        pytest.skip()
+        pytest.skip(reason="requires pyspark>=4.2")
     native: Any = lf.to_native()
     return native.sparkSession
 
 
+@pytest.mark.parametrize("value", ["true", "TRUE", " True "])
 def test_collect_batches_pyspark_large_types(
-    constructor: Constructor,
+    constructor: Constructor, value: str
 ) -> None:  # pragma: no cover
     session = _spark_session(constructor)
     option = "spark.sql.execution.arrow.useLargeVarTypes"
     lf = nw.from_native(session.sql("SELECT concat('v', id) AS a FROM range(5)"))
-    session.conf.set(option, "true")
+    session.conf.set(option, value)
     try:
         with pytest.raises(NotImplementedError, match="SPARK-63318"):
             lf.collect_batches()
@@ -222,3 +223,14 @@ def test_collect_batches_pyspark_errors(
     lf = nw.from_native(session.range(3))
     with pytest.raises(nw.exceptions.ColumnNotFoundError):
         list(lf.select("missing").collect_batches())
+
+
+@pytest.mark.parametrize("expr", ["{}", "array({})", "struct({} AS b)"])
+def test_collect_batches_pyspark_timestamp(
+    constructor: Constructor, expr: str
+) -> None:  # pragma: no cover
+    session = _spark_session(constructor)
+    value = expr.format("TIMESTAMP_LTZ'2026-07-01 12:00:00'")
+    lf = nw.from_native(session.sql(f"SELECT {value} AS a"))
+    with pytest.raises(NotImplementedError, match="SPARK-62550"):
+        list(lf.collect_batches())

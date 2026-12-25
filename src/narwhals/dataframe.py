@@ -2606,9 +2606,9 @@ class LazyFrame(BaseFrame[IntoLazyFrameT]):
             This functionality is considered **unstable**. It may be changed at any point
             without it being considered a breaking change.
 
-        Each batch is yielded as it is produced, without collecting the whole result
-        first. Supported for Polars>=1.37, DuckDB, PySpark>=4.2, Ibis and SQLFrame (when
-        its engine supports Arrow). Other lazy backends raise `NotImplementedError`.
+        Each batch is yielded as the backend produces it. Supported for Polars>=1.37,
+        DuckDB, PySpark>=4.2, Ibis and SQLFrame (when its engine supports Arrow). Other
+        lazy backends raise `NotImplementedError`.
 
         Arguments:
             chunk_size: maximum number of rows per batch. If None, the backend picks the
@@ -2630,6 +2630,9 @@ class LazyFrame(BaseFrame[IntoLazyFrameT]):
             Except for Polars, batches are converted through PyArrow, so
             `backend="pandas"` can give different dtypes from `collect(backend="pandas")`
             (e.g. Date and Decimal columns come out as `object`).
+
+            On Ibis it depends on the engine: some (e.g. DuckDB) stream the result, others
+            (e.g. SQLite) load all of it before the first batch.
 
             On PySpark, partitions are fetched one at a time, which can be slower than
             `collect`, and the workers need the same Python version as the client.

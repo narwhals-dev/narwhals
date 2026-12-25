@@ -261,7 +261,9 @@ class SparkLikeLazyFrame(
             # SPARK-63318: the stream declares `string` but sends `large_string`, so the
             # data comes out invalid without an error.
             option = "spark.sql.execution.arrow.useLargeVarTypes"
-            if self.native.sparkSession.conf.get(option) == "true":
+            # Spark returns the option as it was typed, e.g. "TRUE".
+            value = str(self.native.sparkSession.conf.get(option))
+            if value.strip().lower() == "true":
                 msg = (
                     f"`collect_batches` is not supported when `{option}` is enabled, "
                     "see https://issues.apache.org/jira/browse/SPARK-63318."
@@ -277,6 +279,13 @@ class SparkLikeLazyFrame(
             try:
                 check_column_names_are_unique(native.columns)
                 return pa.RecordBatchReader.from_stream(native)
+            except AssertionError as e:
+                # SPARK-62550: Spark asserts on the time zone, without a message.
+                msg = (
+                    "PySpark can't stream timestamps with a time zone, "
+                    "see https://issues.apache.org/jira/browse/SPARK-62550."
+                )
+                raise NotImplementedError(msg) from e
             except Exception as e:
                 if self._implementation.is_pyspark_connect():
                     raise catch_pyspark_connect_exception(e) from None
