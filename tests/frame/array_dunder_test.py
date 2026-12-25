@@ -51,6 +51,8 @@ def test_array_dunder_with_copy(
     df = nw.from_native(constructor_eager({"a": [1, 2, 3]}), eager_only=True)
     result = df.__array__(copy=True)
     np.testing.assert_array_equal(result, np.array([[1], [2], [3]], dtype="int64"))
+    result[0, 0] = 999
+    assert_equal_data(df, {"a": [1, 2, 3]})
     if "pandas_constructor" in str(constructor_eager) and PANDAS_VERSION < PkgVersion(
         "3"
     ):

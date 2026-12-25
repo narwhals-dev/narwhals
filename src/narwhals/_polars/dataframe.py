@@ -42,7 +42,9 @@ if TYPE_CHECKING:
     from narwhals.dataframe import DataFrame, LazyFrame
     from narwhals.dtypes import DType
     from narwhals.typing import (
+        AsofJoinStrategy,
         IntoDType,
+        JoinStrategy,
         MultiColSelector,
         MultiIndexSelector,
         PivotAgg,
@@ -447,10 +449,57 @@ class PolarsDataFrame(PolarsBaseFrame[pl.DataFrame]):
 
         return func
 
+    def join(
+        self,
+        other: Self,
+        *,
+        how: JoinStrategy,
+        left_on: Sequence[str] | None,
+        right_on: Sequence[str] | None,
+        suffix: str,
+    ) -> Self:
+        # NOTE: Defined explicitly to bypass `__getattr__`, whose `ColumnNotFoundError`
+        # hint suggests `self.columns`. A missing join key may belong to `other`, and
+        # then that hint points at the wrong frame.
+        try:
+            result = self.native.join(
+                other.native, how=how, left_on=left_on, right_on=right_on, suffix=suffix
+            )
+            return self._with_native(result)
+        except Exception as e:  # noqa: BLE001
+            raise catch_polars_exception(e) from None
+
+    def join_asof(
+        self,
+        other: Self,
+        *,
+        left_on: str,
+        right_on: str,
+        by_left: Sequence[str] | None,
+        by_right: Sequence[str] | None,
+        strategy: AsofJoinStrategy,
+        suffix: str,
+    ) -> Self:
+        # NOTE: Defined explicitly for the same reason as `join`.
+        try:
+            return self._with_native(
+                self.native.join_asof(
+                    other.native,
+                    left_on=left_on,
+                    right_on=right_on,
+                    by_left=by_left,
+                    by_right=by_right,
+                    strategy=strategy,
+                    suffix=suffix,
+                )
+            )
+        except Exception as e:  # noqa: BLE001
+            raise catch_polars_exception(e) from None
+
     def __array__(
         self, dtype: Any | None = None, *, copy: bool | None = None
     ) -> _2DArray:
-        return self.native.__array__(dtype)
+        return self.native.__array__(dtype, copy=copy)
 
     def to_numpy(self, dtype: Any = None, *, copy: bool | None = None) -> _2DArray:
         return self.native.to_numpy()
