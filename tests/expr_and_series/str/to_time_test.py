@@ -149,10 +149,12 @@ def test_to_time_custom_format(
     requires_time_support(request, constructor)
     if "%p" in fmt and is_windows() and "pyarrow_table" in str(constructor):
         reason = (
-            "pyarrow cannot parse %p on Windows, see "
-            "https://github.com/apache/arrow/issues/31971"
+            "pyarrow<27 cannot parse %p on Windows, see "
+            "https://github.com/apache/arrow/pull/54656"
         )
-        request.applymarker(pytest.mark.xfail(reason=reason))
+        request.applymarker(
+            pytest.mark.xfail(PYARROW_VERSION < PkgVersion("27"), reason=reason)
+        )
     result = (
         nw.from_native(constructor(data)).lazy().select(b=nw.col("a").str.to_time(fmt))
     )
