@@ -377,9 +377,35 @@ def _unpack_bits(data: bytes, bit_width: int) -> list[int]:
     """Unpack groups of 8 little-endian `bit_width`-bit values, `bit_width` bytes each.
 
     Value `j` of every group sits at the same byte offset and bit shift, so all of
-    them are read at once from strided slices, through lookup tables: there's no
-    Python-level work per value.
+    them are read at once from strided slices: there's no Python-level work per value.
     """
+    n_groups = len(data) // bit_width
+    # `memoryview.cast` reads native words. A value starts up to 7 bits into its
+    # first byte, so must fit a word from there.
+    if bit_width > 57 or sys.byteorder != "little":
+        return _unpack_bits_by_tables(data, bit_width)
+    word = 4 if bit_width <= 25 else 8
+    # Lane by lane, copy each value's bytes into a word of its own (strided slice
+    # assignments), then shift and mask all the lane's words at once, as one big int.
+    out = [0] * (n_groups * 8)
+    size = word * n_groups
+    mask = int.from_bytes(
+        ((1 << bit_width) - 1).to_bytes(word, "little") * n_groups, "little"
+    )
+    for j in range(8):
+        first, shift = divmod(j * bit_width, 8)
+        words = bytearray(size)
+        for k in range((shift + bit_width + 7) // 8):
+            words[k::word] = data[first + k :: bit_width]
+        values = (int.from_bytes(words, "little") >> shift) & mask
+        out[j::8] = memoryview(values.to_bytes(size, "little")).cast(
+            "I" if word == 4 else "Q"
+        )
+    return out
+
+
+def _unpack_bits_by_tables(data: bytes, bit_width: int) -> list[int]:
+    """`_unpack_bits`, reading each byte of each value through a lookup table."""
     lanes = []
     for first, (table, *more_tables) in _bit_lanes(bit_width):
         lane: Iterator[int] = map(table.__getitem__, data[first::bit_width])
@@ -392,9 +418,19 @@ def _unpack_bits(data: bytes, bit_width: int) -> list[int]:
 
 
 def _decode_rle_bitpacked(
-    buf: bytes, pos: int, end: int, bit_width: int, count: int
+    buf: bytes,
+    pos: int,
+    end: int,
+    bit_width: int,
+    count: int,
+    *,
+    max_rle: int | None = None,
 ) -> list[int]:
-    """Decode `count` values of the RLE / bit-packing hybrid encoding."""
+    """Decode `count` values of the RLE / bit-packing hybrid encoding.
+
+    RLE runs of values above `max_rle`, if given, are corrupt: their values are
+    whole bytes, so may exceed what `bit_width` bits hold.
+    """
     if bit_width == 0:
         return [0] * count
     byte_width = (bit_width + 7) // 8
@@ -417,9 +453,14 @@ def _decode_rle_bitpacked(
             pos += n_bytes
             runs.append((None, (header >> 1) * 8))
         else:  # a run of one repeated value
-            if (n := header >> 1) > count - n_values or pos + byte_width > end:
+            value = int.from_bytes(buf[pos : pos + byte_width], "little")
+            if (
+                (n := header >> 1) > count - n_values
+                or pos + byte_width > end
+                or (n and max_rle is not None and value > max_rle)
+            ):
                 _raise_corrupt()
-            runs.append((int.from_bytes(buf[pos : pos + byte_width], "little"), n))
+            runs.append((value, n))
             pos += byte_width
         n_values += runs[-1][1]
     unpacked = _unpack_bits(b"".join(packed), bit_width) if packed else []
@@ -545,7 +586,8 @@ def _decode_byte_arrays(buf: bytes, pos: int, count: int, *, utf8: bool) -> list
             pos += 4
             append(source[pos : pos + length])
             pos += length
-    except struct.error:
+    # `OverflowError`: a corrupt length pushes `pos` past `sys.maxsize` on 32-bit (wasm32).
+    except (struct.error, OverflowError):
         _raise_corrupt()
     _check_available(data, pos)
     if utf8 and source is data:
@@ -1105,9 +1147,10 @@ def _read_levels_v1(
 def _read_levels(
     buf: bytes, start: int, end: int, max_level: int, count: int
 ) -> list[int]:
-    levels = _decode_rle_bitpacked(buf, start, end, max_level.bit_length(), count)
-    # An RLE run's value is a whole byte, so may exceed what `bit_length` bits hold.
-    if max(levels, default=0) > max_level:
+    bit_width = max_level.bit_length()
+    levels = _decode_rle_bitpacked(buf, start, end, bit_width, count, max_rle=max_level)
+    # Bit-packed levels only need checking if `bit_width` bits can exceed `max_level`.
+    if max_level < (1 << bit_width) - 1 and max(levels, default=0) > max_level:
         _raise_corrupt()
     return levels
 
@@ -1226,9 +1269,13 @@ def _read_column_chunk(
         page_defs, page_reps, page_values = read_page(
             column=column, dictionary=dictionary
         )
-        defs += page_defs or ()
-        reps += page_reps or ()
-        values += page_values
+        # Pages' lists are fresh, so the first one is taken over rather than copied.
+        if n_levels == page_header[1]:
+            defs, reps, values = page_defs or [], page_reps or [], page_values
+        else:
+            defs += page_defs or ()
+            reps += page_reps or ()
+            values += page_values
     if n_levels != n_expected:
         _raise_corrupt()
     return _LeafData(
@@ -1410,5 +1457,9 @@ def _read_parquet(
                     msg = "Parquet column chunks stored in other files are not supported."
                     raise NotImplementedError(msg)
                 data[index] = read_chunk(chunks[index][3], schema.leaves[index])
-            result[name] += _column_values(shape, data, n_rows)
+            # Taken over rather than copied: the values are fresh lists.
+            if result[name]:
+                result[name] += _column_values(shape, data, n_rows)
+            else:
+                result[name] = _column_values(shape, data, n_rows)
     return result

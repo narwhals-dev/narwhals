@@ -1272,6 +1272,16 @@ def test_any_value_series(constructor_eager: ConstructorEager) -> None:
         df["a"].any_value()
 
 
+def test_approx_quantile_warns(constructor_eager: ConstructorEager) -> None:
+    df = nw_v1.from_native(constructor_eager({"a": [1.0, 2.0]}), eager_only=True)
+
+    with pytest.warns(NarwhalsUnstableWarning, match="approx_quantile"):
+        expr = nw_v1.col("a").approx_quantile(0.5)
+    assert isinstance(expr, nw_v1.Expr)
+    with pytest.warns(NarwhalsUnstableWarning, match="approx_quantile"):
+        df["a"].approx_quantile(0.5)
+
+
 def test_bin_intervals_not_in_stable() -> None:
     with pytest.raises(NotImplementedError, match="'bin_intervals' is not implemented"):
         nw_v1.col("a").bin_intervals([0], labels=False)

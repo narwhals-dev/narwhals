@@ -75,10 +75,10 @@ def test_rolling_sum_expr_lazy_ungrouped(
     *,
     center: bool,
 ) -> None:
-    if ("polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.10")) or (
+    if ("polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.9")) or (
         "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3")
     ):
-        pytest.skip()
+        pytest.skip(reason="`over(order_by=...)` requires Polars 1.9 and DuckDB 1.3")
     if "modin" in str(constructor):
         # unreliable
         pytest.skip()
@@ -122,10 +122,10 @@ def test_rolling_sum_expr_lazy_grouped(
     *,
     center: bool,
 ) -> None:
-    if ("polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.10")) or (
+    if ("polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.9")) or (
         "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3")
     ):
-        pytest.skip()
+        pytest.skip(reason="`over(order_by=...)` requires Polars 1.9 and DuckDB 1.3")
     if any(x in str(constructor) for x in ("dask", "pyarrow_table")):
         request.applymarker(pytest.mark.xfail)
     if "modin" in str(constructor):

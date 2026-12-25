@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from pandas.core.dtypes.dtypes import BaseMaskedDtype
     from typing_extensions import TypeIs
 
+    from narwhals._arrow.typing import ChunkedArrayAny
     from narwhals._duration import IntervalUnit
     from narwhals._pandas_like.expr import PandasLikeExpr
     from narwhals._pandas_like.series import PandasLikeSeries
@@ -128,6 +129,30 @@ _pandas_like/series.py.
 
 def is_pandas_or_modin(implementation: Implementation) -> bool:
     return implementation in {Implementation.PANDAS, Implementation.MODIN}
+
+
+def _cast_frame(
+    native: pd.DataFrame,
+    native_schema: Mapping[str, str | PandasDtype],
+    implementation: Implementation,
+    *,
+    use_copy_flag: bool = False,
+) -> pd.DataFrame:
+    casted = (
+        native.astype(native_schema, copy=False)  # type: ignore[call-arg]
+        if use_copy_flag
+        else native.astype(native_schema)
+    )
+    if PANDAS_VERSION < (3,) and is_pandas_or_modin(implementation):
+        # `astype(str)` turns nulls into "None" or "nan" before pandas 3.0.
+        string_columns = [name for name, dtype in native_schema.items() if dtype is str]
+        if string_columns:
+            # An explicit column mask also works when the labels themselves are booleans.
+            columns = native.columns.isin(string_columns)
+            valid = native.loc[:, columns].notna()
+            if not valid.all(axis=None):
+                casted.loc[:, columns] = casted.loc[:, columns].where(valid, None)
+    return casted
 
 
 def align_and_extract_native(
@@ -388,6 +413,15 @@ def iter_dtype_backends(
 
 def is_dtype_pyarrow(dtype: Any) -> TypeIs[pd.ArrowDtype]:
     return hasattr(pd, "ArrowDtype") and isinstance(dtype, pd.ArrowDtype)
+
+
+def to_chunked_array(native: Any) -> ChunkedArrayAny:
+    """Return the `pyarrow.ChunkedArray` backing a PyArrow-backed pandas-like Series.
+
+    `ArrowExtensionArray._pa_array` only exists from pandas 2.1, whereas
+    `__arrow_array__` returns that same array, without copying, in every version.
+    """
+    return native.array.__arrow_array__()
 
 
 dtypes = Version.MAIN.dtypes
@@ -777,8 +811,8 @@ def binary_string_sum_fallback(  # pragma: no cover
         ):
             import pyarrow as pa  # ignore-banned-import
 
-            left_arrow = left.values.__arrow_array__().type  # noqa: PD011  # type: ignore[attr-defined]
-            right_arrow = right.values.__arrow_array__().type  # noqa: PD011  # type: ignore[attr-defined]
+            left_arrow = left.values.__arrow_array__().type  # noqa: PD011  # pyright: ignore[reportAttributeAccessIssue]
+            right_arrow = right.values.__arrow_array__().type  # noqa: PD011
             if pa.types.is_string(left_arrow) and pa.types.is_large_string(right_arrow):
                 # https://github.com/pandas-dev/pandas/blob/b00d4f6710ff6c1c80319196657c31c2cf6c70ff/pandas/core/arrays/arrow/array.py#L1064-L1068
                 pd_pa_large_string = pd.ArrowDtype(pa.large_string())

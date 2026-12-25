@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 from functools import lru_cache
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, cast, overload
 
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -105,7 +105,7 @@ def arange(start: int, end: int, step: int) -> ArrayAny:
 
         return pa.array(np.arange(start, end, step))
     # NOTE: Added in https://github.com/apache/arrow/pull/46778
-    return pa.arange(start, end, step)  # type: ignore[attr-defined]
+    return pa.arange(start, end, step)
 
 
 def build_list_array(arrays: list[pa.Array[Any]]) -> pa.ChunkedArray[Any]:
@@ -330,17 +330,29 @@ def extract_native(
     return lhs.native, rhs if isinstance(rhs, pa.Scalar) else lit(rhs)
 
 
+@overload
+def floordiv_compat(
+    left: ChunkedArrayAny, right: ArrayOrScalar, /
+) -> ChunkedArrayAny: ...
+@overload
+def floordiv_compat(
+    left: ArrayOrScalar, right: ChunkedArrayAny, /
+) -> ChunkedArrayAny: ...
 def floordiv_compat(left: ArrayOrScalar, right: ArrayOrScalar, /) -> Any:
     # The following lines are adapted from pandas' pyarrow implementation.
     # Ref: https://github.com/pandas-dev/pandas/blob/262fcfbffcee5c3116e86a951d8b693f90411e68/pandas/core/arrays/arrow/array.py#L124-L154
     # We modify it to add `safe_mask` so as to align with Polars' behaviour when dividing by zero.
     safe_mask = pc.not_equal(right, lit(0, type=right.type))
-    safe_right = pc.if_else(safe_mask, right, lit(1, type=right.type))  # Dummy value
+    safe_right = cast(
+        "ArrayOrScalar",
+        pc.if_else(safe_mask, right, lit(1, type=right.type)),  # Dummy value
+    )
     non_safe_result = lit(None, type=left.type)
 
     if pa.types.is_integer(left.type) and pa.types.is_integer(right.type):
-        divided = pc.if_else(
-            safe_mask, pc.divide_checked(left, safe_right), non_safe_result
+        divided = cast(
+            "ArrayOrScalar",
+            pc.if_else(safe_mask, pc.divide_checked(left, safe_right), non_safe_result),
         )
         # TODO @dangotbanned: Use a `TypeVar` in guards
         # Narrowing to a `Union` isn't interacting well with the rest of the stubs
@@ -360,7 +372,10 @@ def floordiv_compat(left: ArrayOrScalar, right: ArrayOrScalar, /) -> Any:
             result = divided  # pragma: no cover
         result = result.cast(left.type)
     else:
-        divided = pc.if_else(safe_mask, pc.divide(left, safe_right), non_safe_result)
+        divided = cast(
+            "ArrayOrScalar",
+            pc.if_else(safe_mask, pc.divide(left, safe_right), non_safe_result),
+        )
         result = pc.floor(divided)
     return result
 
@@ -570,7 +585,9 @@ def list_agg(
     return pa.chunked_array(
         [
             pc.replace_with_mask(
-                base_array, cast("pa.BooleanArray", non_empty_mask.fill_null(False)), agg
+                cast("ArrayAny", base_array),
+                cast("pa.BooleanArray", non_empty_mask.fill_null(False)),
+                agg,
             )
         ]
     )
@@ -582,6 +599,15 @@ def map_get(array: ChunkedArrayAny, key: NonNestedLiteral) -> ChunkedArrayAny:
         return pa.chunked_array([pa.nulls(len(array), type=map_type.item_type)])
     # PyArrow maps can repeat a key; Polars keeps the last value when it builds a map.
     return pc.map_lookup(array, pa.scalar(key, type=map_type.key_type), "last")
+
+
+def map_len(array: ChunkedArrayAny) -> ChunkedArrayAny:
+    map_type = cast("pa.MapType[Any, Any]", array.type)
+    entries = pa.struct([map_type.key_field, map_type.item_field])
+    # `list_value_length` has no Map kernel; a Map array has the layout of this list type.
+    as_list: ChunkedArrayAny = array.cast(pa.list_(entries))
+    lengths = pc.list_value_length(as_list).cast(pa.uint32())
+    return cast("ChunkedArrayAny", lengths)
 
 
 _LIST_BLOCK_VALUES = 1 << 21
@@ -664,7 +690,7 @@ def _list_block_contains(block: ListArrayAny, item: NonNestedLiteral) -> pa.Bool
     )
     # `matches_before[i]` counts the matches before flattened position `i`.
     matches = pa.concat_arrays([pa.array([False]), matches.fill_null(False)])
-    matches_before = pc.cumulative_sum(matches.cast(count_type))
+    matches_before = pc.cumulative_sum(matches.cast(count_type))  # type: ignore[type-var]
     contains = pc.not_equal(matches_before.take(ends), matches_before.take(starts))
     return (
         contains
@@ -689,10 +715,12 @@ def sortable(array: ChunkedArrayAny, /) -> ChunkedArrayAny:
     if not chunks:
         return chunked_array([[]], pa.uint64())
     dictionary = chunks[0].dictionary
-    ranks = pc.rank(dictionary, sort_keys="ascending", tiebreaker="min")
+    ranks: ArrayAny = pc.rank(dictionary, sort_keys="ascending", tiebreaker="min")
     if dictionary.null_count:
         # NOTE: a null *value* must stay null, `rank` would give it a (largest) rank.
-        ranks = pc.if_else(pc.is_null(dictionary), lit(None, ranks.type), ranks)
+        ranks = cast(
+            "ArrayAny", pc.if_else(pc.is_null(dictionary), lit(None, ranks.type), ranks)
+        )
     return pa.chunked_array([ranks.take(chunk.indices) for chunk in chunks])
 
 
@@ -733,13 +761,16 @@ def bin_interval_indices(
 
         search_values = values.fill_null(lit(0, values.type)).to_numpy()
         bin_indices = np.searchsorted(edges.to_numpy(), search_values, side=side)
-        indices = pc.if_else(
-            values.is_null(),
-            lit(None, index_type),
-            pa.array(np.asarray(bin_indices, dtype=np.uint32)),
+        indices = cast(
+            "ArrayOrChunkedArray",
+            pc.if_else(
+                values.is_null(),
+                lit(None, index_type),
+                pa.array(np.asarray(bin_indices, dtype=np.uint32)),
+            ),
         )
     else:
-        indices = pc.search_sorted(edges, values, side=side).cast(index_type)  # type: ignore[attr-defined]
+        indices = pc.search_sorted(edges, values, side=side).cast(index_type)
     return pc.add(indices, lit(offset, index_type)) if offset else indices
 
 
@@ -765,7 +796,9 @@ def list_sort(
     )
 
     offsets = not_sorted_part.column(v).combine_chunks().offsets  # type: ignore[attr-defined]
-    list_array_cls = pa.LargeListArray if is_large_list(array.type) else pa.ListArray
+    list_array_cls: Incomplete = (
+        pa.LargeListArray if is_large_list(array.type) else pa.ListArray
+    )
     sorted_imploded = list_array_cls.from_arrays(
         offsets, exploded.take(sorted_indices).column(v).combine_chunks(), type=array.type
     )

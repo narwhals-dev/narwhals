@@ -74,14 +74,9 @@ def test_namespace_from_backend_name(backend: BackendName) -> None:
     assert namespace.version is Version.MAIN
 
 
-@pytest.mark.parametrize(
-    "backend",
-    [PluginName("test-plugin"), PluginName("test_plugin")],
-    ids=["entry-point-name", "module-name"],
-)
-def test_namespace_from_backend_plugin(backend: PluginName) -> None:
-    pytest.importorskip("test_plugin")
-    namespace = Namespace.from_backend(backend)
+def test_namespace_from_backend_plugin() -> None:
+    pytest.importorskip("pizzlies")
+    namespace = Namespace.from_backend(PluginName("pizzlies"))
     if TYPE_CHECKING:
         assert_type(namespace, "Namespace[CompliantNamespace[Any, Any]]")
     assert repr(namespace) == "Namespace[DictNamespace]"
@@ -118,27 +113,26 @@ def test_namespace_from_backend_cached_per_version(backend: BackendName) -> None
 
 def test_namespace_from_backend_plugin_cached() -> None:
     """A plugin is cached like a built-in: one namespace per plugin, whatever the spelling."""
-    plugin = pytest.importorskip("test_plugin")
-    compliant = Namespace.from_backend(PluginName("test-plugin")).compliant
-    assert Namespace.from_backend(PluginName("test-plugin")).compliant is compliant
-    # Resolving first is what makes the module spellings share the entry point's entry.
-    assert Namespace.from_backend(PluginName("test_plugin")).compliant is compliant
+    plugin = pytest.importorskip("pizzlies")
+    compliant = Namespace.from_backend(PluginName("pizzlies")).compliant
+    assert Namespace.from_backend(PluginName("pizzlies")).compliant is compliant
+    # The module shares the entry point's cache entry because the backend is resolved first.
     assert Namespace.from_backend(plugin).compliant is compliant
-    assert Version.V1.namespace.from_backend(PluginName("test-plugin")).compliant is not (
+    assert Version.V1.namespace.from_backend(PluginName("pizzlies")).compliant is not (
         compliant
     )
 
 
 def test_namespace_plugin_hook_called_once(monkeypatch: pytest.MonkeyPatch) -> None:
     """`backend=...` and `nw.from_native` share one cached namespace per version."""
-    plugin = pytest.importorskip("test_plugin")
+    plugin = pytest.importorskip("pizzlies")
     from narwhals import plugins
 
     hook = Mock(wraps=plugin.__narwhals_namespace__)
     monkeypatch.setattr(plugins, "_PLUGIN_NAMESPACES", {})
     monkeypatch.setattr(plugin, "__narwhals_namespace__", hook)
     for _ in range(2):
-        Namespace.from_backend(PluginName("test-plugin"))
+        Namespace.from_backend(PluginName("pizzlies"))
         nw.from_native({"a": [1]})  # type: ignore[call-overload]
     hook.assert_called_once_with(version=Version.MAIN)
 
@@ -165,10 +159,10 @@ def test_namespace_from_native_object(constructor: Constructor) -> None:
 
 
 def test_namespace_from_native_object_plugin() -> None:
-    pytest.importorskip("test_plugin")
+    pytest.importorskip("pizzlies")
     namespace = Namespace.from_native_object({"a": [1]})
     assert namespace.implementation is nw.Implementation.UNKNOWN
-    expected = Namespace.from_backend(PluginName("test-plugin")).compliant
+    expected = Namespace.from_backend(PluginName("pizzlies")).compliant
     assert namespace.compliant is expected
 
 

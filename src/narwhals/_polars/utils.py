@@ -35,7 +35,7 @@ if TYPE_CHECKING:
     from narwhals._polars.expr import PolarsExpr
     from narwhals._polars.series import PolarsSeries
     from narwhals.dtypes import DType
-    from narwhals.typing import IntoDType, NonNestedLiteral
+    from narwhals.typing import IntoDType
 
     T = TypeVar("T")
     NativeT = TypeVar(
@@ -427,11 +427,14 @@ class PolarsListNamespace(PolarsAnyNamespace[CompliantT, NativeT_co]):
 class PolarsMapNamespace(PolarsAnyNamespace[CompliantT, NativeT_co]):
     _accessor: ClassVar[Accessor] = "map"
 
-    def get(self, key: NonNestedLiteral) -> CompliantT:
+    get: Method[CompliantT]
+    len: Method[CompliantT]
+
+    def __getattr__(self, attr: str) -> Callable[..., Any]:
         if not HAS_MAP:  # pragma: no cover
             msg = f"`Map` dtype is only supported for 'polars>=2.0', found version {BACKEND_VERSION}."
             raise NotImplementedError(msg)
-        return self.__getattr__("get")(key)
+        return super().__getattr__(attr)
 
 
 class PolarsStructNamespace(PolarsAnyNamespace[CompliantT, NativeT_co]):

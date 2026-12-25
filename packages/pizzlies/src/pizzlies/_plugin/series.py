@@ -155,7 +155,10 @@ class DictSeries(EagerSeries["NativeSeries"]):  # type: ignore[type-var]
     def from_arrow(cls, data: Any, /, *, context: Context) -> Self:
         import pyarrow as pa  # ignore-banned-import
 
-        if isinstance(data, pa.ChunkedArray) or hasattr(data, "__arrow_c_stream__"):
+        # `pa.chunked_array(<ChunkedArray>)` raises on pyarrow<16.
+        if isinstance(data, pa.ChunkedArray):
+            values = data
+        elif hasattr(data, "__arrow_c_stream__"):
             values = pa.chunked_array(data)
         else:
             values = pa.array(data)
@@ -623,6 +626,10 @@ class DictSeries(EagerSeries["NativeSeries"]):  # type: ignore[type-var]
         self, quantile: float, interpolation: RollingInterpolationMethod
     ) -> float:
         return self._quantile(self._non_null(), quantile, interpolation)
+
+    def approx_quantile(self, quantile: float) -> float:
+        # No approximate algorithm here, so compute the exact quantile, as pandas does.
+        return self.quantile(quantile, "linear")
 
     @staticmethod
     def _quantile(

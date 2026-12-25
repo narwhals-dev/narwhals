@@ -96,8 +96,8 @@ def test_first_expr_with_columns(
 def test_first_last_expr_over_order_by(
     constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:
-    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.10"):
-        pytest.skip()
+    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.9"):
+        pytest.skip(reason="`order_by` requires Polars 1.9")
     if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
         pytest.skip()
 
@@ -153,8 +153,8 @@ def test_first_last_expr_over_order_by(
 def test_first_expr_over_order_by_partition_by(
     constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:
-    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.10"):
-        pytest.skip()
+    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.9"):
+        pytest.skip(reason="`order_by` requires Polars 1.9")
     if "pyarrow_table" in str(constructor) and PYARROW_VERSION < PkgVersion("14"):
         pytest.skip()
     if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
@@ -202,8 +202,8 @@ def test_first_last_over_partition_by_order_by_preserves_row_order(
     expected_first: list[int],
     expected_last: list[int],
 ) -> None:
-    if "polars" in str(constructor_eager) and POLARS_VERSION < PkgVersion("1.10"):
-        pytest.skip()
+    if "polars" in str(constructor_eager) and POLARS_VERSION < PkgVersion("1.9"):
+        pytest.skip(reason="`over(order_by=...)` requires Polars 1.9")
     if "pyarrow_table" in str(constructor_eager) and PYARROW_VERSION < PkgVersion("14"):
         pytest.skip()
 
@@ -296,10 +296,13 @@ def test_first_expr_broadcasting(
         "c": [9, None, 10, 8],
         "idx": [9, None, None, 7],
         "idx2": [9, 8, 7, 7],
+        "idx_unique": [9, None, 8, 7],
     }
     df = nw.from_native(constructor(data))
     result = df.select(
-        "idx", "idx2", nw.col("a", "b", "c").first(order_by="idx").name.suffix("_first")
+        "idx",
+        "idx2",
+        nw.col("a", "b", "c").first(order_by="idx_unique").name.suffix("_first"),
     ).sort("idx", "idx2")
     expected = {
         "idx": [None, None, 7, 9],
@@ -345,8 +348,6 @@ def test_first_expr_invalid(
 def test_first_last_different_orders(
     constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:
-    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.10"):
-        pytest.skip()
     if any(x in str(constructor) for x in ("pyspark", "dask")):
         # Currently unsupported.
         request.applymarker(pytest.mark.xfail)
