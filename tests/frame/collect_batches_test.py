@@ -114,3 +114,75 @@ def test_collect_batches_not_in_stable(nw_stable: Any) -> None:
     lf = nw_stable.from_native(pl.LazyFrame(data))
     with pytest.raises(NotImplementedError, match="'collect_batches' is not implemented"):
         lf.collect_batches()
+
+
+def _spark_session(constructor: Constructor) -> Any:
+    lf = nw.from_native(constructor(data)).lazy()
+    impl = lf.implementation
+    if not impl.is_pyspark():
+        pytest.skip()
+    if impl._backend_version() < (4, 2):  # pragma: no cover
+        pytest.skip()
+    native: Any = lf.to_native()
+    return native.sparkSession
+
+
+@pytest.mark.parametrize("chunk_size", [None, 3])
+def test_collect_batches_pyspark_streams(
+    constructor: Constructor, chunk_size: int | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = _spark_session(constructor)
+    from narwhals._spark_like.dataframe import SparkLikeLazyFrame
+
+    def collect(*_: Any, **__: Any) -> Any:
+        msg = "should not collect"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(SparkLikeLazyFrame, "collect", collect)
+    lf = nw.from_native(session.range(0, 20, 1, 2))
+    batches = list(lf.collect_batches(chunk_size=chunk_size))
+    assert len(batches) == (2 if chunk_size is None else 8)
+    assert sorted(x for batch in batches for x in batch["id"].to_list()) == list(
+        range(20)
+    )
+
+
+@pytest.mark.parametrize(
+    "expr", ["{}", "array({})", "map('k', {})", "map({}, 'v')", "struct(array({}) AS b)"]
+)
+def test_collect_batches_pyspark_timestamp(constructor: Constructor, expr: str) -> None:
+    # SPARK-62550: the Arrow stream raises for timestamps with a time zone.
+    session = _spark_session(constructor)
+    value = expr.format("TIMESTAMP_LTZ'2026-07-01 12:00:00'")
+    lf = nw.from_native(session.sql(f"SELECT {value} AS a"))
+    (batch,) = lf.collect_batches()
+    expected = lf.collect()
+    assert batch.schema == expected.schema
+    assert batch.to_native().to_pylist() == expected.to_native().to_pylist()
+
+
+def test_collect_batches_pyspark_large_types(constructor: Constructor) -> None:
+    # The Arrow stream declares `string` but sends `large_string`.
+    session = _spark_session(constructor)
+    option = "spark.sql.execution.arrow.useLargeVarTypes"
+    lf = nw.from_native(session.sql("SELECT concat('v', id) AS a FROM range(5)"))
+    session.conf.set(option, "true")
+    try:
+        batches = list(lf.collect_batches(chunk_size=2))
+    finally:
+        session.conf.unset(option)
+    result = sorted(x for batch in batches for x in batch["a"].to_list())
+    assert result == ["v0", "v1", "v2", "v3", "v4"]
+
+
+def test_collect_batches_pyspark_errors(constructor: Constructor) -> None:
+    session = _spark_session(constructor)
+    lf = nw.from_native(session.sql("SELECT 1 AS a, 2 AS a"))
+    with pytest.raises(nw.exceptions.DuplicateError):
+        list(lf.collect_batches())
+    # The failing row comes last: the stream must not end early without raising.
+    lf = nw.from_native(
+        session.sql("SELECT IF(id = 19, raise_error('boom'), id) AS a FROM range(20)")
+    )
+    with pytest.raises(Exception, match="boom"):
+        list(lf.collect_batches(chunk_size=2))

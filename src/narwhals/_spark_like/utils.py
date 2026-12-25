@@ -127,6 +127,28 @@ def native_to_narwhals_dtype(  # noqa: C901, PLR0912
     return dtypes.Unknown()  # pragma: no cover
 
 
+def contains_timestamp(dtype: _NativeDType, spark_types: ModuleType) -> bool:
+    """Whether `dtype` is, or nests, a time zone aware timestamp."""
+    if TYPE_CHECKING:
+        native = sqlframe_types
+    else:
+        native = spark_types
+
+    if isinstance(dtype, native.TimestampType):
+        return True
+    if isinstance(dtype, native.ArrayType):
+        return contains_timestamp(dtype.elementType, spark_types)
+    if isinstance(dtype, native.MapType):
+        return contains_timestamp(dtype.keyType, spark_types) or contains_timestamp(
+            dtype.valueType, spark_types
+        )
+    if isinstance(dtype, native.StructType):
+        return any(contains_timestamp(field.dataType, spark_types) for field in dtype)
+    if isinstance(dtype, spark_types.UserDefinedType):
+        return contains_timestamp(dtype.sqlType(), spark_types)
+    return False
+
+
 @lru_cache(maxsize=4)
 def fetch_session_time_zone(session: SparkSession) -> str:
     # Timezone can't be changed in PySpark session, so this can be cached.

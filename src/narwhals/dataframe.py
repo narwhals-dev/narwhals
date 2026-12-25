@@ -2584,8 +2584,9 @@ class LazyFrame(BaseFrame[IntoLazyFrameT]):
             This functionality is considered **unstable**. It may be changed at any point
             without it being considered a breaking change.
 
-        Polars>=1.37 and DuckDB yield each batch as it is produced. Other backends (and
-        older Polars) collect the whole result first and then split it.
+        Polars>=1.37, DuckDB and PySpark>=4.2 (without Spark Connect) yield each batch as
+        it is produced. Other backends (and older versions) collect the whole result first
+        and then split it.
 
         Arguments:
             chunk_size: maximum number of rows per batch. If None, the backend picks the
@@ -2605,6 +2606,12 @@ class LazyFrame(BaseFrame[IntoLazyFrameT]):
             DuckDB>=2.0 raises. Batches are converted through PyArrow, so
             `backend="pandas"` can give different dtypes from `collect(backend="pandas")`
             (e.g. Date and Decimal columns come out as `object`).
+
+            On PySpark, partitions are fetched one at a time, which can be slower than
+            `collect`, and the workers need the same Python version as the driver. The
+            result is collected first if it has time zone aware timestamps, or if
+            `spark.sql.execution.arrow.useLargeVarTypes` is enabled. Batches are converted
+            through PyArrow, as for DuckDB.
 
         Examples:
             >>> import polars as pl

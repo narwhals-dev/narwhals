@@ -9,6 +9,7 @@ from narwhals._native import is_native_spark_like
 from narwhals._spark_like.utils import (
     catch_pyspark_connect_exception,
     catch_pyspark_sql_exception,
+    contains_timestamp,
     evaluate_exprs,
     import_functions,
     import_native_dtypes,
@@ -22,6 +23,7 @@ from narwhals._utils import (
     check_column_names_are_unique,
     extend_bool,
     generate_temporary_column_name,
+    iter_slices,
     not_implemented,
     parse_columns_to_drop,
     to_pyarrow_table,
@@ -249,6 +251,47 @@ class SparkLikeLazyFrame(
             except Exception as e:  # noqa: BLE001
                 raise catch_pyspark_connect_exception(e) from None
         return self._collect(backend, **kwargs)
+
+    def _can_stream_arrow(self) -> bool:
+        """Whether PySpark's Arrow stream gives the same data and dtypes as `collect`."""
+        # The stream runs a Python UDF, so the workers need the same Python version as the
+        # client. `collect` doesn't, and on Spark Connect the two often differ.
+        if not self._implementation.is_pyspark() or self._backend_version < (4, 2):
+            return False
+        # Timestamps raise (SPARK-62550). Once fixed, they would come out in the session
+        # time zone, whereas `toArrow` returns UTC.
+        if contains_timestamp(self.native.schema, self._native_dtypes):
+            return False
+        # The stream declares `string` but sends `large_string`: the buffers get misread.
+        large_types = "spark.sql.execution.arrow.useLargeVarTypes"
+        return self.native.sparkSession.conf.get(large_types) != "true"
+
+    def collect_batches(
+        self, backend: _EagerAllowedImpl | None, chunk_size: int | None
+    ) -> Iterator[CompliantDataFrameAny]:
+        if not self._can_stream_arrow():
+            yield from super().collect_batches(backend, chunk_size)
+            return
+        import pyarrow as pa  # ignore-banned-import
+
+        from narwhals._arrow.dataframe import ArrowDataFrame
+
+        check_column_names_are_unique(self.native.columns)
+        native: Any = self.native
+        with pa.RecordBatchReader.from_stream(native) as reader:
+            for batch in reader:
+                df = ArrowDataFrame(
+                    pa.Table.from_batches([batch]),
+                    version=self._version,
+                    validate_column_names=False,
+                )
+                # Spark sets the batch size through a session-wide option, so split here.
+                yield from iter_slices(
+                    df
+                    if backend in {None, Implementation.PYARROW}
+                    else df.collect(backend),
+                    chunk_size,
+                )
 
     def simple_select(self, *column_names: str) -> Self:
         return self._with_native(self.native.select(*column_names))
