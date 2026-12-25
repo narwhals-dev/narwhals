@@ -215,6 +215,10 @@ jobs:
           # defined as instance methods, which pytest-playwright 0.10.0's fallback
           # `base_url` is, and py-shiny turns that warning into a setup error.
           uv pip install "pytest<9.2"
+          # Temporary pin to get CI green: opentelemetry 1.46 deprecates `opentelemetry._logs`,
+          # which logfire and py-shiny's own tests import, and py-shiny turns warnings into errors.
+          # `logfire` is listed so that its opentelemetry dependencies are downgraded together.
+          uv pip install logfire "opentelemetry-api<1.46"
       - name: show-deps
         env:
           UV_PIP_SYSTEM_PYTHON: true
@@ -354,7 +358,7 @@ jobs:
         run: |
           cd plotly.py
           uv venv -p ${{ matrix.python-version }}
-          uv sync --extra dev_optional
+          uv sync --group dev_optional
       - name: install-narwhals-dev
         run: |
           cd plotly.py
@@ -491,6 +495,11 @@ jobs:
           enable-cache: "true"
           cache-suffix: pointblank-${{ matrix.python-version }}
           cache-dependency-glob: "pyproject.toml"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          # ubuntu-26.04 ships a newer default JDK that drops `Subject.getSubject`, which Spark needs
+          distribution: temurin
+          java-version: "17"
       - name: clone-pointblank
         run: |
           git clone https://github.com/posit-dev/pointblank.git --depth=1

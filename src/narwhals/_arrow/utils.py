@@ -695,7 +695,7 @@ def _list_block_contains(block: ListArrayAny, item: NonNestedLiteral) -> pa.Bool
     return (
         contains
         if block.null_count == 0
-        else cast("pa.BooleanArray", pc.if_else(block.is_valid(), contains, None))
+        else pc.if_else(block.is_valid(), contains, None)
     )
 
 
