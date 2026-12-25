@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -8,6 +8,7 @@ from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 from tests.utils import (
+    PANDAS_VERSION,
     POLARS_VERSION,
     Constructor,
     ConstructorEager,
@@ -302,3 +303,18 @@ def test_truncate_tz_aware_duckdb() -> None:
         "a_truncated": [datetime(2020, 10, 1, tzinfo=ZoneInfo("Europe/Amsterdam"))],
     }
     assert_equal_data(result, expected)
+
+
+def test_truncate_keeps_date_dtype(
+    constructor: Constructor, request: pytest.FixtureRequest
+) -> None:
+    if any(x in str(constructor) for x in ("pyspark", "sqlframe", "dask")):
+        request.applymarker(pytest.mark.xfail(reason="not supported yet"))
+    if any(
+        x in str(constructor) for x in ("pandas", "modin")
+    ) and PANDAS_VERSION < PkgVersion("2.2"):
+        pytest.skip()
+    df = nw.from_native(constructor({"a": [date(2024, 2, 29)]}))
+    result = df.select(nw.col("a").cast(nw.Date).dt.truncate("1mo"))
+    assert result.collect_schema()["a"] == nw.Date
+    assert_equal_data(result, {"a": [date(2024, 2, 1)]})
