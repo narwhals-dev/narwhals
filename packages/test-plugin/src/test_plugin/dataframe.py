@@ -145,6 +145,7 @@ class DictLazyFrame(
     aggregate = not_implemented()
     cast = not_implemented()
     collect = not_implemented()
+    collect_batches = not_implemented()
     collect_schema = not_implemented()
     drop = not_implemented()
     drop_nulls = not_implemented()

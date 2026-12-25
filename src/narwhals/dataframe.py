@@ -2584,13 +2584,13 @@ class LazyFrame(BaseFrame[IntoLazyFrameT]):
             This functionality is considered **unstable**. It may be changed at any point
             without it being considered a breaking change.
 
-        Polars>=1.37, DuckDB and PySpark>=4.2 (without Spark Connect) yield each batch as
-        it is produced. Other backends (and older versions) collect the whole result first
-        and then split it.
+        Each batch is yielded as it is produced, without collecting the whole result
+        first. Supported for Polars>=1.37, DuckDB, PySpark>=4.2, Ibis and SQLFrame (when
+        its engine supports Arrow). Other lazy backends raise `NotImplementedError`.
 
         Arguments:
             chunk_size: maximum number of rows per batch. If None, the backend picks the
-                batch size (a single batch when the result is collected first).
+                batch size.
             backend: specifies which eager backend each batch is collected to. Accepts
                 the same values as in [`collect`][narwhals.dataframe.LazyFrame.collect].
 
@@ -2603,15 +2603,15 @@ class LazyFrame(BaseFrame[IntoLazyFrameT]):
 
             On DuckDB, don't run other queries on the same connection until the
             iterator is exhausted: DuckDB<2.0 silently ends the stream early, and
-            DuckDB>=2.0 raises. Batches are converted through PyArrow, so
+            DuckDB>=2.0 raises.
+
+            Except for Polars, batches are converted through PyArrow, so
             `backend="pandas"` can give different dtypes from `collect(backend="pandas")`
             (e.g. Date and Decimal columns come out as `object`).
 
             On PySpark, partitions are fetched one at a time, which can be slower than
-            `collect`, and the workers need the same Python version as the driver. The
-            result is collected first if it has time zone aware timestamps, or if
-            `spark.sql.execution.arrow.useLargeVarTypes` is enabled. Batches are converted
-            through PyArrow, as for DuckDB.
+            `collect`, and the workers need the same Python version as the client.
+            It currently raises for timestamps with a time zone (SPARK-62550).
 
         Examples:
             >>> import polars as pl

@@ -650,6 +650,7 @@ class DictLazyFrame(
         for name, values in self._collect_frame().native.items():
             yield DictSeries(values, name=name, version=self._version)
 
+    collect_batches: Any = not_implemented()
     sink_parquet: Any = not_implemented()
 
     # Operations, recorded in the plan

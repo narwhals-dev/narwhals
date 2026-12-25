@@ -3,20 +3,61 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 import narwhals.stable.v1 as nw_v1
 import narwhals.stable.v2 as nw_v2
 from narwhals._utils import Implementation
-from narwhals.exceptions import ComputeError, InvalidOperationError
-from tests.utils import Constructor, assert_equal_data
+from narwhals.exceptions import InvalidOperationError
+from tests.utils import DUCKDB_VERSION, Constructor, assert_equal_data, sqlframe_session
 
 data = {"a": [1, 2, 3, 4, 5], "b": [6.0, 7.0, 8.0, 9.0, 10.0]}
+
+EAGER = {
+    Implementation.PANDAS,
+    Implementation.MODIN,
+    Implementation.CUDF,
+    Implementation.PYARROW,
+}
+MIN_VERSIONS: dict[Implementation, tuple[int, ...]] = {
+    Implementation.POLARS: (1, 37),
+    Implementation.DUCKDB: (0,),
+    Implementation.IBIS: (0,),
+    Implementation.SQLFRAME: (0,),
+    Implementation.PYSPARK: (4, 2),
+    Implementation.PYSPARK_CONNECT: (4, 2),
+}
+
+
+def can_stream(lf: nw.LazyFrame[Any]) -> bool:
+    impl = lf.implementation
+    if impl in EAGER:
+        return True
+    return impl in MIN_VERSIONS and impl._backend_version() >= MIN_VERSIONS[impl]
+
+
+def lazy_or_skip(constructor: Constructor) -> nw.LazyFrame[Any]:
+    lf = nw.from_native(constructor(data)).lazy()
+    if not can_stream(lf):
+        pytest.skip()
+    if lf.implementation.is_ibis() and DUCKDB_VERSION >= PkgVersion("2"):
+        pytest.skip(reason="https://github.com/ibis-project/ibis/issues/12196")
+    return lf
+
+
+def test_collect_batches_not_implemented(constructor: Constructor) -> None:
+    lf = nw.from_native(constructor(data)).lazy()
+    if can_stream(lf):
+        pytest.skip()
+    # Raises on the call, not on the first batch.
+    with pytest.raises(NotImplementedError, match="collect_batches"):
+        lf.collect_batches()
 
 
 @pytest.mark.parametrize("chunk_size", [None, 1, 2, 5, 10])
 def test_collect_batches(constructor: Constructor, chunk_size: int | None) -> None:
-    lf = nw.from_native(constructor(data)).lazy()
+    lf = lazy_or_skip(constructor)
     batches = list(lf.collect_batches(chunk_size=chunk_size))
 
     assert batches
@@ -30,7 +71,7 @@ def test_collect_batches(constructor: Constructor, chunk_size: int | None) -> No
 
 @pytest.mark.parametrize("chunk_size", [None, 2])
 def test_collect_batches_empty(constructor: Constructor, chunk_size: int | None) -> None:
-    lf = nw.from_native(constructor(data)).lazy().filter(nw.col("a") > 10)
+    lf = lazy_or_skip(constructor).filter(nw.col("a") > 10)
     assert list(lf.collect_batches(chunk_size=chunk_size)) == []
 
 
@@ -51,7 +92,7 @@ def test_collect_batches_to_backend(
         "module": native,
     }[form]
     expected_cls = native.Table if module == "pyarrow" else native.DataFrame
-    lf = nw.from_native(constructor(data)).lazy()
+    lf = lazy_or_skip(constructor)
 
     batches = list(lf.collect_batches(chunk_size=2, backend=backend))
 
@@ -83,8 +124,9 @@ def test_collect_batches_polars_error(chunk_size: int | None) -> None:
     lf = nw.from_native(pl.LazyFrame({"a": ["1", "x", "3"]})).with_columns(
         nw.col("a").cast(nw.Int64)
     )
-    # Polars<1.0 raises ComputeError for a failed strict cast.
-    with pytest.raises((ComputeError, InvalidOperationError)):
+    if not can_stream(lf):
+        pytest.skip()
+    with pytest.raises(InvalidOperationError):
         list(lf.collect_batches(chunk_size=chunk_size))
 
 
@@ -116,66 +158,57 @@ def test_collect_batches_not_in_stable(nw_stable: Any) -> None:
         lf.collect_batches()
 
 
-def _spark_session(constructor: Constructor) -> Any:
+def test_collect_batches_does_not_collect(
+    constructor: Constructor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lf = lazy_or_skip(constructor)
+    if lf.implementation in EAGER:
+        pytest.skip()
+
+    def collect(*_: Any, **__: Any) -> Any:  # pragma: no cover
+        msg = "should not collect"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(type(lf._compliant_frame), "collect", collect)
+    batches = list(lf.collect_batches(chunk_size=2))
+    assert_equal_data(nw.concat(batches).sort("a"), data)
+
+
+def test_collect_batches_sqlframe_duplicate_names() -> None:
+    pytest.importorskip("sqlframe")
+    pytest.importorskip("duckdb")
+    # Without rows, so that no batch is there to be validated.
+    lf = nw.from_native(sqlframe_session().sql("SELECT 1 AS a, 2 AS a WHERE 1 = 0"))
+    with pytest.raises(nw.exceptions.DuplicateError):
+        list(lf.collect_batches())
+
+
+def _spark_session(constructor: Constructor) -> Any:  # pragma: no cover
     lf = nw.from_native(constructor(data)).lazy()
     impl = lf.implementation
-    if not impl.is_pyspark():
-        pytest.skip()
-    if impl._backend_version() < (4, 2):  # pragma: no cover
+    if not (impl.is_pyspark() or impl.is_pyspark_connect()) or not can_stream(lf):
         pytest.skip()
     native: Any = lf.to_native()
     return native.sparkSession
 
 
-@pytest.mark.parametrize("chunk_size", [None, 3])
-def test_collect_batches_pyspark_streams(
-    constructor: Constructor, chunk_size: int | None, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    session = _spark_session(constructor)
-    from narwhals._spark_like.dataframe import SparkLikeLazyFrame
-
-    def collect(*_: Any, **__: Any) -> Any:
-        msg = "should not collect"
-        raise AssertionError(msg)
-
-    monkeypatch.setattr(SparkLikeLazyFrame, "collect", collect)
-    lf = nw.from_native(session.range(0, 20, 1, 2))
-    batches = list(lf.collect_batches(chunk_size=chunk_size))
-    assert len(batches) == (2 if chunk_size is None else 8)
-    assert sorted(x for batch in batches for x in batch["id"].to_list()) == list(
-        range(20)
-    )
-
-
-@pytest.mark.parametrize(
-    "expr", ["{}", "array({})", "map('k', {})", "map({}, 'v')", "struct(array({}) AS b)"]
-)
-def test_collect_batches_pyspark_timestamp(constructor: Constructor, expr: str) -> None:
-    # SPARK-62550: the Arrow stream raises for timestamps with a time zone.
-    session = _spark_session(constructor)
-    value = expr.format("TIMESTAMP_LTZ'2026-07-01 12:00:00'")
-    lf = nw.from_native(session.sql(f"SELECT {value} AS a"))
-    (batch,) = lf.collect_batches()
-    expected = lf.collect()
-    assert batch.schema == expected.schema
-    assert batch.to_native().to_pylist() == expected.to_native().to_pylist()
-
-
-def test_collect_batches_pyspark_large_types(constructor: Constructor) -> None:
-    # The Arrow stream declares `string` but sends `large_string`.
+def test_collect_batches_pyspark_large_types(
+    constructor: Constructor,
+) -> None:  # pragma: no cover
     session = _spark_session(constructor)
     option = "spark.sql.execution.arrow.useLargeVarTypes"
     lf = nw.from_native(session.sql("SELECT concat('v', id) AS a FROM range(5)"))
     session.conf.set(option, "true")
     try:
-        batches = list(lf.collect_batches(chunk_size=2))
+        with pytest.raises(NotImplementedError, match="SPARK-63318"):
+            lf.collect_batches()
     finally:
         session.conf.unset(option)
-    result = sorted(x for batch in batches for x in batch["a"].to_list())
-    assert result == ["v0", "v1", "v2", "v3", "v4"]
 
 
-def test_collect_batches_pyspark_errors(constructor: Constructor) -> None:
+def test_collect_batches_pyspark_errors(
+    constructor: Constructor,
+) -> None:  # pragma: no cover
     session = _spark_session(constructor)
     lf = nw.from_native(session.sql("SELECT 1 AS a, 2 AS a"))
     with pytest.raises(nw.exceptions.DuplicateError):
@@ -186,3 +219,6 @@ def test_collect_batches_pyspark_errors(constructor: Constructor) -> None:
     )
     with pytest.raises(Exception, match="boom"):
         list(lf.collect_batches(chunk_size=2))
+    lf = nw.from_native(session.range(3))
+    with pytest.raises(nw.exceptions.ColumnNotFoundError):
+        list(lf.select("missing").collect_batches())
