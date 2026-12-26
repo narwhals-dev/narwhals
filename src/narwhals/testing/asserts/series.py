@@ -226,7 +226,8 @@ def _check_exact_values(
             raise_series_assertion_error("exact value mismatch", left, right)
         return
     else:
-        is_not_equal_mask = left != right
+        # Polars returns null if a value doesn't fit the common dtype: count it as different.
+        is_not_equal_mask = (left != right).fill_null(True)
 
     if is_not_equal_mask.any():
         raise_series_assertion_error("exact value mismatch", left, right)
