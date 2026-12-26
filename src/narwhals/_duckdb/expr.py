@@ -7,6 +7,7 @@ from duckdb import CoalesceOperator, StarExpression
 
 from narwhals._duckdb.expr_dt import DuckDBExprDateTimeNamespace
 from narwhals._duckdb.expr_list import DuckDBExprListNamespace
+from narwhals._duckdb.expr_map import DuckDBExprMapNamespace
 from narwhals._duckdb.expr_str import DuckDBExprStringNamespace
 from narwhals._duckdb.expr_struct import DuckDBExprStructNamespace
 from narwhals._duckdb.utils import (
@@ -25,9 +26,9 @@ from narwhals._utils import NO_DEFAULT, Implementation, Version, extend_bool, fl
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
+    from typing import Self
 
     from duckdb import Expression
-    from typing_extensions import Self
 
     from narwhals._compliant import WindowInputs
     from narwhals._compliant.typing import (
@@ -221,6 +222,12 @@ class DuckDBExpr(SQLExpr["DuckDBLazyFrame", "Expression"]):
     def kurtosis(self) -> Self:
         return self._with_callable(lambda expr: F("kurtosis_pop", expr))
 
+    def approx_quantile(self, quantile: float) -> Self:
+        # DuckDB only accepts `FLOAT` for the quantile.
+        return self._with_callable(
+            lambda expr: F("approx_quantile", expr, lit(quantile).cast("float"))
+        )
+
     def quantile(
         self, quantile: float, interpolation: RollingInterpolationMethod
     ) -> Self:
@@ -356,6 +363,10 @@ class DuckDBExpr(SQLExpr["DuckDBLazyFrame", "Expression"]):
     @property
     def list(self) -> DuckDBExprListNamespace:
         return DuckDBExprListNamespace(self)
+
+    @property
+    def map(self) -> DuckDBExprMapNamespace:
+        return DuckDBExprMapNamespace(self)
 
     @property
     def struct(self) -> DuckDBExprStructNamespace:

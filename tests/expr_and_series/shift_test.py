@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
+from functools import partial
 from typing import Any
 
 import pytest
@@ -22,6 +23,8 @@ data = {
     "c": [5, 4, 3, 2, 1],
 }
 
+TYPE_ERROR_MSG = r"Expected '.+?', got: '.+?'\s+n="
+
 
 def test_shift(constructor_eager: ConstructorEager) -> None:
     df = nw.from_native(constructor_eager(data))
@@ -37,8 +40,8 @@ def test_shift_lazy(constructor: Constructor) -> None:
         "b": [1, 2, 3, 5, 3],
         "c": [5, 4, 3, 2, 1],
     }
-    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.10"):
-        pytest.skip()
+    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.9"):
+        pytest.skip(reason="`order_by` requires Polars 1.9")
     if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
         pytest.skip()
     df = nw.from_native(constructor(data))
@@ -56,8 +59,8 @@ def test_shift_lazy_grouped(
         # https://github.com/dask/dask/issues/11806
         # https://github.com/rapidsai/cudf/issues/18159
         request.applymarker(pytest.mark.xfail)
-    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.10"):
-        pytest.skip()
+    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.9"):
+        pytest.skip(reason="`order_by` requires Polars 1.9")
     if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
         pytest.skip()
     df = nw.from_native(constructor(data))
@@ -104,33 +107,33 @@ def test_shift_multi_chunk_pyarrow() -> None:
 @pytest.mark.parametrize(
     ("n", "context"),
     [
-        (1.0, pytest.raises(TypeError, match=r"Expected '.+?', got: '.+?'\s+n=")),
-        ("1", pytest.raises(TypeError, match=r"Expected '.+?', got: '.+?'\s+n=")),
-        (None, pytest.raises(TypeError, match=r"Expected '.+?', got: '.+?'\s+n=")),
-        (1, nullcontext()),
-        (0, nullcontext()),
+        (1.0, partial(pytest.raises, TypeError, match=TYPE_ERROR_MSG)),
+        ("1", partial(pytest.raises, TypeError, match=TYPE_ERROR_MSG)),
+        (None, partial(pytest.raises, TypeError, match=TYPE_ERROR_MSG)),
+        (1, nullcontext),
+        (0, nullcontext),
     ],
 )
 def test_shift_expr_invalid_params(n: Any, context: Any) -> None:
-    with context:
+    with context():
         nw.col("a").shift(n)
 
 
 @pytest.mark.parametrize(
     ("n", "context"),
     [
-        (1.0, pytest.raises(TypeError, match=r"Expected '.+?', got: '.+?'\s+n=")),
-        ("1", pytest.raises(TypeError, match=r"Expected '.+?', got: '.+?'\s+n=")),
-        (None, pytest.raises(TypeError, match=r"Expected '.+?', got: '.+?'\s+n=")),
-        (1, nullcontext()),
-        (0, nullcontext()),
+        (1.0, partial(pytest.raises, TypeError, match=TYPE_ERROR_MSG)),
+        ("1", partial(pytest.raises, TypeError, match=TYPE_ERROR_MSG)),
+        (None, partial(pytest.raises, TypeError, match=TYPE_ERROR_MSG)),
+        (1, nullcontext),
+        (0, nullcontext),
     ],
 )
 def test_shift_series_invalid_params(
     constructor_eager: ConstructorEager, n: Any, context: Any
 ) -> None:
     df = nw.from_native(constructor_eager(data), eager_only=True)
-    with context:
+    with context():
         df["a"].shift(n)
 
 

@@ -132,8 +132,8 @@ def test_expr_aggregation_keeps_dtype(
     *,
     empty: bool,
 ) -> None:
-    if "polars" in str(constructor_eager) and POLARS_VERSION < PkgVersion("1.10"):
-        pytest.skip(reason="`over(order_by=...)` requires Polars 1.10")
+    if "polars" in str(constructor_eager) and POLARS_VERSION < PkgVersion("1.9"):
+        pytest.skip(reason="`over(order_by=...)` requires Polars 1.9")
     name = str(constructor_eager)
     if any(x in name for x in ("pandas", "modin", "cudf")) and (
         empty or "pyarrow" in name

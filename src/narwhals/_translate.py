@@ -69,14 +69,14 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 from narwhals._typing_compat import TypeVar
 
 if TYPE_CHECKING:
-    from typing import TypeAlias
+    from typing import Required, Self, TypeAlias, Unpack
 
     import pyarrow as pa
-    from typing_extensions import CapsuleType, Required, Self, TypedDict, TypeIs, Unpack
+    from typing_extensions import CapsuleType, TypedDict, TypeIs
 
 
 class ArrowStreamExportable(Protocol):
-    def __arrow_c_stream__(self, requested_schema: object | None = None) -> object: ...
+    def __arrow_c_stream__(self, requested_schema: Any = None) -> object: ...
 
 
 class DLPackExportable(Protocol):
@@ -86,7 +86,7 @@ class DLPackExportable(Protocol):
 
 class ArrowArrayExportable(Protocol):
     def __arrow_c_array__(
-        self, requested_schema: object | None = None
+        self, requested_schema: Any = None
     ) -> tuple[object, object]: ...
 
 

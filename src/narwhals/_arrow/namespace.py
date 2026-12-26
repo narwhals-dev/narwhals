@@ -17,6 +17,7 @@ from narwhals._arrow.utils import (
     build_list_array,
     cast_to_comparable_string_types,
     chunked_array,
+    lit,
 )
 from narwhals._compliant import EagerNamespace
 from narwhals._expression_parsing import (
@@ -164,7 +165,11 @@ class ArrowNamespace(
             expr_results = tuple(chain.from_iterable(expr(df) for expr in exprs))
             series = [s.fill_null(0, strategy=None, limit=None) for s in expr_results]
             non_na = [1 - s.is_null().cast(int_64) for s in expr_results]
-            return [reduce(operator.add, series) / reduce(operator.add, non_na)]
+            denominator = reduce(operator.add, non_na)
+            denominator = denominator._with_native(
+                pc.if_else(pc.equal(denominator.native, lit(0)), None, denominator.native)
+            )
+            return [reduce(operator.add, series) / denominator]
 
         return self._expr._from_callable(
             func=func,
@@ -176,7 +181,8 @@ class ArrowNamespace(
     def min_horizontal(self, *exprs: ArrowExpr) -> ArrowExpr:
         def func(df: ArrowDataFrame) -> list[ArrowSeries]:
             series = list(chain.from_iterable(expr(df) for expr in exprs))
-            native = reduce(pc.min_element_wise, self.extract_native(*series))
+            min_element_wise: Incomplete = pc.min_element_wise
+            native = reduce(min_element_wise, self.extract_native(*series))
             return [
                 ArrowSeries(
                     chunked_array(native), name=series[0].name, version=self._version
@@ -193,7 +199,8 @@ class ArrowNamespace(
     def max_horizontal(self, *exprs: ArrowExpr) -> ArrowExpr:
         def func(df: ArrowDataFrame) -> list[ArrowSeries]:
             series = list(chain.from_iterable(expr(df) for expr in exprs))
-            native = reduce(pc.max_element_wise, self.extract_native(*series))
+            max_element_wise: Incomplete = pc.max_element_wise
+            native = reduce(max_element_wise, self.extract_native(*series))
             return [
                 ArrowSeries(
                     chunked_array(native), name=series[0].name, version=self._version
@@ -250,8 +257,9 @@ class ArrowNamespace(
                 # `null_handling="skip"` emits no element for an all-null row.
                 # Blanking the first value keeps the row and yields "" like Polars.
                 and_: Incomplete = pc.and_
+                if_else: Incomplete = pc.if_else
                 all_null = reduce(and_, (pc.is_null(c) for c in (first, *rest)))
-                first = pc.if_else(all_null, "", first)
+                first = if_else(all_null, "", first)
             # NOTE: stubs indicate `separator` must also be a `ChunkedArray`
             # Reality: `str` is fine
             concat_str: Incomplete = pc.binary_join_element_wise
@@ -272,10 +280,11 @@ class ArrowNamespace(
     def coalesce(self, *exprs: ArrowExpr) -> ArrowExpr:
         def func(df: ArrowDataFrame) -> list[ArrowSeries]:
             align = self._series._align_full_broadcast
+            coalesce: Incomplete = pc.coalesce
             init_series, *series = align(*chain.from_iterable(expr(df) for expr in exprs))
             return [
                 ArrowSeries(
-                    pc.coalesce(init_series.native, *(s.native for s in series)),
+                    coalesce(init_series.native, *(s.native for s in series)),
                     name=init_series.name,
                     version=self._version,
                 )
