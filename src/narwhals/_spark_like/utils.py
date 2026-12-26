@@ -341,3 +341,12 @@ def catch_pyspark_connect_exception(
         return ColumnNotFoundError(str(exception))
     # Just return exception as-is.
     return exception
+
+
+def quote_column_name(col_name: str, /) -> str:
+    """Wrap a column name in backticks, doubling any embedded backticks.
+
+    Spark SQL / SQLFrame interpret dots in unquoted column references as struct or
+    table field access. Output aliases must not be quoted.
+    """
+    return f"`{col_name.replace('`', '``')}`"

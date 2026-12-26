@@ -26,10 +26,11 @@ class SparkLikeLazyGroupBy(SQLGroupBy["SparkLikeLazyFrame", "SparkLikeExpr", "Co
         self._compliant_frame = frame.drop_nulls(self._keys) if drop_null_keys else frame
 
     def agg(self, *exprs: SparkLikeExpr) -> SparkLikeLazyFrame:
+        keys = [self.compliant._col(key) for key in self._keys]
         result = (
-            self.compliant.native.groupBy(*self._keys).agg(*agg_columns)
+            self.compliant.native.groupBy(*keys).agg(*agg_columns)
             if (agg_columns := tuple(self._evaluate_exprs(exprs)))
-            else self.compliant.native.select(*self._keys).dropDuplicates()
+            else self.compliant.native.select(*keys).dropDuplicates()
         )
 
         return self.compliant._with_native(result).rename(
