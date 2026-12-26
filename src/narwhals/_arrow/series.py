@@ -1020,11 +1020,90 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         )
         return self._with_native(result)
 
+    def _rolling_finite(
+        self, padded_series: ArrowSeries, window_size: int
+    ) -> tuple[ArrowSeries, tuple[ChunkedArrayAny, ...] | None]:
+        """Split the non-finite values from a padded series for a rolling sum.
+
+        The rolling functions subtract cumulative sums, and a NaN or an infinity in
+        a cumulative sum would spoil every window after it. The sums use a copy with
+        nulls in their place. The masks say which windows hold a NaN, a positive
+        infinity and a negative infinity.
+        """
+        native = padded_series.native
+        if not pa.types.is_floating(native.type):
+            return padded_series, None
+        int64 = self._version.dtypes.Int64()
+
+        def in_window(flag: ChunkedArrayAny) -> ChunkedArrayAny:
+            counts = (
+                padded_series._with_native(pc.fill_null(flag, False))
+                .cast(int64)
+                .cum_sum(reverse=False)
+            )
+            held = counts - counts.shift(window_size).fill_null(
+                value=0, strategy=None, limit=None
+            )
+            return (held > 0).native
+
+        is_nan = pc.is_nan(native)
+        is_positive = pc.equal(native, lit(float("inf"), native.type))
+        is_negative = pc.equal(native, lit(float("-inf"), native.type))
+        non_finite = pc.fill_null(pc.or_(pc.or_(is_nan, is_positive), is_negative), False)
+        finite = pc.if_else(non_finite, lit(None, native.type), native)
+        masks = (in_window(is_nan), in_window(is_positive), in_window(is_negative))
+        return padded_series._with_native(finite), masks
+
+    def _nan_where_non_finite(
+        self,
+        result: Self,
+        masks: tuple[ChunkedArrayAny, ...] | None,
+        enough: ArrowSeries,
+        *,
+        keep_infinity: bool,
+    ) -> Self:
+        """Give the windows that held a NaN or an infinity the result IEEE arithmetic does.
+
+        With `keep_infinity`, as for sums and means, a window holding only positive
+        infinities gives `inf`, one holding only negative infinities gives `-inf`,
+        and one holding a NaN or both kinds gives NaN. Without it, as for variances,
+        every such window gives NaN.
+        """
+        if masks is None:
+            return result
+        has_nan, has_positive, has_negative = masks
+        native = result.native
+        if keep_infinity:
+            mixed = pc.or_(has_nan, pc.and_(has_positive, has_negative))
+            only_positive = pc.and_(
+                has_positive, pc.invert(pc.or_(has_nan, has_negative))
+            )
+            only_negative = pc.and_(
+                has_negative, pc.invert(pc.or_(has_nan, has_positive))
+            )
+            native = pc.if_else(
+                pc.and_(only_positive, enough.native),
+                lit(float("inf"), native.type),
+                native,
+            )
+            native = pc.if_else(
+                pc.and_(only_negative, enough.native),
+                lit(float("-inf"), native.type),
+                native,
+            )
+        else:
+            mixed = pc.or_(pc.or_(has_nan, has_positive), has_negative)
+        native = pc.if_else(
+            pc.and_(mixed, enough.native), lit(float("nan"), native.type), native
+        )
+        return self._with_native(native)
+
     def rolling_sum(self, window_size: int, *, min_samples: int, center: bool) -> Self:
         min_samples = min_samples if min_samples is not None else window_size
         padded_series, offset = pad_series(self, window_size=window_size, center=center)
+        summable, non_finite = self._rolling_finite(padded_series, window_size)
 
-        cum_sum = padded_series.cum_sum(reverse=False).fill_null(
+        cum_sum = summable.cum_sum(reverse=False).fill_null(
             value=None, strategy="forward", limit=None
         )
         rolling_sum = (
@@ -1042,13 +1121,17 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         result = self._with_native(
             pc.if_else((count_in_window >= min_samples).native, rolling_sum.native, None)
         )
+        result = self._nan_where_non_finite(
+            result, non_finite, count_in_window >= min_samples, keep_infinity=True
+        )
         return result._gather_slice(slice(offset, None))
 
     def rolling_mean(self, window_size: int, *, min_samples: int, center: bool) -> Self:
         min_samples = min_samples if min_samples is not None else window_size
         padded_series, offset = pad_series(self, window_size=window_size, center=center)
+        summable, non_finite = self._rolling_finite(padded_series, window_size)
 
-        cum_sum = padded_series.cum_sum(reverse=False).fill_null(
+        cum_sum = summable.cum_sum(reverse=False).fill_null(
             value=None, strategy="forward", limit=None
         )
         rolling_sum = (
@@ -1071,6 +1154,9 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
             )
             / count_in_window
         )
+        result = self._nan_where_non_finite(
+            result, non_finite, count_in_window >= min_samples, keep_infinity=True
+        )
         return result._gather_slice(slice(offset, None))
 
     def rolling_var(
@@ -1078,8 +1164,9 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
     ) -> Self:
         min_samples = min_samples if min_samples is not None else window_size
         padded_series, offset = pad_series(self, window_size=window_size, center=center)
+        summable, non_finite = self._rolling_finite(padded_series, window_size)
 
-        cum_sum = padded_series.cum_sum(reverse=False).fill_null(
+        cum_sum = summable.cum_sum(reverse=False).fill_null(
             value=None, strategy="forward", limit=None
         )
         rolling_sum = (
@@ -1090,7 +1177,7 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         )
 
         cum_sum_sq = (
-            pow(padded_series, 2)
+            pow(summable, 2)
             .cum_sum(reverse=False)
             .fill_null(value=None, strategy="forward", limit=None)
         )
@@ -1114,6 +1201,9 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
             )
         ) / self._with_native(
             pc.max_element_wise((count_in_window - ddof).native, lit(0))
+        )
+        result = self._nan_where_non_finite(
+            result, non_finite, count_in_window >= min_samples, keep_infinity=False
         )
 
         return result._gather_slice(slice(offset, None, None))
