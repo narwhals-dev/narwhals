@@ -20,7 +20,7 @@ def _unique_name(prefix: str) -> str:
 
 
 def test_sql() -> None:
-    pytest.importorskip("sqlparse")
+    pytest.importorskip("sqlglot", minversion="30.0.0")
 
     name = _unique_name("assets")
     schema = {"date": nw.Date(), "price": nw.Int64(), "symbol": nw.String()}
@@ -38,24 +38,40 @@ def test_sql() -> None:
             f')) AS "returns" FROM "{name}"'
         )
         expected_pretty = (
-            'SELECT "date",\n'
-            '       "price",\n'
-            '       "symbol",\n'
-            '       ("price" / (lag("price", 1) OVER (PARTITION BY "symbol"\n'
-            '                                         ORDER BY "date" ASC NULLS FIRST))) AS "returns"\n'
+            "SELECT\n"
+            '  "date",\n'
+            '  "price",\n'
+            '  "symbol",\n'
+            "  (\n"
+            '    "price" / (\n'
+            '      LAG("price", 1) OVER (PARTITION BY "symbol" ORDER BY "date" ASC NULLS FIRST)\n'
+            "    )\n"
+            '  ) AS "returns"\n'
             f'FROM "{name}"'
         )
     else:  # pragma: no cover
         expected = f"""SELECT date, price, symbol, (price / lag(price, 1) OVER (PARTITION BY symbol ORDER BY date ASC NULLS FIRST)) AS "returns" FROM main.{name}"""  # noqa: S608
         expected_pretty = (
-            "SELECT date, price,\n"
-            "             symbol,\n"
-            "             (price / lag(price, 1) OVER (PARTITION BY symbol\n"
-            '                                          ORDER BY date ASC NULLS FIRST)) AS "returns"\n'
+            "SELECT\n"
+            "  date,\n"
+            "  price,\n"
+            "  symbol,\n"
+            "  (\n"
+            "    price / LAG(price, 1) OVER (PARTITION BY symbol ORDER BY date ASC NULLS FIRST)\n"
+            '  ) AS "returns"\n'
             f"FROM main.{name}"
         )
     assert result.to_sql() == expected
     assert result.to_sql(pretty=True) == expected_pretty
+
+
+def test_sql_pretty_old_sqlglot_warns(monkeypatch: pytest.MonkeyPatch) -> None:
+    sqlglot = pytest.importorskip("sqlglot")
+    monkeypatch.setattr(sqlglot, "__version__", "29.0.1")
+
+    result = table(_unique_name("old_sqlglot"), {"a": nw.Int64()})
+    with pytest.warns(UserWarning, match=r"sqlglot<30\.0\.0"):
+        result.to_sql(pretty=True)
 
 
 def test_sql_table_schema_pairs() -> None:

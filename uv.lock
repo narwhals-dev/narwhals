@@ -1950,7 +1950,7 @@ sql = [
     { name = "duckdb", version = "1.2.0", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'group-8-narwhals-extreme-pretty-old-versions' or extra == 'extra-8-narwhals-cudf' and (extra == 'extra-8-narwhals-dask' or extra == 'extra-8-narwhals-modin' or extra == 'extra-8-narwhals-pandas' or extra == 'group-8-narwhals-extreme-minimum-versions' or extra == 'group-8-narwhals-extreme-not-so-old-versions' or extra == 'group-8-narwhals-typing') or extra == 'extra-8-narwhals-dask' and (extra == 'extra-8-narwhals-modin' or extra == 'group-8-narwhals-extreme-minimum-versions') or extra == 'extra-8-narwhals-modin' and (extra == 'extra-8-narwhals-pandas' or extra == 'group-8-narwhals-extreme-minimum-versions') or (extra == 'group-8-narwhals-core' or extra == 'group-8-narwhals-core-tests' or extra == 'group-8-narwhals-dev-core') and (extra == 'group-8-narwhals-extreme-minimum-versions' or extra == 'group-8-narwhals-extreme-not-so-old-versions') or extra == 'group-8-narwhals-extreme-minimum-versions' and (extra == 'group-8-narwhals-extreme-not-so-old-versions' or extra == 'group-8-narwhals-local-dev' or extra == 'group-8-narwhals-min-pyspark-version' or extra == 'group-8-narwhals-typing') or extra == 'group-8-narwhals-extreme-not-so-old-versions' and (extra == 'group-8-narwhals-local-dev' or extra == 'group-8-narwhals-min-pyspark-version' or extra == 'group-8-narwhals-typing')" },
     { name = "duckdb", version = "1.3.0", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'group-8-narwhals-extreme-not-so-old-versions' or extra == 'extra-8-narwhals-cudf' and (extra == 'extra-8-narwhals-dask' or extra == 'extra-8-narwhals-modin' or extra == 'extra-8-narwhals-pandas' or extra == 'group-8-narwhals-extreme-minimum-versions' or extra == 'group-8-narwhals-extreme-pretty-old-versions' or extra == 'group-8-narwhals-typing') or extra == 'extra-8-narwhals-dask' and (extra == 'extra-8-narwhals-modin' or extra == 'group-8-narwhals-extreme-minimum-versions' or extra == 'group-8-narwhals-extreme-pretty-old-versions') or extra == 'extra-8-narwhals-modin' and (extra == 'extra-8-narwhals-pandas' or extra == 'group-8-narwhals-extreme-minimum-versions' or extra == 'group-8-narwhals-extreme-pretty-old-versions') or (extra == 'group-8-narwhals-core' or extra == 'group-8-narwhals-core-tests' or extra == 'group-8-narwhals-dev-core') and (extra == 'group-8-narwhals-extreme-minimum-versions' or extra == 'group-8-narwhals-extreme-pretty-old-versions') or extra == 'group-8-narwhals-extreme-minimum-versions' and (extra == 'group-8-narwhals-extreme-pretty-old-versions' or extra == 'group-8-narwhals-local-dev' or extra == 'group-8-narwhals-min-pyspark-version' or extra == 'group-8-narwhals-typing') or extra == 'group-8-narwhals-extreme-pretty-old-versions' and (extra == 'group-8-narwhals-local-dev' or extra == 'group-8-narwhals-min-pyspark-version' or extra == 'group-8-narwhals-typing')" },
     { name = "duckdb", version = "2.0.1", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-8-narwhals-cudf' or extra == 'group-8-narwhals-core' or extra == 'group-8-narwhals-core-tests' or extra == 'group-8-narwhals-dev-core' or extra == 'group-8-narwhals-local-dev' or extra == 'group-8-narwhals-min-pyspark-version' or extra == 'group-8-narwhals-typing' or extra == 'extra-8-narwhals-dask' and (extra == 'extra-8-narwhals-modin' or extra != 'group-8-narwhals-extreme-not-so-old-versions') or extra == 'extra-8-narwhals-modin' and (extra == 'extra-8-narwhals-pandas' or extra != 'group-8-narwhals-extreme-not-so-old-versions') or extra == 'group-8-narwhals-extreme-minimum-versions' and (extra == 'group-8-narwhals-extreme-not-so-old-versions' or extra == 'group-8-narwhals-extreme-pretty-old-versions') or extra == 'group-8-narwhals-extreme-not-so-old-versions' and extra == 'group-8-narwhals-extreme-pretty-old-versions' or extra != 'group-8-narwhals-extreme-minimum-versions' and extra != 'group-8-narwhals-extreme-not-so-old-versions' and extra != 'group-8-narwhals-extreme-pretty-old-versions'" },
-    { name = "sqlparse" },
+    { name = "sqlglot" },
 ]
 sqlframe = [
     { name = "sqlframe" },
@@ -2175,7 +2175,7 @@ requires-dist = [
     { name = "pyspark", marker = "extra == 'pyspark'", specifier = ">=3.5.0" },
     { name = "pyspark", extras = ["connect"], marker = "extra == 'pyspark-connect'", specifier = ">=3.5.0" },
     { name = "sqlframe", marker = "extra == 'sqlframe'", specifier = ">=3.22.0,!=3.39.3" },
-    { name = "sqlparse", marker = "extra == 'sql'", specifier = ">=0.5.5" },
+    { name = "sqlglot", marker = "extra == 'sql'", specifier = ">=30.0.0" },
 ]
 provides-extras = ["pandas", "modin", "cudf", "pyarrow", "pyspark", "pyspark-connect", "polars", "dask", "duckdb", "ibis", "sqlframe", "sql"]
 
@@ -5014,15 +5014,6 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/6c/81/f3df947b2da58b47e6e69d6af742d801e6152ab97a599a9ade13320319d7/sqlglot-30.41.0.tar.gz", hash = "sha256:82c34854caa8a70e8d7eb0527fed35a093a0625caa88537dee4ef9bee3d82fec", size = 6391389, upload-time = "2026-12-17T20:45:39.729Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/f2/22/c0e526d34dfbc370daf1813558f023c412b71b0d088a6fee375cb58b289d/sqlglot-30.41.0-py3-none-any.whl", hash = "sha256:fe974bf4560d68a748c2defe14eba2873af6308a16fb43aa482d7539d86ae502", size = 900607, upload-time = "2026-12-17T20:45:38.151Z" },
-]
-
-[[package]]
-name = "sqlparse"
-version = "0.6.1"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/7e/e0/361c764ea58cc1a75f7b4b424a74b08449db8bfa5e9199c7275999fdd1b9/sqlparse-0.6.1.tar.gz", hash = "sha256:ca722573f848ff2d30e40ea30f53a104b7dea7635ea9285891263eb2c58fb6e7", size = 182236, upload-time = "2026-11-01T18:06:45.951Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/df/ff/2fee788e82e75be8f210c65c5d103bf44c880e3769c884652a4cd911b8ba/sqlparse-0.6.1-py3-none-any.whl", hash = "sha256:3be5a72d04c873d690d7c6dedd33d6fae2ef82759881ceec02fc2efd0cba564f", size = 51200, upload-time = "2026-11-01T18:06:47.434Z" },
 ]
 
 [[package]]
