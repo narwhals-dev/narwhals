@@ -1,0 +1,19 @@
+[build-system]
+requires = ["uv_build>=0.11.0,<0.13.0"]
+build-backend = "uv_build"
+
+[project]
+name = "narwhals-tpch"
+version = "0.0.1"
+requires-python = ">=3.11"
+# Runtime deps of the harness itself: data generation (duckdb) and answer comparison (polars).
+dependencies = ["narwhals[duckdb,polars]"]
+
+# This is an internal workspace-only package; it must never reach PyPI.
+# PyPI rejects any upload whose metadata carries a `Private ::` classifier,
+# so this is a hard, tooling-independent guard against accidental publishing.
+# See https://pypi.org/classifiers/
+classifiers = ["Private :: Do Not Upload"]
+
+[tool.uv.sources]
+narwhals = { workspace = true }
