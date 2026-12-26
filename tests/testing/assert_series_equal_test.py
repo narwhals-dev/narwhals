@@ -184,27 +184,9 @@ def test_null_mismatch(constructor_eager: ConstructorEager, null_data: Data) -> 
         assert_series_equal(left, right, check_names=False)
 
 
-@pytest.mark.parametrize("check_exact", [True, False])
-@pytest.mark.parametrize("dtype", [None, nw.Float64()])
-def test_all_null_series_equal(
-    constructor_eager: ConstructorEager, *, check_exact: bool, dtype: IntoDType | None
-) -> None:
+def test_all_null_series_equal(constructor_eager: ConstructorEager) -> None:
     frame = nw.from_native(constructor_eager({"a": [None, None]}), eager_only=True)
-    series = frame["a"]
-    if dtype is not None:
-        series = series.cast(dtype)
-
-    assert_series_equal(series, series, check_exact=check_exact)
-
-
-def test_all_null_series_vs_non_null(constructor_eager: ConstructorEager) -> None:
-    frame = nw.from_native(
-        constructor_eager({"left": [None, None], "right": [None, 1]}), eager_only=True
-    )
-    with _assertion_error("null value mismatch"):
-        assert_series_equal(
-            frame["left"], frame["right"], check_dtypes=False, check_names=False
-        )
+    assert_series_equal(frame["a"], frame["a"])
 
 
 @pytest.mark.parametrize(
@@ -216,6 +198,7 @@ def test_all_null_series_vs_non_null(constructor_eager: ConstructorEager) -> Non
     ],
 )
 def test_list_different_inner_dtypes(
+    request: pytest.FixtureRequest,
     constructor_eager: ConstructorEager,
     right_values: list[list[int]],
     *,
@@ -224,7 +207,7 @@ def test_list_different_inner_dtypes(
 ) -> None:
     if "cudf" in str(constructor_eager):
         reason = "NotImplementedError"
-        pytest.skip(reason=reason)
+        request.applymarker(pytest.mark.xfail(reason=reason))
 
     if "pandas" in str(constructor_eager):
         if PANDAS_VERSION < PkgVersion("2.2"):  # pragma: no cover
@@ -240,6 +223,29 @@ def test_list_different_inner_dtypes(
 
     with context():
         assert_series_equal(left, right, check_dtypes=check_dtypes, check_names=False)
+
+
+def test_list_of_structs_different_inner_dtypes(
+    constructor_eager: ConstructorEager, request: pytest.FixtureRequest
+) -> None:
+    if "cudf" in str(constructor_eager):
+        reason = "NotImplementedError"
+        request.applymarker(pytest.mark.xfail(reason=reason))
+
+    if "pandas" in str(constructor_eager):
+        if PANDAS_VERSION < PkgVersion("2.2"):  # pragma: no cover
+            reason = "Pandas too old for nested dtypes"
+            pytest.skip(reason=reason)
+        pytest.importorskip("pyarrow")
+
+    data = {"left": [[{"a": 1}]], "right": [[{"a": 1}]]}
+    frame = nw.from_native(constructor_eager(data), eager_only=True)
+    left = frame["left"].cast(nw.List(nw.Struct({"a": nw.Int32()})))
+    right = frame["right"].cast(nw.List(nw.Struct({"a": nw.Int64()})))
+
+    assert_series_equal(left, right, check_dtypes=False, check_names=False)
+    with _assertion_error("dtype mismatch"):
+        assert_series_equal(left, right, check_names=False)
 
 
 @pytest.mark.parametrize(

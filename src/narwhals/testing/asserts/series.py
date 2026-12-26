@@ -111,6 +111,7 @@ def assert_series_equal(
     left_vals, right_vals = _check_null_values(left, right)
 
     if len(left_vals) == 0:
+        # NOTE: PyArrow has no comparison kernel for `null`-typed arrays.
         return
 
     if check_exact or not left.dtype.is_float():
@@ -196,7 +197,7 @@ def _check_exact_values(
     elif isinstance(left_dtype, Struct) and isinstance(right_dtype, Struct):
         check_fn = partial(
             assert_series_equal,
-            check_dtypes=True,
+            check_dtypes=check_dtypes,
             check_names=True,
             check_order=True,
             check_exact=check_exact,
@@ -280,7 +281,6 @@ def _check_struct(
     # Check field by field as a separate column.
     # Notice that for struct's polars raises if:
     #   * field names are different but values are equal
-    #   * dtype differs, regardless of `check_dtypes=False`
     #   * order applies only at top level
     try:
         for left_field, right_field in zip(
