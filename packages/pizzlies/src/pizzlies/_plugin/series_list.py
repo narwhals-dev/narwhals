@@ -5,7 +5,7 @@ from itertools import chain
 from typing import TYPE_CHECKING, Any
 
 from narwhals.compliant import ListNamespace
-from narwhals.exceptions import InvalidOperationError
+from narwhals.exceptions import ComputeError, InvalidOperationError
 from pizzlies._plugin._vendored import SeriesNamespace
 from pizzlies._plugin.series import apply_dtype_rules
 from pizzlies._plugin.utils import infer_dtype, non_null, sort_with_nulls
@@ -40,7 +40,13 @@ class DictSeriesListNamespace(SeriesNamespace["DictSeries"], ListNamespace["Dict
         return self._unary(len)
 
     def get(self, index: int) -> DictSeries:
-        return self._unary(lambda values: values[index] if index < len(values) else None)
+        def get(values: Sequence[Any]) -> Any:
+            if -len(values) <= index < len(values):
+                return values[index]
+            msg = f"Index {index} is out of bounds."
+            raise ComputeError(msg)
+
+        return self._unary(get)
 
     def contains(self, item: NonNestedLiteral) -> DictSeries:
         if item is not None:
