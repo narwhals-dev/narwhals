@@ -370,7 +370,7 @@ def test_str_replace_all_null_value_expr(
         request.applymarker(
             pytest.mark.xfail(reason="only str replacement values", raises=TypeError)
         )
-    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.37"):
+    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.35"):
         request.applymarker(pytest.mark.xfail(reason="old polars propagates null"))
     if lazy_polars_raises_on_null(constructor):  # pragma: no cover
         request.applymarker(
@@ -393,7 +393,7 @@ def test_str_replace_all_null_value_chained(
         request.applymarker(
             pytest.mark.xfail(reason="only str replacement values", raises=TypeError)
         )
-    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.37"):
+    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.35"):
         request.applymarker(pytest.mark.xfail(reason="old polars propagates null"))
     if lazy_polars_raises_on_null(constructor):  # pragma: no cover
         request.applymarker(
