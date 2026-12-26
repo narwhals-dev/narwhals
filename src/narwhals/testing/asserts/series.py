@@ -172,9 +172,8 @@ def _check_exact_values(
     left_dtype, right_dtype = left.dtype, right.dtype
 
     is_not_equal_mask: Series[Any]
-    if left_dtype.is_numeric():
-        # For _all_ numeric dtypes, we can use `is_close` with 0-tolerances to handle
-        # inf and nan values out of the box.
+    if left_dtype.is_float() and right_dtype.is_float():
+        # Unlike `!=`, `is_close` can treat NaNs as equal, but it casts to float.
         is_not_equal_mask = ~left.is_close(right, rel_tol=0, abs_tol=0, nans_equal=True)
     elif (
         isinstance(left_dtype, (Array, List)) and isinstance(right_dtype, (Array, List))
@@ -227,7 +226,8 @@ def _check_exact_values(
             raise_series_assertion_error("exact value mismatch", left, right)
         return
     else:
-        is_not_equal_mask = left != right
+        # Polars returns null if a value doesn't fit the common dtype: count it as different.
+        is_not_equal_mask = (left != right).fill_null(True)
 
     if is_not_equal_mask.any():
         raise_series_assertion_error("exact value mismatch", left, right)
