@@ -157,11 +157,14 @@ class DuckDBNamespace(
     def mean_horizontal(self, *exprs: DuckDBExpr) -> DuckDBExpr:
         def func(cols: Iterable[Expression]) -> Expression:
             cols = tuple(cols)
-            total = reduce(operator.add, (CoalesceOperator(col, lit(0)) for col in cols))
             count = reduce(
                 operator.add, (col.isnotnull().cast(duckdb_dtypes.BIGINT) for col in cols)
             )
-            return when(count > lit(0), total / count)
+            denominator = when(count > lit(0), count)
+            return reduce(
+                operator.add,
+                (CoalesceOperator(col, lit(0)) / denominator for col in cols),
+            )
 
         return self._expr._from_elementwise_horizontal_op(func, *exprs)
 
