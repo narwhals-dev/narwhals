@@ -6,6 +6,7 @@ import polars as pl
 
 from narwhals._polars.utils import (
     BACKEND_VERSION,
+    BINARY_ADD_UPCASTS_DECIMAL_TO_FLOAT,
     SERIES_ACCEPTS_PD_INDEX,
     SERIES_RESPECTS_DTYPE,
     PolarsAnyNamespace,
@@ -417,6 +418,15 @@ class PolarsSeries:
             return self._with_native(pl.select(select)[self.name])
         return self._with_native(native_is_nan)
 
+    def _is_close_float_promote(self) -> Self:
+        # Same as `PolarsExpr._is_close_float_promote`.
+        native = (
+            self.native + 0.0
+            if BINARY_ADD_UPCASTS_DECIMAL_TO_FLOAT
+            else self.native.cast(pl.Float64)
+        )
+        return self._with_native(native)
+
     def is_finite(self) -> Self:
         native_is_finite = self.native.is_finite()
         if self._backend_version < (1, 18):  # pragma: no cover
@@ -491,6 +501,16 @@ class PolarsSeries:
 
         return self._with_native(native_result)
 
+    def _null_if_few_valid(
+        self, result: pl.Series, window_size: int, *, center: bool, ddof: int
+    ) -> pl.Series:
+        if self._backend_version < (1, 17):
+            # See `PolarsExpr._null_if_few_valid`.
+            n_valid = self.native.is_not_null().cast(pl.UInt32)
+            n_valid = n_valid.rolling_sum(window_size, center=center, min_periods=1)  # type: ignore[call-arg]
+            return pl.select(pl.when(n_valid > ddof).then(result)).to_series()
+        return result
+
     @requires.backend_version((1,))
     def rolling_var(
         self, window_size: int, *, min_samples: int, center: bool, ddof: int
@@ -500,11 +520,11 @@ class PolarsSeries:
             if self._backend_version < (1, 21, 0)
             else {"min_samples": min_samples}
         )
-        return self._with_native(
-            self.native.rolling_var(
-                window_size=window_size, center=center, ddof=ddof, **extra_kwargs
-            )
+        native = self.native.rolling_var(
+            window_size=window_size, center=center, ddof=ddof, **extra_kwargs
         )
+        native = self._null_if_few_valid(native, window_size, center=center, ddof=ddof)
+        return self._with_native(native)
 
     @requires.backend_version((1,))
     def rolling_std(
@@ -515,11 +535,11 @@ class PolarsSeries:
             if self._backend_version < (1, 21, 0)
             else {"min_samples": min_samples}
         )
-        return self._with_native(
-            self.native.rolling_std(
-                window_size=window_size, center=center, ddof=ddof, **extra_kwargs
-            )
+        native = self.native.rolling_std(
+            window_size=window_size, center=center, ddof=ddof, **extra_kwargs
         )
+        native = self._null_if_few_valid(native, window_size, center=center, ddof=ddof)
+        return self._with_native(native)
 
     def rolling_sum(self, window_size: int, *, min_samples: int, center: bool) -> Self:
         extra_kwargs: dict[str, Any] = (
@@ -868,10 +888,15 @@ class PolarsSeriesStringNamespace(
     def replace(
         self, value: PolarsSeries, pattern: str, *, literal: bool, n: int
     ) -> PolarsSeries:
-        value_native = extract_native(value)
-        return self.compliant._with_native(
-            self.native.str.replace(pattern, value_native, literal=literal, n=n)  # type: ignore[arg-type]
-        )
+        native, value_native = self.native, extract_native(value)
+        if BACKEND_VERSION < (1, 35) and isinstance(value_native, pl.Series):
+            # See `PolarsExprStringNamespace.replace`.
+            filled = value_native.fill_null("")
+            replaced = native.str.replace(pattern, filled, literal=literal, n=n)  # type: ignore[arg-type]
+            result = replaced.zip_with(value_native.is_not_null(), native)
+        else:
+            result = native.str.replace(pattern, value_native, literal=literal, n=n)  # type: ignore[arg-type]
+        return self.compliant._with_native(result)
 
     def replace_all(
         self, value: PolarsSeries, pattern: str, *, literal: bool

@@ -4,10 +4,11 @@ import re
 import string
 import sys
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from itertools import chain
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol, cast
+from zoneinfo import ZoneInfo
 
 import hypothesis.strategies as st
 import pytest
@@ -27,7 +28,11 @@ from tests.utils import (
     NOT_INSTALLED,
     any_integer_like_floats,
     assert_equal_data,
+    constructor_with_ns,
+    constructor_with_tz,
+    duckdb_relation,
     get_module_version,
+    maybe_collect,
 )
 
 pytest.importorskip("pandas")
@@ -43,6 +48,7 @@ if TYPE_CHECKING:
     from narwhals._compliant.typing import Accessor
     from narwhals._utils import _SupportsVersion
     from narwhals.series import Series
+    from tests.utils import Constructor
 
 
 @dataclass
@@ -689,6 +695,73 @@ def test_deferred_iterable() -> None:
 )
 def test_any_integer_like_floats(values: list[Any], expected: bool) -> None:  # noqa: FBT001
     assert any_integer_like_floats(values) is expected
+
+
+@pytest.mark.parametrize(
+    ("time_zone", "expected"),
+    [
+        ("UTC", datetime(2019, 12, 31, 23, tzinfo=UTC)),
+        # Example from #2742: the same instant is midnight in Amsterdam (CET).
+        ("Europe/Amsterdam", datetime(2020, 1, 1, tzinfo=ZoneInfo("Europe/Amsterdam"))),
+    ],
+)
+def test_constructor_with_tz(
+    constructor: Constructor,
+    request: pytest.FixtureRequest,
+    time_zone: str,
+    expected: datetime,
+) -> None:
+    if (
+        # https://github.com/eakmanrq/sqlframe/issues/406
+        "sqlframe" in str(constructor)
+        and nw.Implementation.SQLFRAME._backend_version() < (4, 7)
+    ):
+        request.applymarker(pytest.mark.xfail)
+    data = {"a": [datetime(2019, 12, 31, 23, tzinfo=UTC), None], "b": [1, 2]}
+    df = nw.from_native(constructor_with_tz(constructor, data, time_zone=time_zone))
+    dtype = df.collect_schema()["a"]
+    assert isinstance(dtype, nw.Datetime)
+    assert dtype.time_zone == time_zone
+    assert_equal_data(df, {"a": [expected, None], "b": [1, 2]})
+    # Equal aware datetimes only need to be the same instant: also check the local hour.
+    assert_equal_data(df.select(nw.col("a").dt.hour()), {"a": [expected.hour, None]})
+
+
+def test_constructor_with_ns(constructor: Constructor) -> None:
+    # A null makes pandas infer float64, which cannot tell ticks 1 ns apart.
+    data: dict[str, list[int | None]] = {
+        "a": [1577836800123456789, 1577836800123456790, None, -1],
+        "b": [0, 1, 2, 3],
+    }
+    df = nw.from_native(constructor_with_ns(constructor, data, columns=("a",)))
+    schema = df.collect_schema()
+    assert schema["a"] == nw.Datetime("ns")
+    assert schema["b"].is_integer()
+
+    result = maybe_collect(df).sort("b")
+    assert result["a"].is_null().to_list() == [False, False, True, False]
+    assert result["a"].drop_nulls().cast(nw.Int64).to_list() == [
+        1577836800123456789,
+        1577836800123456790,
+        -1,
+    ]
+
+
+def test_constructor_with_tz_naive_datetime() -> None:
+    data = {"a": [datetime(2020, 1, 1)]}
+    with pytest.raises(ValueError, match="time-zone-aware"):
+        constructor_with_tz(pd.DataFrame, data, time_zone="UTC")
+
+
+def test_duckdb_relation_invalid_time_zone() -> None:
+    pytest.importorskip("duckdb")
+    pytest.importorskip("pyarrow")
+    import duckdb
+
+    # A connection whose time zone was rejected must not be reused by the next call.
+    for _ in range(2):
+        with pytest.raises(duckdb.Error):
+            duckdb_relation({"a": [1]}, time_zone="Not/AZone")
 
 
 def test_assert_equal_data_object_dtype_eq_returns_truthy_non_bool() -> None:

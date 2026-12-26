@@ -55,6 +55,7 @@ from narwhals.dtypes import _validate_dtype
 from narwhals.exceptions import (
     ColumnNotFoundError,
     InvalidOperationError,
+    OutOfBoundsError,
     PerformanceWarning,
 )
 from narwhals.functions import _from_dict_no_backend, _is_into_schema
@@ -831,7 +832,7 @@ class DataFrame(BaseFrame[IntoDataFrameT]):
             msg = f"'pyarrow>=14.0.0' is required for `DataFrame.__arrow_c_stream__` for object of type {qualified_type_name(native_frame)!r}"
             raise ModuleNotFoundError(msg) from None
         pa_table = self.to_arrow()
-        return pa_table.__arrow_c_stream__(requested_schema=requested_schema)  # type: ignore[no-untyped-call]
+        return pa_table.__arrow_c_stream__(requested_schema=requested_schema)  # type: ignore[arg-type]
 
     def lazy(
         self,
@@ -1272,7 +1273,10 @@ class DataFrame(BaseFrame[IntoDataFrameT]):
             instead.
 
         Arguments:
-            index: Row number.
+            index: Row index. Negative values count from the end.
+
+        Raises:
+            OutOfBoundsError: If `index` is out of bounds.
 
         Notes:
             cuDF doesn't support this method.
@@ -1287,6 +1291,11 @@ class DataFrame(BaseFrame[IntoDataFrameT]):
             >>> nw.from_native(df_native).row(1)
             (2, 5)
         """
+        # Checked here so every backend raises the same error, also with no columns.
+        n_rows = len(self)
+        if not -n_rows <= index < n_rows:
+            msg = f"index {index} is out of bounds for a DataFrame with {n_rows} rows"
+            raise OutOfBoundsError(msg)
         return self._compliant_frame.row(index)
 
     # inherited

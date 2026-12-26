@@ -422,7 +422,7 @@ class Series(Generic[IntoSeriesT]):
         from narwhals._arrow.utils import chunked_array
 
         ca = chunked_array(self.to_arrow())
-        return ca.__arrow_c_stream__(requested_schema=requested_schema)
+        return ca.__arrow_c_stream__(requested_schema=requested_schema)  # type: ignore[arg-type]
 
     def __arrow_c_array__(
         self, requested_schema: object | None = None
@@ -3099,6 +3099,10 @@ class Series(Generic[IntoSeriesT]):
             └───────────────────────┘
         """
         return self._with_compliant(self._compliant_series.sqrt())
+
+    def _is_close_float_promote(self) -> Self:
+        # See `Expr._is_close_float_promote`.
+        return self._with_compliant(self._compliant_series._is_close_float_promote())
 
     def is_close(
         self,

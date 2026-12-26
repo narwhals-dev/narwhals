@@ -151,6 +151,10 @@ class DictDataFrame(
     # The dtypes, see `_declared_schema`. Inferred from the values only for frames made
     # from data, otherwise set by the operation which made the frame.
     _schema: dict[str, DType] | None = None
+    # NOTE: The number of rows of a frame without columns, which a dict of columns can't hold.
+    # shortcut: only `drop` sets it, so row operations on such a frame give no rows; set
+    # it in `_with_rows` too if a test needs them.
+    _height: int = 0
 
     def __init__(
         self,
@@ -289,12 +293,14 @@ class DictDataFrame(
         return self
 
     def _with_version(self, version: Version) -> Self:
-        return self.__class__(
+        result = self.__class__(
             self.native,
             version=version,
             validate_column_names=False,
             validate_lengths=False,
         )
+        result._height = self._height
+        return result
 
     def _with_native(self, df: DictFrame, *, validate_column_names: bool = True) -> Self:
         return self.__class__(
@@ -378,7 +384,9 @@ class DictDataFrame(
         return (len(self), len(self.native))
 
     def __len__(self) -> int:
-        return len(next(iter(self.native.values()), []))
+        if self.native:
+            return len(next(iter(self.native.values())))
+        return self._height
 
     # Selection and projection
     def get_column(self, name: str) -> DictSeries:
@@ -452,9 +460,11 @@ class DictDataFrame(
             raise error
         to_drop = set(columns)
         kept = [name for name in self.native if name not in to_drop]
-        return self._with_columns_of(
+        result = self._with_columns_of(
             {name: self.native[name] for name in kept}, {name: name for name in kept}
         )
+        result._height = len(self)
+        return result
 
     # Row-wise operations
     def _mask_rows(self, mask: Sequence[bool]) -> Self:

@@ -1,10 +1,7 @@
 from __future__ import annotations
 
-import pytest
-from packaging.version import Version as PkgVersion
-
 import narwhals as nw
-from tests.utils import POLARS_VERSION, Constructor, assert_equal_data
+from tests.utils import Constructor, assert_equal_data
 
 data = {"foo": [1, 2, 3], "BAR": [4, 5, 6]}
 
@@ -17,8 +14,6 @@ def test_to_uppercase(constructor: Constructor) -> None:
 
 
 def test_to_uppercase_after_alias(constructor: Constructor) -> None:
-    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.32"):
-        pytest.skip(reason="https://github.com/pola-rs/polars/issues/23765")
     df = nw.from_native(constructor(data))
     result = df.select((nw.col("foo")).alias("alias_for_foo").name.to_uppercase())
     expected = {"ALIAS_FOR_FOO": [1, 2, 3]}

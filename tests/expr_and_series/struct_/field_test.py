@@ -43,6 +43,11 @@ def test_get_field_expr(request: pytest.FixtureRequest, constructor: Constructor
     result = nw.from_native(df).select(nw.col("user").struct.field("id").name.keep())
     expected = {"user": ["0", "1"]}
     assert_equal_data(result, expected)
+    result = nw.from_native(df).select(
+        nw.col("user").struct.field("id").name.suffix("_s")
+    )
+    expected = {"id_s": ["0", "1"]}
+    assert_equal_data(result, expected)
 
 
 def test_get_field_series(

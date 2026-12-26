@@ -71,7 +71,7 @@ class Expr:
         # insert `over` before any elementwise operations.
         # check "how it works" page in docs for why we do this.
         new_nodes = deepcopy(list(self._nodes))
-        kwargs_no_order_by = {
+        kwargs_no_order_by: dict[str, Any] = {
             key: value if key != "order_by" else []
             for (key, value) in node.kwargs.items()
         }
@@ -2616,11 +2616,7 @@ class Expr:
             other_is_not_inf = not other_is_inf
 
         else:
-            other_f = (
-                other._is_close_float_promote()
-                if isinstance(other, Expr)
-                else other + 0.0
-            )
+            other_f = other._is_close_float_promote()
             other_abs, other_is_nan = other_f.abs(), other_f.is_nan()
             other_is_not_inf = other_f.is_finite() | other_is_nan
             other_is_inf = ~other_is_not_inf

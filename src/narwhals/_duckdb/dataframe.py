@@ -580,13 +580,14 @@ class DuckDBLazyFrame(
         # Replace with the Python API once
         # https://github.com/duckdb/duckdb/discussions/16980 is addressed.
 
+        # The simplified `unpivot ... on ... into` syntax drops null values and does
+        # not accept `include nulls`.
         def query(source: str) -> str:
             return f"""
-                unpivot {source}
-                on {unpivot_on}
-                into
-                    name {col(variable_name)}
-                    value {col(value_name)}
+                from {source}
+                unpivot include nulls (
+                    {col(value_name)} for {col(variable_name)} in ({unpivot_on})
+                )
                 """
 
         unpivoted = None
