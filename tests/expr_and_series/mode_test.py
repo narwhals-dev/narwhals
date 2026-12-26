@@ -63,7 +63,7 @@ def test_mode_series_keep_any(constructor_eager: ConstructorEager) -> None:
 
 def test_mode_different_lengths_keep_all(constructor_eager: ConstructorEager) -> None:
     if "polars" in str(constructor_eager) and POLARS_VERSION < PkgVersion("1.10"):
-        pytest.skip()
+        pytest.skip(reason="older Polars does not raise `ShapeError`")
     df = nw.from_native(constructor_eager(data))
     with pytest.raises(ShapeError):
         df.select(nw.col("a", "b").mode(keep="all"))
@@ -148,6 +148,12 @@ def test_mode_group_by_multimodal(
         #   - Dask: https://github.com/narwhals-dev/narwhals/pull/3019#issuecomment-3216649862
         #   - PyArrow: https://github.com/apache/arrow/issues/20359
         request.applymarker(pytest.mark.xfail)
+    if (
+        "polars" in str(constructor)
+        and PkgVersion("1.18") <= POLARS_VERSION < PkgVersion("1.19")
+        and mode_col == "vals_multimodal_str"
+    ):
+        pytest.skip(reason="panics, https://github.com/pola-rs/polars/issues/20448")
 
     result = (
         df.group_by("grp")

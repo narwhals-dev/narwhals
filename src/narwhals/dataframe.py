@@ -832,7 +832,7 @@ class DataFrame(BaseFrame[IntoDataFrameT]):
             msg = f"'pyarrow>=14.0.0' is required for `DataFrame.__arrow_c_stream__` for object of type {qualified_type_name(native_frame)!r}"
             raise ModuleNotFoundError(msg) from None
         pa_table = self.to_arrow()
-        return pa_table.__arrow_c_stream__(requested_schema=requested_schema)  # type: ignore[no-untyped-call]
+        return pa_table.__arrow_c_stream__(requested_schema=requested_schema)  # type: ignore[arg-type]
 
     def lazy(
         self,

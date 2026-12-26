@@ -9,6 +9,7 @@ import numpy as np
 from narwhals._compliant import EagerDataFrame
 from narwhals._pandas_like.series import PANDAS_TO_NUMPY_DTYPE_MISSING, PandasLikeSeries
 from narwhals._pandas_like.utils import (
+    _cast_frame,
     align_and_extract_native,
     broadcast_series_to_index,
     drop_null_keys,
@@ -192,7 +193,7 @@ class PandasLikeDataFrame(
                 for ((key, dtype), backend) in zip(schema.items(), backends, strict=False)
                 if dtype is not None
             }
-            native = native.astype(native_schema)
+            native = _cast_frame(native, native_schema, implementation)
         return cls.from_native(native, context=context)
 
     @classmethod
@@ -231,11 +232,7 @@ class PandasLikeDataFrame(
                 for ((key, dtype), backend) in zip(schema.items(), backends, strict=False)
                 if dtype is not None
             }
-            native = (
-                native.astype(native_schema, copy=False)  # type: ignore[call-arg]
-                if use_copy_flag
-                else native.astype(native_schema)
-            )
+            native = _cast_frame(native, native_schema, impl, use_copy_flag=use_copy_flag)
         return cls.from_native(native, context=context)
 
     @staticmethod
@@ -269,9 +266,8 @@ class PandasLikeDataFrame(
                 get_dtype_backend(native_type, implementation)
                 for native_type in schema.values()
             )
-            native = DataFrame(data, columns=schema.keys()).astype(
-                Schema(schema).to_pandas(it)
-            )
+            native = DataFrame(data, columns=schema.keys())
+            native = _cast_frame(native, Schema(schema).to_pandas(it), implementation)
         else:
             native = DataFrame(data, columns=cls._numpy_column_names(data, schema))
         return cls.from_native(native, context=context)

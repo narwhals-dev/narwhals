@@ -65,7 +65,7 @@ def is_into_dataframe(native_dataframe: Any | IntoDataFrameT) -> TypeIs[IntoData
     """Check whether `native_dataframe` can be converted to a narwhals.stable.v1.DataFrame."""
     from narwhals.stable.v1 import DataFrame
 
-    return isinstance(native_dataframe, DataFrame) or _is_native_dataframe(
+    return isinstance(native_dataframe, DataFrame) or _is_native_dataframe(  # type: ignore[type-var]
         native_dataframe
     )
 

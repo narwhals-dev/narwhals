@@ -142,7 +142,7 @@ def test_scatter_out_of_bounds(
 ) -> None:
     s = series(constructor_eager, "a", [1, 2, 3, 4])
     # Error type is backend-specific (e.g. `IndexError`, Polars' `OutOfBoundsError`).
-    with pytest.raises(Exception, match=r"(?i)out of bounds"):
+    with pytest.raises(Exception, match=r"(?i)out[ -]of[ -]bounds"):
         s.scatter(indices, 0)
 
 
