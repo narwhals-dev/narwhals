@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from contextlib import AbstractContextManager, nullcontext as does_not_raise
+from decimal import Decimal
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
@@ -216,6 +217,55 @@ def test_numeric(
             abs_tol=abs_tol,
             rel_tol=rel_tol,
         )
+
+
+@pytest.mark.parametrize("check_exact", [True, False])
+@pytest.mark.parametrize("dtype", [int, Decimal])
+def test_values_beyond_float_precision(
+    constructor_eager: ConstructorEager, dtype: type[int | Decimal], *, check_exact: bool
+) -> None:
+    data = {"left": [dtype(2**53)], "right": [dtype(2**53 + 1)]}
+    frame = nw.from_native(constructor_eager(data), eager_only=True)
+    left, right = frame["left"], frame["right"]
+
+    assert_series_equal(right, right, check_exact=check_exact)
+    with _assertion_error("exact value mismatch"):
+        assert_series_equal(left, right, check_exact=check_exact, check_names=False)
+
+
+def test_integers_without_common_dtype() -> None:
+    pytest.importorskip("polars")
+    import polars as pl
+
+    if not hasattr(pl, "UInt128"):  # pragma: no cover
+        pytest.skip(reason="Polars too old for UInt128")
+
+    left = nw.from_native(pl.Series([-1], dtype=pl.Int64), series_only=True)
+    right = nw.from_native(pl.Series([2**128 - 1], dtype=pl.UInt128), series_only=True)
+
+    with _assertion_error("exact value mismatch"):
+        assert_series_equal(left, right, check_dtypes=False)
+
+
+def test_large_integer_list_values(constructor_eager: ConstructorEager) -> None:
+    if "cudf" in str(constructor_eager):
+        pytest.skip(reason="NotImplementedError")
+
+    if "pandas" in str(constructor_eager):
+        if PANDAS_VERSION < PkgVersion("2.2"):  # pragma: no cover
+            pytest.skip(reason="Pandas too old for nested dtypes")
+        pytest.importorskip("pyarrow")
+
+    large_int = 2**53 + 1
+    frame = nw.from_native(
+        constructor_eager({"left": [[large_int - 1]], "right": [[large_int]]}),
+        eager_only=True,
+    )
+    left = frame["left"].cast(nw.List(nw.Int64()))
+    right = frame["right"].cast(nw.List(nw.Int64()))
+
+    with _assertion_error("nested value mismatch"):
+        assert_series_equal(left, right, check_names=False)
 
 
 @pytest.mark.parametrize(

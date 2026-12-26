@@ -539,8 +539,9 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         # by index and keep only the last occurrence of each, matching Polars.
         order = pc.sort_indices(indices_native)
         sorted_indices = indices_native.take(order)
+        nulls: Incomplete = pa.nulls
         next_indices = pa.concat_arrays(
-            [*sorted_indices[1:].chunks, pa.nulls(1, sorted_indices.type)]
+            [*sorted_indices[1:].chunks, nulls(1, sorted_indices.type)]
         )
         keep = cast(
             "pa.BooleanArray", pc.not_equal(sorted_indices, next_indices).fill_null(True)
@@ -697,7 +698,7 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
 
         val_counts = pc.value_counts(self.native)
         values = val_counts.field("values")
-        counts = val_counts.field("counts")
+        counts = cast("pa.Int64Array", val_counts.field("counts"))
         if normalize:
             counts = pc.divide(*cast_for_truediv(counts, pc.sum(counts)))
         arrays = values, counts
@@ -718,7 +719,7 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         import numpy as np  # ignore-banned-import
 
         rng = np.random.default_rng(seed=seed)
-        indices = rng.choice(np.arange(n), size=n, replace=with_replacement)
+        indices = rng.choice(len(self), size=n, replace=with_replacement)
         return self._with_native(self.native.take(pa.array(indices, type=pa.uint64())))
 
     def fill_nan(self, value: float | None) -> Self:
