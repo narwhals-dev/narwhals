@@ -47,21 +47,21 @@ class PandasLikeSeriesListNamespace(
         return self.with_native(result_native)
 
     def get(self, index: int) -> PandasLikeSeries:
-        list_accessor = self.native.list
-        if index < 0:
-            from narwhals._arrow.utils import list_get
+        native = self.native
+        list_accessor = native.list  # Raises `TypeError` for non-pyarrow dtypes.
+        if self.implementation.is_cudf():  # pragma: no cover
+            result = list_accessor[index]
+            result.name = native.name
+            return self.with_native(result)
 
-            return self.with_native(
-                self.compliant._apply_pyarrow_compute_func(
-                    self.native, partial(list_get, index=index)
-                )
-            )
-        result = list_accessor[index]
-        implementation, backend_version = self.implementation, self.backend_version
-        if implementation.is_pandas() and backend_version < (3, 0):  # pragma: no cover
-            # `result` is a new object so it's safe to do this inplace.
-            result.index = self.native.index
-        result.name = self.native.name
+        from narwhals._arrow.utils import list_get
+
+        result_arr = list_get(native.array._pa_array, index)
+        # Not `_apply_pyarrow_compute_func`: it doesn't round-trip every value type.
+        dtype = type(native.dtype)(result_arr.type)
+        result = type(native)(
+            result_arr, dtype=dtype, index=native.index, name=native.name
+        )
         return self.with_native(result)
 
     def _raise_if_not_pyarrow_backend(self) -> None:
