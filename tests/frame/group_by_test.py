@@ -860,3 +860,24 @@ def test_group_by_agg_shared_across_threads(constructor_eager: ConstructorEager)
                 future.result()
     finally:
         sys.setswitchinterval(interval)
+
+
+def test_group_by_len_n_unique_keep_pyarrow_dtype() -> None:
+    # https://github.com/narwhals-dev/narwhals/issues/4169
+    pytest.importorskip("pyarrow")
+    pd = pytest.importorskip("pandas", minversion="2.0")
+    native = pd.DataFrame({"a": [1, 1, 2], "b": [1, 2, 2], "c": [1, 2, 2]})
+    native = native.astype({"a": "int64[pyarrow]", "c": "int64[pyarrow]"})
+    result = (
+        nw.from_native(native)
+        .group_by("a")
+        .agg(nw.len(), nw.col("b", "c").n_unique(), c_n=nw.col("c").n_unique())
+        .to_native()
+    )
+    assert result.dtypes.astype(str).to_dict() == {
+        "a": "int64[pyarrow]",
+        "len": "int64[pyarrow]",
+        "b": "int64",
+        "c": "int64[pyarrow]",
+        "c_n": "int64[pyarrow]",
+    }
