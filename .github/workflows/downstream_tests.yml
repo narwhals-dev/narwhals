@@ -36,7 +36,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: "true"
           cache-suffix: altair-${{ matrix.python-version }}
@@ -85,7 +85,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: "true"
           cache-suffix: marimo-${{ matrix.python-version }}
@@ -115,9 +115,12 @@ jobs:
           # Temporary deselect to get CI green: these tests expect `mime_type=None` for `.parquet`,
           # but on ubuntu-26.04 `/etc/mime.types` maps it, and marimo's `guess_mime_type` falls
           # back to stdlib `mimetypes`. Remove once marimo makes the mapping platform-independent.
+          # `does_not_resanitize` patches `_maybe_sanitize_dataframe`, which marimo removed in
+          # https://github.com/marimo-team/marimo/pull/12400. Remove once marimo updates the test.
           PYTEST_ADDOPTS: >-
             --deselect tests/_data/_external_storage/test_huggingface.py::TestHuggingfaceApi::test_list_bucket_entries
             --deselect tests/_data/_external_storage/test_huggingface.py::TestHuggingfaceApi::test_get_bucket_entry_file
+            --deselect tests/_plugins/ui/_impl/charts/test_altair_transformers.py::test_to_marimo_arrow_csv_fallback_does_not_resanitize
         run: |
           cd marimo
           uv run --python ${{ matrix.python-version }} python -c "import narwhals; print(narwhals.__file__)"
@@ -127,7 +130,7 @@ jobs:
   scikit-lego:
     if: github.head_ref != 'bump-version'
     env:
-      UV_SYSTEM_PYTHON: 1
+      UV_PIP_SYSTEM_PYTHON: true
     strategy:
       matrix:
         python-version: ["3.11"]
@@ -142,7 +145,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: "true"
           cache-suffix: sklego-${{ matrix.python-version }}
@@ -182,7 +185,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: "true"
           cache-suffix: shiny-${{ matrix.python-version }}
@@ -203,7 +206,7 @@ jobs:
 
       - name: install-narwhals-dev
         env:
-          UV_SYSTEM_PYTHON: "1"
+          UV_PIP_SYSTEM_PYTHON: true
         run: |
           cd py-shiny
           uv pip uninstall narwhals
@@ -212,9 +215,13 @@ jobs:
           # defined as instance methods, which pytest-playwright 0.10.0's fallback
           # `base_url` is, and py-shiny turns that warning into a setup error.
           uv pip install "pytest<9.2"
+          # Temporary pin to get CI green: opentelemetry 1.46 deprecates `opentelemetry._logs`,
+          # which logfire and py-shiny's own tests import, and py-shiny turns warnings into errors.
+          # `logfire` is listed so that its opentelemetry dependencies are downgraded together.
+          uv pip install logfire "opentelemetry-api<1.46"
       - name: show-deps
         env:
-          UV_SYSTEM_PYTHON: "1"
+          UV_PIP_SYSTEM_PYTHON: true
         run: |
           cd py-shiny
           uv pip freeze
@@ -244,7 +251,7 @@ jobs:
           cd tea-tasting
           git log
       - name: install-uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-suffix: tea-tasting-${{ matrix.python-version }}
@@ -278,7 +285,7 @@ jobs:
   tubular:
     if: github.head_ref != 'bump-version'
     env:
-      UV_SYSTEM_PYTHON: 1
+      UV_PIP_SYSTEM_PYTHON: true
     strategy:
       matrix:
         python-version: ["3.12"]
@@ -293,7 +300,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: "true"
           cache-suffix: tubular-${{ matrix.python-version }}
@@ -319,7 +326,7 @@ jobs:
       - name: Run pytest
         run: |
           cd tubular
-          pytest tests --config-file=pyproject.toml
+          pytest tests --config-file=pyproject.toml --ignore=tests/benchmarks
 
   plotly:
     if: github.head_ref != 'bump-version'
@@ -337,7 +344,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: "true"
           cache-suffix: plotly-${{ matrix.python-version }}
@@ -351,7 +358,7 @@ jobs:
         run: |
           cd plotly.py
           uv venv -p ${{ matrix.python-version }}
-          uv sync --extra dev_optional
+          uv sync --group dev_optional
       - name: install-narwhals-dev
         run: |
           cd plotly.py
@@ -375,7 +382,7 @@ jobs:
   hierarchicalforecast:
     if: github.head_ref != 'bump-version'
     env:
-      UV_SYSTEM_PYTHON: 1
+      UV_PIP_SYSTEM_PYTHON: true
     strategy:
       matrix:
         python-version: ["3.12"]
@@ -390,7 +397,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: "true"
           cache-suffix: hierarchicalforecast-${{ matrix.python-version }}
@@ -435,7 +442,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: "true"
           cache-suffix: formulaic-${{ matrix.python-version }}
@@ -467,6 +474,9 @@ jobs:
 
   pointblank:
     if: github.head_ref != 'bump-version'
+    env:
+      # pointblank's coverage report isn't used here; skip the tracer entirely
+      PYTEST_ADDOPTS: --no-cov
     strategy:
       matrix:
         python-version: ["3.12"]
@@ -480,11 +490,16 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: "true"
           cache-suffix: pointblank-${{ matrix.python-version }}
           cache-dependency-glob: "pyproject.toml"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          # ubuntu-26.04 ships a newer default JDK that drops `Subject.getSubject`, which Spark needs
+          distribution: temurin
+          java-version: "17"
       - name: clone-pointblank
         run: |
           git clone https://github.com/posit-dev/pointblank.git --depth=1
@@ -531,7 +546,7 @@ jobs:
     if: github.head_ref != 'bump-version'
     strategy:
       matrix:
-        python-version: ["3.10", "3.13"] # these are enough to cover all the tests
+        python-version: ["3.11", "3.13"] # these are enough to cover all the tests
         os: ["ubuntu-latest"]
     runs-on: ${{ matrix.os }}
     steps:
@@ -542,7 +557,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: "true"
           cache-suffix: validoopsie-${{ matrix.python-version }}
@@ -560,7 +575,7 @@ jobs:
         run: |
           cd validoopsie
           uv remove narwhals
-          uv add ./..
+          uv pip install ./..
       - name: show-deps
         run: |
           cd validoopsie
@@ -580,7 +595,7 @@ jobs:
   darts:
     if: github.head_ref != 'bump-version'
     env:
-      UV_SYSTEM_PYTHON: 1
+      UV_PIP_SYSTEM_PYTHON: true
     strategy:
       matrix:
         python-version: ["3.12"]
@@ -594,7 +609,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: "true"
           cache-suffix: darts-${{ matrix.python-version }}
@@ -645,7 +660,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: "true"
           cache-suffix: gt-extras-${{ matrix.python-version }}
@@ -676,7 +691,7 @@ jobs:
   fairlearn:
     if: github.head_ref != 'bump-version' && !inputs.skip-fairlearn
     env:
-      UV_SYSTEM_PYTHON: 1
+      UV_PIP_SYSTEM_PYTHON: true
     strategy:
       matrix:
         python-version: ["3.12"]
@@ -691,7 +706,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: "true"
           cache-suffix: fairlearn-${{ matrix.python-version }}
@@ -704,8 +719,7 @@ jobs:
       - name: install-deps
         run: |
           cd fairlearn
-          # TODO(FBruzzesi): Align with fairlearn team to get a minimal requirement to test narwhals features
-          uv pip install -e . lightgbm matplotlib polars pyarrow pytest typing-extensions
+          uv pip install -e . --group tests
       - name: install-narwhals-dev
         run: |
           cd fairlearn
@@ -720,7 +734,7 @@ jobs:
   lightgbm:
     if: github.head_ref != 'bump-version'
     env:
-      UV_SYSTEM_PYTHON: 1
+      UV_PIP_SYSTEM_PYTHON: true
     strategy:
       matrix:
         python-version: ["3.12"]
@@ -735,7 +749,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: "true"
           cache-suffix: lightgbm-${{ matrix.python-version }}
@@ -773,7 +787,7 @@ jobs:
   scikit-learn:
     if: github.head_ref != 'bump-version'
     env:
-      UV_SYSTEM_PYTHON: 1
+      UV_PIP_SYSTEM_PYTHON: true
     strategy:
       matrix:
         python-version: ["3.12"]
@@ -787,7 +801,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: "true"
           cache-suffix: ${{ matrix.python-version }}

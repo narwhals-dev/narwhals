@@ -698,6 +698,9 @@ def test_duckdb_file_backed_keeps_no_view(
     [lambda lf: lf.join_asof(lf, on="a"), lambda lf: lf.unpivot(index="a")],
     ids=["join_asof", "unpivot"],
 )
+@pytest.mark.thread_unsafe(
+    reason="counts views on the process-global duckdb default connection"
+)
 def test_duckdb_default_connection_keeps_no_view(
     method: Callable[[nw.LazyFrame[Any]], nw.LazyFrame[Any]],
 ) -> None:
@@ -851,8 +854,11 @@ def test_join_duplicate_column_names(
 ) -> None:
     exception: type[Exception]
 
-    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.26"):
-        pytest.skip()
+    if "polars" in str(constructor) and (
+        PkgVersion("1.19") <= POLARS_VERSION < PkgVersion("1.23")
+    ):
+        reason = "https://github.com/pola-rs/polars/issues/21048"
+        request.applymarker(pytest.mark.xfail(reason=reason))
     if (
         "cudf" in str(constructor)
         # TODO(unassigned): cudf doesn't raise here for some reason,

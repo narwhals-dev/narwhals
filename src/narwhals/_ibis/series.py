@@ -7,8 +7,7 @@ from narwhals.dependencies import get_ibis
 
 if TYPE_CHECKING:
     from types import ModuleType
-
-    from typing_extensions import Self
+    from typing import Self
 
     from narwhals._utils import Version
     from narwhals.dtypes import DType

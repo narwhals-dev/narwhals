@@ -16,10 +16,10 @@ from narwhals.exceptions import InvalidOperationError
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
-    from typing import Any
+    from typing import Any, Self
 
     import _typeshed
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals.typing import IntoDType, TimeUnit
 

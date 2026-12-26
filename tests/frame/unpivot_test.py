@@ -95,6 +95,18 @@ def test_unpivot_var_value_names(
         assert result.collect_schema().names()[-2:] == [variable_name, value_name]
 
 
+def test_unpivot_keeps_nulls(constructor: Constructor) -> None:
+    data = {"a": [7, 8, 9], "b": [1, None, 5], "c": [None, None, 6]}
+    df = nw.from_native(constructor(data))
+    result = df.unpivot(on=["b", "c"], index=["a"]).sort("variable", "a")
+    expected = {
+        "a": [7, 8, 9, 7, 8, 9],
+        "variable": ["b", "b", "b", "c", "c", "c"],
+        "value": [1, None, 5, None, None, 6],
+    }
+    assert_equal_data(result, expected)
+
+
 def test_unpivot_default_var_value_names(constructor: Constructor) -> None:
     df = nw.from_native(constructor(data))
     result = df.unpivot(on=["b", "c"], index=["a"])

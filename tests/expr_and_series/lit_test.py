@@ -111,7 +111,6 @@ def test_lit_operation_in_with_columns(
     assert_equal_data(result, expected)
 
 
-@pytest.mark.skipif(PANDAS_VERSION < PkgVersion("1.5"), reason="too old for pyarrow")
 def test_date_lit(constructor: Constructor, request: pytest.FixtureRequest) -> None:
     # https://github.com/dask/dask/issues/11637
     if "dask" in str(constructor) or (
@@ -204,11 +203,10 @@ def test_nested_structures(
 
     if (
         "polars" in str(constructor)
-        and isinstance(value, dict)
+        and is_empty_dict
         and POLARS_VERSION < PkgVersion("1.10")
     ):  # pragma: no cover
-        reason = "polars<1.10 does not support dict to struct in lit"
-        pytest.skip(reason=reason)
+        pytest.skip(reason="Polars<1.10 has no empty struct values")
 
     size = 3
     data = {"a": list(range(size))}

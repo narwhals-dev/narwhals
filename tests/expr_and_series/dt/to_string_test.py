@@ -1,12 +1,19 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, date, datetime, time
 from typing import Any
 
 import pytest
 
 import narwhals as nw
-from tests.utils import Constructor, ConstructorEager, assert_equal_data, is_windows
+from tests.utils import (
+    Constructor,
+    ConstructorEager,
+    assert_equal_data,
+    constructor_with_tz,
+    is_windows,
+    uses_pyarrow_backend,
+)
 
 data = {
     "a": [datetime(2021, 3, 1, 12, 34, 56, 49000), datetime(2020, 1, 2, 2, 4, 14, 715000)]
@@ -144,3 +151,117 @@ def test_dt_to_string_iso_local_date_expr(
     df = constructor({"a": [data]})
     result = nw.from_native(df).select(b=nw.col("a").dt.to_string("%Y-%m-%d"))
     assert_equal_data(result, {"b": [expected]})
+
+
+@pytest.mark.skipif(is_windows(), reason="pyarrow breaking on windows")
+def test_dt_to_string_iso_week_sunday(constructor: Constructor) -> None:
+    # Sunday is day 7 of the ISO week
+    sunday = {"a": [datetime(2024, 1, 7)]}
+    result = nw.from_native(constructor(sunday)).select(
+        nw.col("a").dt.to_string("%G-W%V-%u")
+    )
+    assert_equal_data(result, {"a": ["2024-W01-7"]})
+
+
+EPOCH_DATA = {
+    "a": [
+        datetime(2026, 3, 14, 1, 2, 3),
+        datetime(1969, 12, 31, 23, 59, 59, 500000),
+        None,
+    ]
+}
+EPOCH_CASES = [
+    ("%s", ["1773450123", "-1", None]),
+    ("%s|%s", ["1773450123|1773450123", "-1|-1", None]),
+    ("epoch=%s", ["epoch=1773450123", "epoch=-1", None]),
+    ("%Y-%m-%d %s", ["2026-03-14 1773450123", "1969-12-31 -1", None]),
+    ("%%s", ["%s", "%s", None]),
+    ("%%%s", ["%1773450123", "%-1", None]),
+    ("%s%%", ["1773450123%", "-1%", None]),
+]
+
+
+@pytest.mark.parametrize(("fmt", "expected"), EPOCH_CASES)
+@pytest.mark.skipif(is_windows(), reason="pyarrow breaking on windows")
+def test_dt_to_string_epoch_seconds_series(
+    constructor_eager: ConstructorEager, fmt: str, expected: list[str | None]
+) -> None:
+    # https://github.com/narwhals-dev/narwhals/issues/3983
+    df = nw.from_native(constructor_eager(EPOCH_DATA), eager_only=True)
+    assert_equal_data({"a": df["a"].dt.to_string(fmt)}, {"a": expected})
+
+
+@pytest.mark.parametrize(("fmt", "expected"), EPOCH_CASES)
+@pytest.mark.skipif(is_windows(), reason="pyarrow breaking on windows")
+def test_dt_to_string_epoch_seconds_expr(
+    constructor: Constructor,
+    fmt: str,
+    expected: list[str | None],
+    request: pytest.FixtureRequest,
+) -> None:
+    if fmt != "%%s" and any(x in str(constructor) for x in ("duckdb", "ibis")):
+        reason = "DuckDB's `strftime` (also behind Ibis here) doesn't support `%s`"
+        request.applymarker(pytest.mark.xfail(reason=reason))
+    if any(x in str(constructor) for x in ("sqlframe", "pyspark")):
+        reason = (
+            "`strptime_to_pyspark_format` maps `%s` to Spark's zone-offset letter `X`"
+        )
+        request.applymarker(pytest.mark.xfail(reason=reason))
+    df = nw.from_native(constructor(EPOCH_DATA))
+    result = df.select(b=nw.col("a").dt.to_string(fmt))
+    assert_equal_data(result, {"b": expected})
+
+
+def test_dt_to_string_epoch_seconds_tz_aware(
+    constructor: Constructor, request: pytest.FixtureRequest
+) -> None:
+    if "duckdb" in str(constructor):
+        reason = "DuckDB's `strftime` doesn't support `%s`"
+        request.applymarker(pytest.mark.xfail(reason=reason))
+    if any(
+        x in str(constructor) for x in ("pandas", "modin", "dask")
+    ) and not uses_pyarrow_backend(constructor):
+        reason = (
+            "pandas' `strftime` computes `%s` from the local wall clock, not the instant"
+        )
+        request.applymarker(pytest.mark.xfail(reason=reason))
+    data = {"a": [datetime(2026, 3, 14, 1, 2, 3, tzinfo=UTC), None]}
+    df = nw.from_native(
+        constructor_with_tz(constructor, data, time_zone="Asia/Kathmandu")
+    )
+    result = df.select(nw.col("a").dt.to_string("%s"))
+    assert_equal_data(result, {"a": ["1773450123", None]})
+
+
+@pytest.mark.skipif(is_windows(), reason="pyarrow breaking on windows")
+def test_dt_to_string_epoch_seconds_date(constructor: Constructor) -> None:
+    if "pyarrow" not in str(constructor):
+        pytest.skip("`%s` on `Date` only works on PyArrow-backed data (Polars raises)")
+    df = nw.from_native(constructor(EPOCH_DATA))
+    result = df.select(nw.col("a").dt.date().dt.to_string("%s"))
+    assert_equal_data(result, {"a": ["1773446400", "-86400", None]})
+
+
+@pytest.mark.skipif(is_windows(), reason="pyarrow breaking on windows")
+def test_dt_to_string_epoch_seconds_date64() -> None:
+    pytest.importorskip("pyarrow")
+    import pyarrow as pa
+
+    # `date64` stores milliseconds, unlike `date32`'s days.
+    native = pa.table(
+        {"a": pa.array([date(2026, 3, 14), date(1969, 12, 31), None], type=pa.date64())}
+    )
+    result = nw.from_native(native, eager_only=True).select(
+        nw.col("a").dt.to_string("%s")
+    )
+    assert_equal_data(result, {"a": ["1773446400", "-86400", None]})
+
+
+def test_dt_to_string_epoch_seconds_time_raises() -> None:
+    pytest.importorskip("pyarrow")
+    import pyarrow as pa
+
+    native = pa.table({"a": pa.array([time(1, 2, 3)], type=pa.time32("s"))})
+    df = nw.from_native(native, eager_only=True)
+    with pytest.raises(pa.ArrowNotImplementedError):
+        df.select(nw.col("a").dt.to_string("%s"))

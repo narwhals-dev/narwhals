@@ -150,11 +150,9 @@ def test_xor_operator_integers(
     constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:
     if any(
-        x in str(constructor)
-        for x in ("pyarrow_table", "duckdb", "sqlframe", "ibis", "pyspark")
+        x in str(constructor) for x in ("pyarrow_table", "duckdb", "sqlframe", "pyspark")
     ):
-        # PyArrow and PySpark raise, DuckDB and SQLFrame cast to boolean,
-        # Ibis compiles `~(a & b)` on integers to `~a & b`.
+        # PyArrow and PySpark raise, DuckDB and SQLFrame cast to boolean.
         reason = "https://github.com/narwhals-dev/narwhals/issues/4150"
         request.applymarker(pytest.mark.xfail(reason=reason))
     data = {"a": [1, 2, 3], "b": [3, 2, 0]}

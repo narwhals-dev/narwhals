@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 import pyarrow as pa
@@ -36,15 +37,46 @@ if TYPE_CHECKING:
     IntoRhs: TypeAlias = int
 
 
+def strftime(native: ChunkedArrayAny, format: str) -> ChunkedArrayAny:
+    """`pc.strftime`, with `%s` (seconds since the epoch) computed by hand."""
+    # PyArrow differs from other libraries in that %S also prints out
+    # the fractional part of the second...:'(
+    # https://arrow.apache.org/docs/python/generated/pyarrow.compute.strftime.html
+    format = format.replace("%S.%f", "%S").replace("%S%.f", "%S")
+    segments = [""]
+    for chunk in re.split(r"(%[%s])", format):
+        if chunk == "%s":
+            segments.append("")
+        else:
+            segments[-1] += chunk
+    if len(segments) == 1:
+        return cast("ChunkedArrayAny", pc.strftime(native, format))
+    # `pc.strftime` prints `%s` as literal text.
+    dtype = native.type
+    if not pa.types.is_timestamp(dtype):
+        # Dates count from midnight UTC; Time can't be cast and raises, as in Polars.
+        dtype = pa.timestamp("s")
+    epoch_seconds = native.cast(dtype).cast(pa.int64())
+    if dtype.unit != "s":
+        per_second = ArrowSeriesDateTimeNamespace._UNITS_PER_SECOND[dtype.unit]
+        epoch_seconds = floordiv_compat(epoch_seconds, lit(per_second))
+    formatted = [
+        pc.strftime(native, segment) if "%" in segment else segment
+        for segment in segments
+    ]
+    return pc.binary_join_element_wise(*formatted, epoch_seconds.cast(pa.string()))  # type: ignore[arg-type]
+
+
 class ArrowSeriesDateTimeNamespace(
     ArrowSeriesNamespace, DateTimeNamespace["ArrowSeries"]
 ):
-    _TIMESTAMP_DATE_FACTOR: ClassVar[Mapping[TimeUnit, int]] = {
+    _UNITS_PER_SECOND: ClassVar[Mapping[TimeUnit, int]] = {
         "ns": NS_PER_SECOND,
         "us": US_PER_SECOND,
         "ms": MS_PER_SECOND,
         "s": 1,
     }
+
     _TIMESTAMP_DATETIME_OP_FACTOR: ClassVar[
         Mapping[tuple[UnitCurrent, UnitTarget], tuple[BinOpBroadcast, IntoRhs]]
     ] = {
@@ -68,11 +100,7 @@ class ArrowSeriesDateTimeNamespace(
         return cast("Datetime", self.compliant.dtype).time_zone
 
     def to_string(self, format: str) -> ArrowSeries:
-        # PyArrow differs from other libraries in that %S also prints out
-        # the fractional part of the second...:'(
-        # https://arrow.apache.org/docs/python/generated/pyarrow.compute.strftime.html
-        format = format.replace("%S.%f", "%S").replace("%S%.f", "%S")
-        return self.with_native(pc.strftime(self.native, format))
+        return self.with_native(strftime(self.native, format))
 
     def replace_time_zone(self, time_zone: str | None) -> ArrowSeries:
         if time_zone is not None:
@@ -102,7 +130,7 @@ class ArrowSeriesDateTimeNamespace(
             return self.with_native(result)
         if isinstance(ser.dtype, dtypes.Date):
             time_s = pc.multiply(self.native.cast(pa.int32()), lit(SECONDS_PER_DAY))
-            factor = self._TIMESTAMP_DATE_FACTOR[time_unit]
+            factor = self._UNITS_PER_SECOND[time_unit]
             return self.with_native(pc.multiply(time_s, lit(factor)))
         msg = "Input should be either of Date or Datetime type"
         raise TypeError(msg)

@@ -181,7 +181,8 @@ class ArrowNamespace(
     def min_horizontal(self, *exprs: ArrowExpr) -> ArrowExpr:
         def func(df: ArrowDataFrame) -> list[ArrowSeries]:
             series = list(chain.from_iterable(expr(df) for expr in exprs))
-            native = reduce(pc.min_element_wise, self.extract_native(*series))
+            min_element_wise: Incomplete = pc.min_element_wise
+            native = reduce(min_element_wise, self.extract_native(*series))
             return [
                 ArrowSeries(
                     chunked_array(native), name=series[0].name, version=self._version
@@ -198,7 +199,8 @@ class ArrowNamespace(
     def max_horizontal(self, *exprs: ArrowExpr) -> ArrowExpr:
         def func(df: ArrowDataFrame) -> list[ArrowSeries]:
             series = list(chain.from_iterable(expr(df) for expr in exprs))
-            native = reduce(pc.max_element_wise, self.extract_native(*series))
+            max_element_wise: Incomplete = pc.max_element_wise
+            native = reduce(max_element_wise, self.extract_native(*series))
             return [
                 ArrowSeries(
                     chunked_array(native), name=series[0].name, version=self._version
@@ -255,8 +257,9 @@ class ArrowNamespace(
                 # `null_handling="skip"` emits no element for an all-null row.
                 # Blanking the first value keeps the row and yields "" like Polars.
                 and_: Incomplete = pc.and_
+                if_else: Incomplete = pc.if_else
                 all_null = reduce(and_, (pc.is_null(c) for c in (first, *rest)))
-                first = pc.if_else(all_null, "", first)
+                first = if_else(all_null, "", first)
             # NOTE: stubs indicate `separator` must also be a `ChunkedArray`
             # Reality: `str` is fine
             concat_str: Incomplete = pc.binary_join_element_wise
@@ -277,10 +280,11 @@ class ArrowNamespace(
     def coalesce(self, *exprs: ArrowExpr) -> ArrowExpr:
         def func(df: ArrowDataFrame) -> list[ArrowSeries]:
             align = self._series._align_full_broadcast
+            coalesce: Incomplete = pc.coalesce
             init_series, *series = align(*chain.from_iterable(expr(df) for expr in exprs))
             return [
                 ArrowSeries(
-                    pc.coalesce(init_series.native, *(s.native for s in series)),
+                    coalesce(init_series.native, *(s.native for s in series)),
                     name=init_series.name,
                     version=self._version,
                 )
