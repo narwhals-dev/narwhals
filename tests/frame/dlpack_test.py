@@ -52,11 +52,8 @@ def unsupported_dtype_error(df: nw.DataFrame[Any]) -> type[Exception]:
 @pytest.mark.parametrize(
     ("data", "expected"),
     [
-        ({"a": [1, 2, 3]}, np.array([[1], [2], [3]], dtype="int64")),
-        (
-            {"a": [1, 2, 3], "b": [4, 5, 6]},
-            np.array([[1, 4], [2, 5], [3, 6]], dtype="int64"),
-        ),
+        ({"a": [1, 2, 3]}, np.array([[1], [2], [3]])),
+        ({"a": [1, 2, 3], "b": [4, 5, 6]}, np.array([[1, 4], [2, 5], [3, 6]])),
         ({"a": [1, 2, 3], "b": [4.5, 5.0, 6.0]}, np.array([[1, 4.5], [2, 5], [3, 6]])),
         (
             {"a": [True, False, True], "b": [False, False, True]},

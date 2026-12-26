@@ -52,7 +52,7 @@ def unsupported_dtype_error(s: nw.Series[Any]) -> type[Exception]:
 @pytest.mark.parametrize(
     ("values", "expected"),
     [
-        ([1, 2, 3], np.array([1, 2, 3], dtype="int64")),
+        ([1, 2, 3], np.array([1, 2, 3])),
         ([1.5, 2.0, 3.0], np.array([1.5, 2.0, 3.0])),
         ([True, False, True], np.array([True, False, True])),
         ([1, None, 3], np.array([1.0, np.nan, 3.0])),
