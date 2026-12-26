@@ -810,7 +810,23 @@ class PolarsLazyFrame(PolarsBaseFrame[pl.LazyFrame]):
             result = self.native.collect(**kwargs)
         except Exception as e:  # noqa: BLE001
             raise catch_polars_exception(e) from None
+        return self._to_eager(result, backend)
 
+    # Polars 1.34 to 1.36 end the native iterator without raising when the
+    # query fails, so a failed query reads as a shorter result.
+    @requires.backend_version((1, 37))
+    def collect_batches(
+        self, backend: _EagerAllowedImpl | None, chunk_size: int | None
+    ) -> Iterator[CompliantDataFrameAny]:
+        try:
+            for batch in self.native.collect_batches(chunk_size=chunk_size):
+                yield self._to_eager(batch, backend)
+        except Exception as e:  # noqa: BLE001
+            raise catch_polars_exception(e) from None
+
+    def _to_eager(
+        self, result: pl.DataFrame, backend: _EagerAllowedImpl | None
+    ) -> CompliantDataFrameAny:
         if backend is None or backend is Implementation.POLARS:
             return PolarsDataFrame.from_native(result, context=self)
 

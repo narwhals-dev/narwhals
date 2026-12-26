@@ -73,7 +73,11 @@ def test_lazyframe_docstrings() -> None:
     ldf = nw.from_native(pl.LazyFrame())
     performance_warning = {"schema", "columns"}
     deprecated = {"tail", "gather_every"}
-    for method_name, doc in _iter_api_method_docs(ldf, *performance_warning, *deprecated):
+    # Unstable, so not in stable.v2.
+    unstable = {"collect_batches"}
+    for method_name, doc in _iter_api_method_docs(
+        ldf, *performance_warning, *deprecated, *unstable
+    ):
         doc_v2 = getdoc(getattr(ldf_v2, method_name))
         assert doc_v2
         assert remove_docstring_examples(doc_v2) == remove_docstring_examples(doc)

@@ -38,6 +38,7 @@ from narwhals._utils import (
     is_sized_multi_index_selector,
     is_slice_index,
     is_slice_none,
+    iter_slices,
 )
 from narwhals.exceptions import MultiOutputExpressionError
 
@@ -313,6 +314,9 @@ class CompliantLazyFrame(
     def collect(
         self, backend: _EagerAllowedImpl | None, **kwargs: Any
     ) -> CompliantDataFrameAny: ...
+    def collect_batches(
+        self, backend: _EagerAllowedImpl | None, chunk_size: int | None
+    ) -> Iterator[CompliantDataFrameAny]: ...
     def sink_parquet(self, file: str | Path | BytesIO) -> None: ...
 
 
@@ -336,6 +340,12 @@ class EagerDataFrame(
 
     def to_narwhals(self) -> DataFrame[NativeDataFrameT]:
         return self._version.dataframe(self, level="full")
+
+    def collect_batches(
+        self, backend: _EagerAllowedImpl | None, chunk_size: int | None
+    ) -> Iterator[CompliantDataFrameAny]:
+        # The data is already in memory, so this doesn't collect anything.
+        yield from iter_slices(self.collect(backend), chunk_size)
 
     def aggregate(self, *exprs: EagerExprT) -> Self:  # pyright: ignore[reportIncompatibleMethodOverride]
         # NOTE: Ignore intermittent [False Negative] (1)

@@ -250,6 +250,50 @@ class SparkLikeLazyFrame(
                 raise catch_pyspark_connect_exception(e) from None
         return self._collect(backend, **kwargs)
 
+    def collect_batches(
+        self, backend: _EagerAllowedImpl | None, chunk_size: int | None
+    ) -> Iterator[CompliantDataFrameAny]:
+        if not self._implementation.is_sqlframe():  # pragma: no cover
+            if self._backend_version < (4, 2):
+                found = ".".join(str(d) for d in self._backend_version)
+                msg = f"`collect_batches` is only available in 'pyspark>=4.2', found version {found!r}."
+                raise NotImplementedError(msg)
+            # SPARK-63318: the stream declares `string` but sends `large_string`, so the
+            # data comes out invalid without an error.
+            option = "spark.sql.execution.arrow.useLargeVarTypes"
+            # Spark returns the option as it was typed, e.g. "TRUE".
+            value = str(self.native.sparkSession.conf.get(option))
+            if value.strip().lower() == "true":
+                msg = (
+                    f"`collect_batches` is not supported when `{option}` is enabled, "
+                    "see https://issues.apache.org/jira/browse/SPARK-63318."
+                )
+                raise NotImplementedError(msg)
+        return super().collect_batches(backend, chunk_size)
+
+    def _to_arrow_reader(self, chunk_size: int | None) -> pa.RecordBatchReader:
+        native: Any = self.native
+        if not self._implementation.is_sqlframe():  # pragma: no cover
+            import pyarrow as pa  # ignore-banned-import
+
+            try:
+                check_column_names_are_unique(native.columns)
+                return pa.RecordBatchReader.from_stream(native)
+            except AssertionError as e:
+                # SPARK-62550: Spark asserts on the time zone, without a message.
+                msg = (
+                    "PySpark can't stream timestamps with a time zone, "
+                    "see https://issues.apache.org/jira/browse/SPARK-62550."
+                )
+                raise NotImplementedError(msg) from e
+            except Exception as e:
+                if self._implementation.is_pyspark_connect():
+                    raise catch_pyspark_connect_exception(e) from None
+                raise
+        check_column_names_are_unique(native.columns)
+        # SQLFrame only streams when given a batch size, use the same default as DuckDB.
+        return native.toArrow(batch_size=chunk_size or 1_000_000)
+
     def simple_select(self, *column_names: str) -> Self:
         return self._with_native(self.native.select(*column_names))
 
