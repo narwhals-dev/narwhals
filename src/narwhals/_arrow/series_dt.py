@@ -253,4 +253,8 @@ class ArrowSeriesDateTimeNamespace(
             offset = lit(interval.multiple, pa.duration("ns"))
         else:
             offset = lit(interval.to_timedelta())
-        return self.with_native(pc.add(native, offset))
+        result = pc.add(native, offset)
+        if isinstance(dtype, self.version.dtypes.Date):
+            # Adding a duration to a date gives a timestamp, Polars keeps `Date`
+            result = result.cast(native.type)
+        return self.with_native(result)

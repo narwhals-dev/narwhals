@@ -306,3 +306,26 @@ def test_offset_by_3471(constructor: Constructor, request: pytest.FixtureRequest
     new_lit_offset = nw.lit(datetime(2026, 1, 31)).dt.offset_by("-1d")
     result = date_nw.with_columns(date=new_lit_offset)
     assert_equal_data(result, expected)
+
+
+@pytest.mark.parametrize(
+    ("by", "expected_date"),
+    [("1d", date(2024, 3, 1)), ("-1us", date(2024, 2, 28)), ("25h", date(2024, 3, 1))],
+)
+def test_offset_by_keeps_date_dtype(
+    constructor: Constructor, request: pytest.FixtureRequest, by: str, expected_date: date
+) -> None:
+    if any(x in str(constructor) for x in ("dask", "pyspark", "sqlframe")):
+        request.applymarker(pytest.mark.xfail(reason="not supported yet"))
+    if "ibis" in str(constructor) and by != "1d":
+        request.applymarker(pytest.mark.xfail(reason="sub-day offset on date fails"))
+    if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
+        pytest.skip()
+    if any(
+        x in str(constructor) for x in ("pandas", "modin")
+    ) and PANDAS_VERSION < PkgVersion("2.2"):
+        pytest.skip()
+    df = nw.from_native(constructor({"a": [date(2024, 2, 29)]}))
+    result = df.select(nw.col("a").cast(nw.Date).dt.offset_by(by))
+    assert result.collect_schema()["a"] == nw.Date
+    assert_equal_data(result, {"a": [expected_date]})
