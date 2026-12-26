@@ -84,8 +84,6 @@ def test_get_out_of_bounds(
     if "polars" in str(constructor_eager) and POLARS_VERSION < PkgVersion("1"):
         pytest.skip(reason="older Polars returns null out of bounds")
     if any(x in str(constructor_eager) for x in ("pandas", "modin")):
-        if index >= 0:
-            pytest.skip(reason="pandas raises its own error for a non-negative index")
         if PANDAS_VERSION < PkgVersion("2.2"):
             pytest.skip()
         pytest.importorskip("pyarrow")
@@ -118,6 +116,24 @@ def test_get_negative_index_null_list_spanning_values() -> None:
     )
     s = nw.from_native(pa.chunked_array([native]), series_only=True)
     assert_equal_data({"a": s.list.get(-1)}, {"a": [2, None, 5]})
+
+
+@pytest.mark.parametrize("index", [0, -1])
+def test_get_pandas_keeps_value_type(index: int) -> None:
+    pytest.importorskip("pandas")
+    pytest.importorskip("pyarrow")
+    if PANDAS_VERSION < PkgVersion("2.2"):
+        pytest.skip()
+    import pandas as pd
+    import pyarrow as pa
+
+    dtype = pd.ArrowDtype(pa.list_(pa.large_string()))
+    native = pd.Series([["a"], None], dtype=dtype, index=[5, 6], name="a")
+    result = nw.from_native(native, series_only=True).list.get(index).to_native()
+    expected = pd.Series(
+        ["a", None], dtype=pd.ArrowDtype(pa.large_string()), index=[5, 6], name="a"
+    )
+    pd.testing.assert_series_equal(result, expected)
 
 
 def test_get_expr_non_int_index(constructor: Constructor) -> None:
