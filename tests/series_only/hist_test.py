@@ -12,7 +12,7 @@ from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 from narwhals.exceptions import ComputeError
-from tests.utils import POLARS_VERSION, ConstructorEager, assert_equal_data
+from tests.utils import IS_32_BIT, POLARS_VERSION, ConstructorEager, assert_equal_data
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -265,6 +265,7 @@ def test_hist_bin_and_bin_count() -> None:
 @param_include_breakpoint
 def test_hist_no_data(
     constructor_eager: ConstructorEager,
+    request: pytest.FixtureRequest,
     values: list[float | None],
     *,
     include_breakpoint: bool,
@@ -272,6 +273,9 @@ def test_hist_no_data(
     if "cudf" in str(constructor_eager):
         # TODO(unassigned): too many spurious failures, report and revisit
         return
+    if "pyarrow_table" in str(constructor_eager) and IS_32_BIT:
+        reason = "pyarrow `hist` counts are `np.intp` (Int32 here), but Int64 when empty"
+        request.applymarker(pytest.mark.xfail(reason=reason))
     s = nw.from_native(constructor_eager({"values": values})).select(
         nw.col("values").cast(nw.Float64)
     )["values"]
@@ -319,6 +323,7 @@ def test_hist_null_dtype(constructor_eager: ConstructorEager, values: list[None]
 @param_include_breakpoint
 def test_hist_no_bins_schema(
     constructor_eager: ConstructorEager,
+    request: pytest.FixtureRequest,
     kwargs: dict[str, Any],
     *,
     include_breakpoint: bool,
@@ -326,6 +331,9 @@ def test_hist_no_bins_schema(
     if "cudf" in str(constructor_eager):
         # TODO(unassigned): too many spurious failures, report and revisit
         return
+    if "pyarrow_table" in str(constructor_eager) and IS_32_BIT:
+        reason = "pyarrow `hist` counts are `np.intp` (Int32 here), but Int64 when empty"
+        request.applymarker(pytest.mark.xfail(reason=reason))
     s = nw.from_native(constructor_eager({"values": [1.0, 6.0]}))["values"]
     result = s.hist(include_breakpoint=include_breakpoint, **kwargs)
     expected = s.hist(bin_count=2, include_breakpoint=include_breakpoint)
