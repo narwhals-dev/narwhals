@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from contextlib import nullcontext
 from typing import Any
 
@@ -7,7 +8,13 @@ import pytest
 from packaging.version import Version as PkgVersion
 
 import narwhals as nw
-from tests.utils import PANDAS_VERSION, POLARS_VERSION, Constructor, ConstructorEager, assert_equal_data
+from tests.utils import (
+    PANDAS_VERSION,
+    POLARS_VERSION,
+    Constructor,
+    ConstructorEager,
+    assert_equal_data,
+)
 
 replace_data = [
     ({"a": ["123abc", "abc456"]}, r"abc\b", "ABC", 1, False, {"a": ["123ABC", "abc456"]}),
@@ -314,6 +321,15 @@ def test_str_replace_null_value_series(
     assert_equal_data({"a": result_series}, {"a": ["aXc", "def"]})
 
 
+def lazy_polars_raises_on_null(constructor: Constructor) -> bool:
+    # Only the streaming engine, the default from Polars 2, rejects a null `value`.
+    return (
+        "polars_lazy" in str(constructor)
+        and POLARS_VERSION >= PkgVersion("2.0")
+        and os.environ.get("NARWHALS_POLARS_ENGINE") != "in-memory"
+    )
+
+
 @pytest.mark.parametrize("n", [1, -1])
 @pytest.mark.parametrize("literal", [True, False])
 def test_str_replace_null_value_expr(
@@ -335,11 +351,7 @@ def test_str_replace_null_value_expr(
         )
     if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.37"):
         request.applymarker(pytest.mark.xfail(reason="old polars propagates null"))
-    if (
-        n == -1
-        and "polars_lazy" in str(constructor)
-        and POLARS_VERSION >= PkgVersion("2.0")
-    ):
+    if n == -1 and lazy_polars_raises_on_null(constructor):
         request.applymarker(
             pytest.mark.xfail(reason="lazy polars raises on a null replacement")
         )
@@ -362,7 +374,7 @@ def test_str_replace_all_null_value_expr(
         )
     if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.37"):
         request.applymarker(pytest.mark.xfail(reason="old polars propagates null"))
-    if "polars_lazy" in str(constructor) and POLARS_VERSION >= PkgVersion("2.0"):
+    if lazy_polars_raises_on_null(constructor):
         request.applymarker(
             pytest.mark.xfail(reason="lazy polars raises on a null replacement")
         )
@@ -385,7 +397,7 @@ def test_str_replace_all_null_value_chained(
         )
     if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.37"):
         request.applymarker(pytest.mark.xfail(reason="old polars propagates null"))
-    if "polars_lazy" in str(constructor) and POLARS_VERSION >= PkgVersion("2.0"):
+    if lazy_polars_raises_on_null(constructor):
         request.applymarker(
             pytest.mark.xfail(reason="lazy polars raises on a null replacement")
         )
