@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import random
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import hypothesis.strategies as st
 import pytest
@@ -16,6 +16,9 @@ from tests.utils import (
     ConstructorEager,
     assert_equal_data,
 )
+
+if TYPE_CHECKING:
+    from narwhals.typing import IntoDType
 
 pytest.importorskip("pandas")
 import pandas as pd
@@ -106,6 +109,18 @@ def test_rolling_var_series_with_nulls(constructor_eager: ConstructorEager) -> N
     result = df["a"].rolling_var(3, min_samples=1, center=True)
     # Windows with a single valid value have no variance for `ddof=1`.
     assert_equal_data({"a": result}, {"a": [None, 0.5, None, 2.0, None]})
+
+
+@pytest.mark.parametrize("ddof", [2, 3])
+def test_rolling_var_series_count_not_above_ddof(
+    constructor_eager: ConstructorEager, ddof: int
+) -> None:
+    if "polars" in str(constructor_eager) and POLARS_VERSION < PkgVersion("1"):
+        pytest.skip(reason="`rolling_var` requires Polars 1.0")
+    df = nw.from_native(constructor_eager({"a": [1.0, 3.0]}), eager_only=True)
+    result = df["a"].rolling_var(2, min_samples=2, ddof=ddof)
+    assert_equal_data({"a": result}, {"a": [None, None]})
+    assert result.is_null().all()
 
 
 @given(center=st.booleans(), values=st.lists(st.floats(-10, 10), min_size=5, max_size=10))
@@ -308,3 +323,48 @@ def test_rolling_var_expr_lazy_grouped(
     )
     expected = {"a": expected_a}
     assert_equal_data(result, expected)
+
+
+@pytest.mark.parametrize(
+    ("values", "dtype"),
+    [
+        ([1e8, 1e8 + 1, 1e8 + 2, 1e8 + 3, 1e8 + 4], nw.Float64),
+        ([3_000_000_000 + i for i in range(5)], nw.Int64),
+        ([1.0, 2.0, 3.0, 4.0, 1e12], nw.Float64),
+        ([1.0, 2.0, 3.0, 4.0] + [1e4] * 5, nw.Float32),
+        ([1.0, 2.0, 3.0, 4.0] + [1e8] * 5, nw.Float64),
+    ],
+    ids=["large-floats", "large-ints", "later-outlier", "later-jump-f32", "later-jump"],
+)
+def test_rolling_var_large_values(
+    constructor_eager: ConstructorEager, values: list[float], dtype: IntoDType
+) -> None:
+    if "polars" in str(constructor_eager) and POLARS_VERSION < PkgVersion("1"):
+        pytest.skip()
+    df = nw.from_native(constructor_eager({"a": values}), eager_only=True)
+    result = df.select(nw.col("a").cast(dtype).rolling_var(window_size=3)).head(4)
+    assert_equal_data(result, {"a": [None, None, 1.0, 1.0]})
+
+
+def test_rolling_var_pyarrow_only_own_window() -> None:
+    pa = pytest.importorskip("pyarrow")
+
+    def rolling_var(values: Any) -> Any:
+        df = nw.from_native(pa.table({"a": values}), eager_only=True)
+        return df.select(nw.col("a").rolling_var(window_size=3))["a"].to_list()
+
+    assert rolling_var([float("nan"), 1.0, 2.0, 3.0])[3] == 1.0
+    assert rolling_var([0.1, 0.1, 0.1, 0.7, 0.7, 0.7])[5] == 0.0
+    assert rolling_var([1e12, 1e12 + 1, 1e12 + 1])[2] == pytest.approx(1 / 3, rel=1e-12)
+    # Integers beyond 2**53 are fine as long as their differences are not.
+    assert rolling_var([2**53 + 2, 2**53 + 3, 2**53 + 4])[2] == 1.0
+    assert rolling_var([1, 2, 3, -(2**53)])[2] == 1.0
+    assert rolling_var(pa.array([-128, 127, 127], pa.int8()))[2] == 21675.0
+    assert rolling_var(pa.array([None, None, None], pa.int64())) == [None] * 3
+    # Too spread out for float64 to be exact: raise rather than return a wrong value.
+    for values in (
+        pa.array([-9 * 10**18, 9 * 10**18, 9 * 10**18]),
+        pa.array([2**63, 2**63 + 1, 2**63], pa.uint64()),
+    ):
+        with pytest.raises(pa.ArrowInvalid):
+            rolling_var(values)
