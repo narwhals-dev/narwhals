@@ -6,6 +6,7 @@ from packaging.version import Version as PkgVersion
 import narwhals as nw
 from tests.utils import (
     DUCKDB_VERSION,
+    PANDAS_VERSION,
     POLARS_VERSION,
     PYARROW_VERSION,
     Constructor,
@@ -67,6 +68,9 @@ def test_lazy_cum_sum_grouped(
     reverse: bool,
     expected_a: list[int],
 ) -> None:
+    if "pandas_pyarrow" in str(constructor) and PANDAS_VERSION < PkgVersion("2.1"):
+        reason = "pandas<2.1 has no cumulative kernels for PyArrow dtypes"
+        request.applymarker(pytest.mark.xfail(reason=reason))
     skip_or_xfail_window(constructor, request, grouped=True, reverse=reverse)
 
     df = nw.from_native(
@@ -102,6 +106,9 @@ def test_lazy_cum_sum_ordered_by_nulls(
     reverse: bool,
     expected_a: list[int],
 ) -> None:
+    if "pandas_pyarrow" in str(constructor) and PANDAS_VERSION < PkgVersion("2.1"):
+        reason = "pandas<2.1 has no cumulative kernels for PyArrow dtypes"
+        request.applymarker(pytest.mark.xfail(reason=reason))
     skip_or_xfail_window(constructor, request, grouped=True, reverse=reverse)
     if "pandas_nullable" in str(constructor) and not reverse:
         # https://github.com/pandas-dev/pandas/issues/62473

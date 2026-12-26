@@ -9,7 +9,6 @@ from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 from tests.utils import (
-    PANDAS_VERSION,
     POLARS_VERSION,
     Constructor,
     assert_equal_data,
@@ -24,11 +23,8 @@ if TYPE_CHECKING:
 def test_convert_time_zone(
     constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:
-    if (
-        ("pyarrow" in str(constructor) and is_windows())
-        or ("pyarrow_table" in str(constructor) and is_windows())
-        or ("pandas_pyarrow" in str(constructor) and PANDAS_VERSION < PkgVersion("2.1"))
-        or ("modin_pyarrow" in str(constructor) and PANDAS_VERSION < PkgVersion("2.1"))
+    if ("pyarrow" in str(constructor) and is_windows()) or (
+        "pyarrow_table" in str(constructor) and is_windows()
     ):
         pytest.skip()
     if any(x in str(constructor) for x in ("cudf", "duckdb", "pyspark", "ibis")):
@@ -48,17 +44,8 @@ def test_convert_time_zone(
 def test_convert_time_zone_series(
     constructor_eager: ConstructorEager, request: pytest.FixtureRequest
 ) -> None:
-    if (
-        ("pyarrow" in str(constructor_eager) and is_windows())
-        or ("pyarrow_table" in str(constructor_eager) and is_windows())
-        or (
-            "pandas_pyarrow" in str(constructor_eager)
-            and PANDAS_VERSION < PkgVersion("2.1")
-        )
-        or (
-            "modin_pyarrow" in str(constructor_eager)
-            and PANDAS_VERSION < PkgVersion("2.1")
-        )
+    if ("pyarrow" in str(constructor_eager) and is_windows()) or (
+        "pyarrow_table" in str(constructor_eager) and is_windows()
     ):
         pytest.skip()
     if any(x in str(constructor_eager) for x in ("cudf",)):
@@ -78,11 +65,8 @@ def test_convert_time_zone_series(
 def test_convert_time_zone_from_none(
     constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:
-    if (
-        ("pyarrow" in str(constructor) and is_windows())
-        or ("pyarrow_table" in str(constructor) and is_windows())
-        or ("pandas_pyarrow" in str(constructor) and PANDAS_VERSION < PkgVersion("2.1"))
-        or ("modin_pyarrow" in str(constructor) and PANDAS_VERSION < PkgVersion("2.1"))
+    if ("pyarrow" in str(constructor) and is_windows()) or (
+        "pyarrow_table" in str(constructor) and is_windows()
     ):
         pytest.skip()
     if any(x in str(constructor) for x in ("cudf", "duckdb", "pyspark", "ibis")):

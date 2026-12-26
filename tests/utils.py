@@ -358,8 +358,6 @@ def constructor_with_tz(
         return constructor(utc_data)
     if any(x in str(constructor) for x in ("pyspark", "sqlframe", "ibis")):
         pytest.skip(reason="the shared session is in UTC")
-    if PANDAS_VERSION < PkgVersion("2.1") and uses_pyarrow_backend(constructor):
-        pytest.skip(reason="converting Arrow-backed time zones requires pandas>=2.1")
     if "duckdb" in str(constructor):
         return cast("NativeFrameT", duckdb_relation(utc_data, time_zone=time_zone))
     native: NativeLazyFrame | IntoDataFrame = constructor(utc_data)

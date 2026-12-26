@@ -167,6 +167,15 @@ def test_floordiv_large_integers(
     assert_equal_data(result, expected)
 
 
+def test_floordiv_mixed_pandas_backends() -> None:
+    pd = pytest.importorskip("pandas")
+    pytest.importorskip("pyarrow")
+    b = pd.Series([2, 2, 0], dtype="int64[pyarrow]")
+    df = nw.from_native(pd.DataFrame({"a": [-7, 7, 8], "b": b}))
+    result = df.select(x=nw.col("a") // nw.col("b"), y=nw.col("b") // nw.col("a"))
+    assert_equal_data(result, {"x": [-4, 3, None], "y": [-1, 0, 0]})
+
+
 @pytest.mark.parametrize("dtype", [nw.UInt32, nw.UInt64])
 def test_floordiv_unsigned_dtype(
     dtype: type[nw.UInt32 | nw.UInt64],
@@ -175,7 +184,7 @@ def test_floordiv_unsigned_dtype(
 ) -> None:
     if any(x in str(constructor) for x in ["sqlframe", "pyspark"]):
         pytest.skip(reason="Spark has no unsigned integers")
-    if any(x in str(constructor) for x in ["pandas_pyarrow", "modin_pyarrow", "ibis"]):
+    if "ibis" in str(constructor):
         request.applymarker(pytest.mark.xfail(reason="returns Int64"))
     df = nw.from_native(constructor({"a": [7, 9], "b": [2, 4]}))
     df = df.select(nw.all().cast(dtype))
