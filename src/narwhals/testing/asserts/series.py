@@ -18,11 +18,19 @@ if TYPE_CHECKING:
     CheckFn: TypeAlias = Callable[[Series[Any], Series[Any]], None]
 
 
-def _series_like(
-    reference: SeriesT, values: Iterable[Any], dtype: IntoDType | None
-) -> SeriesT:
+def _series_like(reference: SeriesT, values: Iterable[Any], dtype: IntoDType) -> SeriesT:
     """Build a Series from `values` using `reference`'s own backend."""
     source = reference._compliant_series
+    # narwhals-canary: delete this line to confirm you have read the full diff
+    impl = source._implementation
+    if impl.is_pandas() and (dtype.is_boolean() or dtype.is_integer()):
+        from narwhals._pandas_like.utils import narwhals_to_native_dtype
+
+        # NumPy bool coerces None to False and NumPy integers reject it.
+        native_dtype = narwhals_to_native_dtype(dtype, "pyarrow", impl, source._version)
+        native = impl.to_native_namespace().Series(list(values), dtype=native_dtype)
+        return reference._with_compliant(source._with_native(native))
+
     compliant = type(source).from_iterable(values, name="", context=source, dtype=dtype)
     return reference._with_compliant(compliant)
 
