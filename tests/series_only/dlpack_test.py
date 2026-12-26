@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from packaging.version import Version as PkgVersion
@@ -9,41 +9,48 @@ pytest.importorskip("numpy")
 import numpy as np
 
 import narwhals as nw
-from tests.utils import NUMPY_VERSION, ConstructorEager
+from tests.utils import NUMPY_VERSION, PANDAS_VERSION, ConstructorEager
 
-pytestmark = pytest.mark.skipif(
-    NUMPY_VERSION < PkgVersion("1.23"), reason="`np.from_dlpack` needs numpy>=1.23"
-)
-# numpy<1.24 raises `TypeError` instead of `BufferError` for dtypes DLPack can't hold.
-UNSUPPORTED_DTYPE_ERROR = (
+if TYPE_CHECKING:
+    from typing_extensions import CapsuleType
+
+    from narwhals._translate import DLPackExportable
+    from narwhals.typing import _NDArray
+
+# numpy<1.24 raises `TypeError` for dtypes DLPack can't represent.
+NUMPY_UNSUPPORTED_DTYPE_ERROR = (
     BufferError if NUMPY_VERSION >= PkgVersion("1.24") else TypeError
 )
 
 
-class LegacyConsumerView:
-    """Expose only the unversioned DLPack signature, like pre-1.0 consumers do."""
+class UnversionedConsumerView:
+    """Call `__dlpack__` the way consumers older than DLPack 1.0 do."""
 
-    def __init__(self, obj: Any) -> None:
-        self._obj = obj
+    def __init__(self, producer: DLPackExportable) -> None:
+        self._producer = producer
 
-    def __dlpack__(self, *, stream: Any = None) -> Any:
-        return self._obj.__dlpack__(stream=stream)
+    def __dlpack__(self, *, stream: Any = None) -> CapsuleType:
+        return self._producer.__dlpack__(stream=stream)
 
     def __dlpack_device__(self) -> tuple[int, int]:
-        return self._obj.__dlpack_device__()  # type: ignore[no-any-return]
+        return self._producer.__dlpack_device__()
 
 
-def from_dlpack(obj: Any) -> Any:
-    """Consume `obj` on the device it lives on, and return the result on the host."""
-    if obj.__dlpack_device__()[0] != 1:  # pragma: no cover
+def from_dlpack(producer: DLPackExportable | UnversionedConsumerView) -> _NDArray[Any]:
+    """Import on the producer's device, then move the result to the host."""
+    if producer.__dlpack_device__()[0] != 1:  # pragma: no cover
         import cupy as cp
 
-        return cp.from_dlpack(obj).get()
-    return np.from_dlpack(obj)
+        return cp.from_dlpack(producer).get()  # type: ignore[no-any-return]
+    return np.from_dlpack(producer)  # type: ignore[no-any-return]
+
+
+def unsupported_dtype_error(s: nw.Series[Any]) -> type[Exception]:
+    return BufferError if s.implementation.is_cudf() else NUMPY_UNSUPPORTED_DTYPE_ERROR
 
 
 @pytest.mark.parametrize(
-    ("data", "expected"),
+    ("values", "expected"),
     [
         ([1, 2, 3], np.array([1, 2, 3], dtype="int64")),
         ([1.5, 2.0, 3.0], np.array([1.5, 2.0, 3.0])),
@@ -54,39 +61,63 @@ def from_dlpack(obj: Any) -> Any:
 def test_dlpack(
     request: pytest.FixtureRequest,
     constructor_eager: ConstructorEager,
-    data: list[Any],
-    expected: np.ndarray[Any, Any],
+    values: list[Any],
+    expected: _NDArray[Any],
 ) -> None:
     if expected.dtype == bool and NUMPY_VERSION < PkgVersion("1.25"):  # pragma: no cover
         # numpy<1.25 can't export booleans via DLPack.
-        request.applymarker(pytest.mark.xfail(raises=UNSUPPORTED_DTYPE_ERROR))
-    s = nw.from_native(constructor_eager({"a": data}), eager_only=True)["a"]
+        request.applymarker(pytest.mark.xfail(raises=NUMPY_UNSUPPORTED_DTYPE_ERROR))
+    s = nw.from_native(constructor_eager({"a": values}), eager_only=True)["a"]
     assert s.__dlpack_device__()[0] == (2 if s.implementation.is_cudf() else 1)
     result = from_dlpack(s)
     assert result.dtype == expected.dtype
     np.testing.assert_array_equal(result, expected)
 
 
-def test_dlpack_float32_with_nulls(constructor_eager: ConstructorEager) -> None:
-    data = {"a": [1.5, None]}
-    s = nw.from_native(constructor_eager(data), eager_only=True)["a"].cast(nw.Float32)
-    result = from_dlpack(s)
+def test_dlpack_float32_with_nulls(
+    request: pytest.FixtureRequest, constructor_eager: ConstructorEager
+) -> None:
+    if "pandas_pyarrow_constructor" in str(
+        constructor_eager
+    ) and PANDAS_VERSION < PkgVersion("2.2"):  # pragma: no cover
+        # `Series.to_numpy` returns `object` for pyarrow-backed floats with nulls.
+        request.applymarker(pytest.mark.xfail(raises=NUMPY_UNSUPPORTED_DTYPE_ERROR))
+    df = nw.from_native(constructor_eager({"a": [1.5, None]}), eager_only=True)
+    result = from_dlpack(df["a"].cast(nw.Float32))
     assert result.dtype == np.float32
     np.testing.assert_array_equal(result, np.array([1.5, np.nan], dtype=np.float32))
 
 
-def test_dlpack_legacy_consumer(constructor_eager: ConstructorEager) -> None:
+def test_dlpack_unversioned_consumer(constructor_eager: ConstructorEager) -> None:
     s = nw.from_native(constructor_eager({"a": [1, 2, 3]}), eager_only=True)["a"]
-    result = from_dlpack(LegacyConsumerView(s))
+    result = from_dlpack(UnversionedConsumerView(s))
     np.testing.assert_array_equal(result, np.array([1, 2, 3]))
+    # Unversioned consumers can't tell that shared memory is read-only.
+    assert not np.shares_memory(result, s.to_numpy())
 
 
-def test_dlpack_unsupported_dtype(constructor_eager: ConstructorEager) -> None:
-    s = nw.from_native(constructor_eager({"a": ["x", "y"]}), eager_only=True)["a"]
-    # cuDF's `to_cupy` rejects these before DLPack is involved.
-    cudf_error = (TypeError, ValueError)
-    expected = cudf_error if s.implementation.is_cudf() else UNSUPPORTED_DTYPE_ERROR
-    with pytest.raises(expected):
+@pytest.mark.skipif(
+    NUMPY_VERSION < PkgVersion("2.1"), reason="`copy` requires versioned DLPack"
+)
+def test_dlpack_is_writable_only_if_copied(constructor_eager: ConstructorEager) -> None:
+    s = nw.from_native(constructor_eager({"a": [1, 2]}), eager_only=True)["a"]
+    if s.implementation.is_cudf():  # pragma: no cover
+        pytest.skip(reason="CuPy can't mark arrays as read-only")
+    assert not np.from_dlpack(s).flags.writeable
+    assert not np.from_dlpack(s, copy=False).flags.writeable
+    result = np.from_dlpack(s, copy=True)
+    result[0] = 99
+    assert s.to_list() == [1, 2]
+    with pytest.raises(BufferError):
+        s.__dlpack__(copy=False)
+
+
+@pytest.mark.parametrize("values", [["1", "2"], ["1", None], [True, None, False]])
+def test_dlpack_unsupported_dtype(
+    constructor_eager: ConstructorEager, values: list[str | None] | list[bool | None]
+) -> None:
+    s = nw.from_native(constructor_eager({"a": values}), eager_only=True)["a"]
+    with pytest.raises(unsupported_dtype_error(s)):
         from_dlpack(s)
 
 
@@ -109,5 +140,5 @@ def test_dlpack_defers_to_native(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert s.__dlpack_device__() == (2, 0)
     assert s.__dlpack__(max_version=(1, 0), copy=False) is capsule
-    # Unset keywords are not forwarded, so older producers don't reject them.
+    # Unset options are not forwarded, so older producers don't reject them.
     assert received == {"max_version": (1, 0), "copy": False}

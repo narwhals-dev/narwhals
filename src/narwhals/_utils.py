@@ -41,9 +41,10 @@ from narwhals._exceptions import issue_deprecation_warning
 from narwhals._typing_compat import assert_never, deprecated
 from narwhals.dependencies import (
     get_cupy,
-    get_numpy,
     get_pandas,
     get_polars,
+    is_cudf_dataframe,
+    is_cudf_series,
     is_narwhals_series,
     is_narwhals_series_bool,
     is_narwhals_series_int,
@@ -1837,7 +1838,9 @@ def supports_arrow_c_stream(obj: Any) -> TypeIs[ArrowStreamExportable]:
 
 
 def supports_dlpack(obj: Any) -> TypeIs[DLPackExportable]:
-    return _hasattr_static(obj, "__dlpack__")
+    return _hasattr_static(obj, "__dlpack__") and _hasattr_static(
+        obj, "__dlpack_device__"
+    )
 
 
 class _DLPackSource(_StoresNative[Any], _StoresImplementation, Protocol):
@@ -1852,56 +1855,48 @@ def to_dlpack(
     dl_device: tuple[int, int] | None,
     copy: bool | None,
 ) -> CapsuleType:
-    """Export via DLPack: natively, via `to_cupy` for cuDF, else via `to_numpy`."""
-    native = compliant.native
-    # NOTE: Producers on an older DLPack version (e.g. numpy<2.1) reject keywords
-    # added later, so only forward what the consumer passed.
-    kwds = {
-        "stream": stream,
-        "max_version": max_version,
-        "dl_device": dl_device,
-        "copy": copy,
-    }
-    kwargs = cast("DLPackKwargs", {k: v for k, v in kwds.items() if v is not None})
-    if supports_dlpack(native):
-        return native.__dlpack__(**kwargs)
-    if compliant._implementation is Implementation.CUDF:  # pragma: no cover
-        # NOTE: cuDF has no `__dlpack__`, and its `to_dlpack` exports booleans as uint8
-        # and single-column frames as 1D, and ignores `dl_device`. `to_cupy` keeps dtype
-        # and shape (zero-copy for numeric columns without nulls), and CuPy implements
-        # the full protocol (`stream`, `dl_device`, `copy`).
-        try:
-            arr = native.to_cupy()
-        except ValueError:
-            # NOTE: cuDF<25.10 raises on any null, while later versions cast non-float
-            # columns to float64 (floats keep their dtype) and fill nulls with NaN
-            # themselves: do the same on the GPU.
-            if compliant._implementation._backend_version() >= (25, 10):
-                raise
-            np = get_numpy()
-            dtypes = native.dtypes if native.ndim == 2 else [native.dtype]
-            dtype = np.result_type(*(d if d.kind == "f" else np.float64 for d in dtypes))
-            arr = native.astype(dtype).to_cupy(na_value=float("nan"))
-        return arr.__dlpack__(**kwargs)
+    # Producers on an older DLPack version (e.g. numpy<2.1) reject newer keywords,
+    # so only forward what the consumer set.
+    requested: DLPackKwargs = {}
+    if stream is not None:
+        requested["stream"] = stream
+    if max_version is not None:
+        requested["max_version"] = max_version
+    if dl_device is not None:
+        requested["dl_device"] = dl_device
+    if copy is not None:
+        requested["copy"] = copy
 
-    arr = compliant.to_numpy(None, copy=None)
-    # NOTE: Unversioned DLPack (`max_version` < 1.0) can't flag a buffer as read-only,
-    # so NumPy refuses to export read-only arrays (zero-copy Arrow memory, pandas
-    # copy-on-write) to such consumers. They may write to it, so hand them a copy.
-    legacy = max_version is None or max_version[0] < 1
-    if legacy and not arr.flags.writeable and copy is not False:
-        arr = arr.copy()
-    return arr.__dlpack__(**kwargs)
+    native = compliant.native
+    if supports_dlpack(native):
+        return native.__dlpack__(**requested)
+    if is_cudf_dataframe(native) or is_cudf_series(native):  # pragma: no cover
+        from narwhals._pandas_like.utils import cudf_to_cupy
+
+        return cudf_to_cupy(native).__dlpack__(**requested)
+
+    array = compliant.to_numpy(None, copy=None)
+    is_unversioned = max_version is None or max_version[0] < 1
+    if is_unversioned and copy is None:
+        # Unversioned capsules can't be flagged as read-only.
+        array = array.copy(order="K")
+    elif not copy:
+        # The array may share memory with the user's data. Take a view, as the flag
+        # must not change on an array the user owns.
+        array = array.view()
+        array.flags.writeable = False
+    return array.__dlpack__(**requested)
 
 
 def dlpack_device(compliant: _DLPackSource) -> tuple[int, int]:
     native = compliant.native
     if supports_dlpack(native):
         return native.__dlpack_device__()
-    if compliant._implementation is Implementation.CUDF:  # pragma: no cover
-        # NOTE: cuDF allocates on the current CUDA device. Asking `to_cupy` instead
-        # would gather a copy of every column of a DataFrame just to report this.
-        return (2, get_cupy().cuda.runtime.getDevice())
+    if compliant._implementation.is_cudf():  # pragma: no cover
+        # cuDF and CuPy share an allocator, so any array reports the right device
+        # without `to_cupy` copying the data.
+        array: DLPackExportable = get_cupy().empty(1)
+        return array.__dlpack_device__()
     return (1, 0)
 
 

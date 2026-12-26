@@ -820,37 +820,35 @@ class DataFrame(BaseFrame[IntoDataFrameT]):
     ) -> CapsuleType:
         """Export a DataFrame as a 2D tensor via the DLPack protocol.
 
-        This lets the consumer pick the array library, e.g. with `numpy.from_dlpack`,
-        `torch.from_dlpack`, `cupy.from_dlpack`, or any Array API `xp.from_dlpack`.
-        The tensor has shape `(n_rows, n_columns)`.
+        Consumers call this for you, e.g. `numpy.from_dlpack(df)`,
+        `torch.from_dlpack(df)` or `cupy.from_dlpack(df)`.
 
-        Narwhals doesn't implement anything itself here:
+        The export uses the native object's `__dlpack__` if it has one, CuPy for cuDF
+        (the data stays on the GPU), and `to_numpy` otherwise. The tensor has shape
+        `(n_rows, n_columns)` and a single dtype, so columns are cast to a common one.
+        Nulls in numeric data become `NaN`.
 
-        - if the underlying dataframe implements the protocol, it'll return that
-        - for cuDF, it'll call `to_cupy` and defer to CuPy's implementation, so the
-          data stays on the GPU
-        - else, it'll call `to_numpy` and then defer to NumPy's implementation, copying
-          read-only arrays for consumers on unversioned DLPack (`max_version` < 1.0),
-          which can't flag a buffer as read-only
+        The tensor may share memory with the DataFrame, so it's read-only unless the
+        consumer requests `copy=True`. CuPy can't mark a tensor as read-only: for cuDF,
+        request a copy before writing to it.
 
-        Columns are cast to a common dtype by `to_numpy` (e.g. integers and floats
-        become floats). DLPack can only represent fixed-width numeric and boolean data,
-        so a frame with any other column (e.g. strings, datetimes) raises. In the NumPy
-        fallback, nulls follow the `to_numpy` rules (e.g. integers with nulls become
-        floats with `NaN`), and `copy=False` only applies to the exported NumPy array,
-        not to the conversion that produced it.
-
-        See [DLPack Python specification](https://dmlc.github.io/dlpack/latest/python_spec.html)
-        for more.
+        See the [DLPack specification](https://dmlc.github.io/dlpack/latest/python_spec.html).
 
         Arguments:
-            stream: Stream on which the consumer will use the data, forwarded as is.
+            stream: Stream on which the consumer will use the data.
             max_version: Maximum DLPack version supported by the consumer.
             dl_device: Device the consumer requests the data on.
-            copy: Whether the exported buffer must (`True`) or must not (`False`) be copied.
+            copy: Whether to always (`True`) or never (`False`) copy. Converting to
+                NumPy or CuPy may still copy when `False`. Consumers older than DLPack
+                1.0 can't receive read-only data: they get a copy by default, and
+                `False` raises.
 
         Returns:
             A DLPack capsule.
+
+        Raises:
+            BufferError: If DLPack can't represent the data, e.g. strings or datetimes,
+                or can't export it as requested.
 
         Examples:
             >>> import numpy as np
@@ -870,12 +868,9 @@ class DataFrame(BaseFrame[IntoDataFrameT]):
         )
 
     def __dlpack_device__(self) -> tuple[int, int]:
-        """Return the DLPack `(device_type, device_id)` of the data `__dlpack__` exports.
+        """Return the DLPack `(device_type, device_id)` of the exported data.
 
-        Returns:
-            The underlying dataframe's device if it implements the DLPack protocol,
-            `(2, device_id)` (CUDA, on the current device) for cuDF, else `(1, 0)`
-            (CPU) for the NumPy fallback.
+        Data not on a GPU is on `(1, 0)`, the CPU.
 
         Examples:
             >>> import pandas as pd

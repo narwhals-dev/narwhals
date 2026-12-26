@@ -69,7 +69,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 from narwhals._typing_compat import TypeVar
 
 if TYPE_CHECKING:
-    from typing import Required, Self, TypeAlias, Unpack
+    from typing import Required, Self, TypeAlias
 
     import pyarrow as pa
     from typing_extensions import CapsuleType, TypedDict, TypeIs
@@ -80,7 +80,14 @@ class ArrowStreamExportable(Protocol):
 
 
 class DLPackExportable(Protocol):
-    def __dlpack__(self, **kwds: Unpack[DLPackKwargs]) -> CapsuleType: ...
+    def __dlpack__(
+        self,
+        *,
+        stream: int | Any | None = None,
+        max_version: tuple[int, int] | None = None,
+        dl_device: tuple[int, int] | None = None,
+        copy: bool | None = None,
+    ) -> CapsuleType: ...
     def __dlpack_device__(self) -> tuple[int, int]: ...
 
 
