@@ -68,14 +68,12 @@ def test_sample_with_seed(constructor_eager: ConstructorEager) -> None:
     )
 
 
-def test_sample_draws_from_all_rows(constructor_eager: ConstructorEager) -> None:
-    size, n = 100, 10
-    df = nw.from_native(constructor_eager({"a": list(range(size))}), eager_only=True)
+def test_sample_can_reach_every_row(constructor_eager: ConstructorEager) -> None:
+    s = nw.from_native(constructor_eager(data), eager_only=True)["a"]
 
-    result = df["a"].sample(n=n, seed=123).to_list()
+    sampled = {x for seed in range(50) for x in s.sample(n=1, seed=seed).to_list()}
 
-    assert len(set(result)) == n
-    assert max(result) >= n
+    assert sampled == set(data["a"])
 
 
 def test_sample_with_replacement_larger_than_len(
