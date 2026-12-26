@@ -37,21 +37,55 @@ if TYPE_CHECKING:
     IntoRhs: TypeAlias = int
 
 
+
+_TOKENS = re.compile(r"(%S\.%f|%S%\.f|%%|%s|%S)")
+
+
+def needs_custom_strftime(format: str) -> bool:
+    """Whether `format` contains `%s` or a bare `%S` (not `%S.%f` / `%S%.f`)."""
+    return any(directive in {"%s", "%S"} for directive in _TOKENS.findall(format))
+
+
 def strftime(native: ChunkedArrayAny, format: str) -> ChunkedArrayAny:
-    """`pc.strftime`, with `%s` (seconds since the epoch) computed by hand."""
-    # PyArrow differs from other libraries in that %S also prints out
-    # the fractional part of the second...:'(
-    # https://arrow.apache.org/docs/python/generated/pyarrow.compute.strftime.html
-    format = format.replace("%S.%f", "%S").replace("%S%.f", "%S")
-    segments = [""]
-    for chunk in re.split(r"(%[%s])", format):
-        if chunk == "%s":
-            segments.append("")
+    """`pc.strftime`, with `%s` and bare `%S` computed by hand.
+
+    PyArrow differs from other libraries in that `%S` also prints out the
+    fractional part of the second, and it prints `%s` as literal text:
+    https://arrow.apache.org/docs/python/generated/pyarrow.compute.strftime.html
+    `%S.%f` and `%S%.f` keep the fractional part, via PyArrow's `%S`.
+    """
+    parts: list[str] = [""]
+    specials: list[str] = []
+    for chunk in _TOKENS.split(format):
+        if chunk in {"%S.%f", "%S%.f"}:
+            parts[-1] += "%S"
+        elif chunk in {"%s", "%S"}:
+            specials.append(chunk)
+            parts.append("")
         else:
-            segments[-1] += chunk
-    if len(segments) == 1:
-        return cast("ChunkedArrayAny", pc.strftime(native, format))
-    # `pc.strftime` prints `%s` as literal text.
+            parts[-1] += chunk
+    if not specials:
+        return cast("ChunkedArrayAny", pc.strftime(native, "".join(parts)))
+    formatted: list[Any] = [
+        pc.strftime(native, part) if "%" in part else part for part in parts[:-1]
+    ]
+    # `parts` has one more entry than `specials`; interleave them.
+    result: list[Any] = []
+    for part, special in zip(formatted, specials, strict=True):
+        result.extend((part, _special(native, special)))
+    result.append(pc.strftime(native, parts[-1]) if "%" in parts[-1] else parts[-1])
+    return pc.binary_join_element_wise(*result, "")  # type: ignore[arg-type]
+
+
+def _special(native: ChunkedArrayAny, directive: str) -> ChunkedArrayAny:
+    if directive == "%S":
+        # Two-digit seconds, without the fractional part PyArrow adds.
+        native_seconds = (
+            native.cast(pa.timestamp("s")) if pa.types.is_date(native.type) else native
+        )
+        seconds = pc.second(native_seconds).cast(pa.string())
+        return cast("ChunkedArrayAny", pc.utf8_lpad(seconds, width=2, padding="0"))
+    # `%s`: seconds since the epoch.
     dtype = native.type
     if not pa.types.is_timestamp(dtype):
         # Dates count from midnight UTC; Time can't be cast and raises, as in Polars.
@@ -60,11 +94,7 @@ def strftime(native: ChunkedArrayAny, format: str) -> ChunkedArrayAny:
     if dtype.unit != "s":
         per_second = ArrowSeriesDateTimeNamespace._UNITS_PER_SECOND[dtype.unit]
         epoch_seconds = floordiv_compat(epoch_seconds, lit(per_second))
-    formatted = [
-        pc.strftime(native, segment) if "%" in segment else segment
-        for segment in segments
-    ]
-    return pc.binary_join_element_wise(*formatted, epoch_seconds.cast(pa.string()))  # type: ignore[arg-type]
+    return cast("ChunkedArrayAny", epoch_seconds.cast(pa.string()))
 
 
 class ArrowSeriesDateTimeNamespace(
