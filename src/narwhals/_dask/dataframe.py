@@ -9,7 +9,6 @@ from narwhals._pandas_like.utils import native_to_narwhals_dtype, select_columns
 from narwhals._typing_compat import assert_never
 from narwhals._utils import (
     Implementation,
-    ValidateBackendVersion,
     _remap_full_join_keys,
     check_column_names_are_unique,
     check_columns_exist,
@@ -25,10 +24,10 @@ if TYPE_CHECKING:
     from io import BytesIO
     from pathlib import Path
     from types import ModuleType
-    from typing import TypeAlias
+    from typing import Self, TypeAlias
 
     import dask.dataframe.dask_expr as dx
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals._compliant.typing import CompliantDataFrameAny
     from narwhals._dask.expr import DaskExpr
@@ -55,24 +54,15 @@ Very low priority until `dask` adds typing.
 
 
 class DaskLazyFrame(
-    CompliantLazyFrame["DaskExpr", "dd.DataFrame", "LazyFrame[dd.DataFrame]"],
-    ValidateBackendVersion,
+    CompliantLazyFrame["DaskExpr", "dd.DataFrame", "LazyFrame[dd.DataFrame]"]
 ):
     _implementation = Implementation.DASK
 
-    def __init__(
-        self,
-        native_dataframe: dd.DataFrame,
-        *,
-        version: Version,
-        validate_backend_version: bool = False,
-    ) -> None:
+    def __init__(self, native_dataframe: dd.DataFrame, *, version: Version) -> None:
         self._native_frame: dd.DataFrame = native_dataframe
         self._version = version
         self._cached_schema: dict[str, DType] | None = None
         self._cached_columns: list[str] | None = None
-        if validate_backend_version:
-            self._validate_backend_version()
 
     @staticmethod
     def _is_native(obj: dd.DataFrame | Any) -> TypeIs[dd.DataFrame]:
@@ -183,7 +173,7 @@ class DaskLazyFrame(
 
     def simple_select(self, *column_names: str) -> Self:
         df: Incomplete = self.native
-        native = select_columns_by_name(df, list(column_names), self._implementation)
+        native = select_columns_by_name(df, list(column_names))
         return self._with_native(native)
 
     def aggregate(self, *exprs: DaskExpr) -> Self:
@@ -195,9 +185,7 @@ class DaskLazyFrame(
         new_series = evaluate_exprs(self, *exprs)
         df: Incomplete = self.native
         df = select_columns_by_name(
-            df.assign(**dict(new_series)),
-            [s[0] for s in new_series],
-            self._implementation,
+            df.assign(**dict(new_series)), [s[0] for s in new_series]
         )
         return self._with_native(df)
 
@@ -431,7 +419,7 @@ class DaskLazyFrame(
         other_native: Incomplete = other.native
         # rename to avoid creating extra columns in join
         return (
-            select_columns_by_name(other_native, columns_to_select, self._implementation)
+            select_columns_by_name(other_native, columns_to_select)
             .rename(columns=columns_mapping)
             .drop_duplicates()
         )

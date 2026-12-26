@@ -28,6 +28,7 @@ from the source, and update the page when you change the behaviour it describes.
 | Public API surface | [docs/api-reference/](docs/api-reference/) (member lists are validated by CI) |
 | `narwhals.sql`: generating SQL from Narwhals expressions | [docs/generating_sql.md](docs/generating_sql.md) |
 | Security reporting and release-permission policy | [docs/security.md](docs/security.md) |
+| Releasing Narwhals, narwhals-dask, pizzlies and narwhals-daft | [RELEASING.md](RELEASING.md) |
 
 The one-sentence summary of [docs/how_it_works.md](docs/how_it_works.md), worth internalising before
 touching anything in `_pandas_like/`, `_arrow/`, or `_compliant/`:
@@ -52,7 +53,12 @@ Outside `src/`, the project has:
 
 - [tests/](tests/): test suite, see [CONTRIBUTING.md → Running tests](CONTRIBUTING.md#7-running-tests)
 - [tpch/](tpch/): TPC-H benchmark queries, see [tpch/README.md](tpch/README.md)
-- `packages/`: uv workspace members, built and installed independently of `src/narwhals`. Currently just a `test-plugin` that is a minimal fake backend used to test `narwhals.plugins`.
+- `packages/`: packages built and installed independently of `src/narwhals`. `narwhals-dask` is the Dask
+  backend being moved out of core; it is excluded from the workspace and has its own `uv.lock`, see its README.
+  `pizzlies` is a pure-Python dataframe library on dicts of lists, usable standalone and as
+  a plugin, set up the same way; run Narwhals' test suite against it with
+  `python packages/pizzlies/run_tests.py`. The `plugins` dependency group installs it from source,
+  and `tests/plugins_test.py` uses it to test `narwhals.plugins`.
 
 ## Hard rules
 
@@ -117,7 +123,7 @@ Do not treat a green fast run as sufficient: the coverage gate and the lazy/SQL 
 * `pytest.mark.skipif` — conditional skips (e.g. version constraints).
 * `pytest.raises` — expected exceptions.
 
-Always document the reason in a comment. Details and examples:
+Always give the reason in the marker's `reason` argument, not in a code comment. Details and examples:
 [CONTRIBUTING.md → Test Failure Patterns](CONTRIBUTING.md#test-failure-patterns).
 
 ## Inline Comments

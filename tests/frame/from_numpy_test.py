@@ -3,12 +3,13 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, cast
 
 import pytest
+from packaging.version import Version as PkgVersion
 
 pytest.importorskip("numpy")
 import numpy as np
 
 import narwhals as nw
-from tests.utils import assert_equal_data
+from tests.utils import POLARS_VERSION, assert_equal_data
 
 if TYPE_CHECKING:
     from narwhals._typing import EagerAllowed
@@ -36,6 +37,20 @@ def test_from_numpy_schema_dict(eager_backend: EagerAllowed) -> None:
     assert result.collect_schema() == schema
 
 
+def test_from_numpy_schema_string_preserves_nulls(eager_backend: EagerAllowed) -> None:
+    if "polars" in str(eager_backend) and POLARS_VERSION < PkgVersion("0.20.6"):
+        pytest.skip(reason="casting Object to String requires Polars >= 0.20.6")
+    rows = [["nan", None], [None, None], ["None", None]]
+    data = np.array(rows, dtype=object)
+    schema = {"flag": nw.String(), "absent": nw.String()}
+    result = nw.DataFrame.from_numpy(data, schema=schema, backend=eager_backend)
+    assert result.collect_schema() == schema
+    assert result["flag"].is_null().to_list() == [False, True, False]
+    assert result["absent"].is_null().all()
+    assert_equal_data(result, {"flag": ["nan", None, "None"], "absent": [None] * 3})
+    assert data.tolist() == rows
+
+
 def test_from_numpy_schema_list(eager_backend: EagerAllowed) -> None:
     schema = ["c", "d", "e", "f"]
     result = nw.DataFrame.from_numpy(arr, backend=eager_backend, schema=schema)
@@ -55,7 +70,7 @@ def test_from_numpy_non_eager() -> None:
 
 def test_from_numpy_not2d(eager_backend: EagerAllowed) -> None:
     with pytest.raises(ValueError, match="`from_numpy` only accepts 2D numpy arrays"):
-        nw.DataFrame.from_numpy(np.array([0]), backend=eager_backend)  # pyright: ignore[reportArgumentType]
+        nw.DataFrame.from_numpy(np.array([0]), backend=eager_backend)
 
 
 @pytest.mark.parametrize("schema", [None, ["x", "y", "z"]])

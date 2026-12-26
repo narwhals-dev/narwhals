@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import platform
 import sys
 from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Concatenate, Literal, overload
@@ -42,9 +41,9 @@ from narwhals.translate import to_native
 if TYPE_CHECKING:
     from collections.abc import Callable
     from types import ModuleType
-    from typing import TypeAlias
+    from typing import Self, TypeAlias
 
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals._compliant.typing import CompliantDataFrameAny, CompliantFrameAny
     from narwhals._translate import IntoArrowTable
@@ -311,12 +310,12 @@ def from_dicts(
     """Instantiate DataFrame from a sequence of dictionaries representing rows.
 
     Notes:
-        Keys missing from some (or all) rows are filled with null.
+        For columns in the schema (passed or inferred), missing keys are filled
+        with null.
 
         For pandas-like dataframes, conversion to schema is applied after dataframe
-        creation. A `schema` requesting a dtype which cannot hold null values (e.g.
-        `Int64` or `Boolean` with the default numpy dtypes) will therefore coerce or
-        raise on those missing values.
+        creation. This conversion can coerce missing values or raise. For example,
+        `Int64` and `Boolean` with the default NumPy dtypes cannot hold nulls.
 
     Arguments:
         data: Sequence with dictionaries mapping column name to value.
@@ -341,6 +340,9 @@ def from_dicts(
         - pandas uses all rows
         - polars uses the first 100 rows
         - pyarrow uses only the first row
+
+        See [schema inference from row dictionaries](../concepts/schema_inference.md)
+        for an example of a key that first appears in a later row.
 
     Examples:
         >>> import polars as pl
@@ -493,6 +495,8 @@ def _get_sys_info() -> dict[str, str]:
     Returns:
         Dictionary with system info.
     """
+    import platform
+
     python = sys.version.replace("\n", " ")
 
     blob = (
@@ -661,6 +665,24 @@ def scan_csv(
     For the libraries that do not support lazy dataframes, the function reads
     a csv file eagerly and then converts the resulting dataframe to a lazyframe.
 
+    Note:
+        Spark-like backends require a `session` object to be passed in `kwargs`.
+
+        For instance:
+
+        ```py
+        import narwhals as nw
+        from sqlframe.duckdb import DuckDBSession
+
+        nw.scan_csv(source, backend="sqlframe", session=DuckDBSession())
+        ```
+
+    Note:
+        For the DuckDB backend, a `connection` object can be passed in `kwargs`
+        to read through a specific `DuckDBPyConnection` instead of the
+        process-global default connection. Reading through a per-thread connection
+        is what makes concurrent reads safe, see [thread safety](../concepts/thread_safety.md).
+
     Arguments:
         source: Path to a file, or a file-like object such as `io.StringIO` /
             `io.BytesIO`. See [`FileSource`][narwhals.typing.FileSource] for which
@@ -755,7 +777,7 @@ def scan_parquet(
     a parquet file eagerly and then converts the resulting dataframe to a lazyframe.
 
     Note:
-        Spark like backends require a session object to be passed in `kwargs`.
+        Spark like backends require a `session` object to be passed in `kwargs`.
 
         For instance:
 
@@ -765,6 +787,12 @@ def scan_parquet(
 
         nw.scan_parquet(source, backend="sqlframe", session=DuckDBSession())
         ```
+
+    Note:
+        For the DuckDB backend, a `connection` object can be passed in `kwargs`
+        to read through a specific `DuckDBPyConnection` instead of the
+        process-global default connection. Reading through a per-thread connection
+        is what makes concurrent reads safe, see [thread safety](../concepts/thread_safety.md).
 
     Arguments:
         source: Path to a file, or a file-like object such as `io.BytesIO`.
@@ -1563,7 +1591,7 @@ def any_horizontal(*exprs: IntoExpr | Iterable[IntoExpr], ignore_nulls: bool) ->
 def mean_horizontal(*exprs: IntoExpr | Iterable[IntoExpr]) -> Expr:
     """Compute the mean of all values horizontally across columns.
 
-    Null values are ignored.
+    Null values are ignored. If all values in a row are null, the result is null.
 
     Arguments:
         exprs: Name(s) of the columns to use in the aggregation function. Accepts

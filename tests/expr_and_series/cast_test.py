@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -293,10 +293,7 @@ def test_cast_datetime_tz_aware(
         pytest.skip()
 
     data = {
-        "date": [
-            datetime(2024, 1, 1, tzinfo=timezone.utc) + timedelta(days=i)
-            for i in range(3)
-        ]
+        "date": [datetime(2024, 1, 1, tzinfo=UTC) + timedelta(days=i) for i in range(3)]
     }
     expected = {
         "date": ["2024-01-01 01:00:00", "2024-01-02 01:00:00", "2024-01-03 01:00:00"]
@@ -322,10 +319,7 @@ def test_cast_datetime_utc(
         pytest.skip()
 
     data = {
-        "date": [
-            datetime(2024, 1, 1, tzinfo=timezone.utc) + timedelta(days=i)
-            for i in range(3)
-        ]
+        "date": [datetime(2024, 1, 1, tzinfo=UTC) + timedelta(days=i) for i in range(3)]
     }
     expected = {
         "date": ["2024-01-01 00:00:00", "2024-01-02 00:00:00", "2024-01-03 00:00:00"]
@@ -504,3 +498,22 @@ def test_cast_object_pandas() -> None:
     assert result[0] == "2"
     # Before pandas 3, `astype(str)` rendered this as the string `"None"`.
     assert result.is_null().to_list() == [False, False, True]
+
+
+@pytest.mark.parametrize("category", ["it's", "x\\y"])
+def test_cast_enum_special_characters(
+    constructor: Constructor, request: pytest.FixtureRequest, category: str
+) -> None:
+    if any(
+        backend in str(constructor)
+        for backend in ("pyarrow_table", "sqlframe", "pyspark", "ibis")
+    ):
+        reason = "These backends do not support the Enum dtype yet"
+        exceptions = (NotImplementedError, UnsupportedDTypeError)
+        request.applymarker(pytest.mark.xfail(reason=reason, raises=exceptions))
+    # Already sorted, as Modin sorts Enum categories.
+    categories = [category, "z"]
+    df = nw.from_native(constructor({"a": categories}))
+    result = df.select(nw.col("a").cast(nw.Enum(categories)))
+    assert result.collect_schema() == {"a": nw.Enum(categories)}
+    assert_equal_data(result, {"a": categories})

@@ -6,6 +6,7 @@ from narwhals._compliant.any_namespace import (
     CatNamespace,
     DateTimeNamespace,
     ListNamespace,
+    MapNamespace,
     StringNamespace,
     StructNamespace,
 )
@@ -31,11 +32,12 @@ from narwhals._utils import (
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Sequence
     from types import ModuleType
+    from typing import NotRequired, Self
 
     import pandas as pd
     import polars as pl
     import pyarrow as pa
-    from typing_extensions import NotRequired, Self, TypedDict
+    from typing_extensions import TypedDict
 
     from narwhals._compliant.dataframe import CompliantDataFrame
     from narwhals._compliant.namespace import EagerNamespace
@@ -68,6 +70,7 @@ __all__ = [
     "EagerSeriesDateTimeNamespace",
     "EagerSeriesHist",
     "EagerSeriesListNamespace",
+    "EagerSeriesMapNamespace",
     "EagerSeriesNamespace",
     "EagerSeriesStringNamespace",
     "EagerSeriesStructNamespace",
@@ -98,6 +101,10 @@ class CompliantSeries(
 
     def _with_native(self, series: Any) -> Self: ...
     def _with_version(self, version: Version) -> Self: ...
+    def _is_close_float_promote(self) -> Self:
+        # Default float promotion for `is_close`, equivalent to `self + 0.0`.
+        # Polars overrides this to align old versions (see `PolarsSeries`).
+        return 0.0 + self
 
     # NOTE: `polars`
     @property
@@ -157,6 +164,7 @@ class CompliantSeries(
     def min(self) -> Any: ...
     def n_unique(self) -> int: ...
     def null_count(self) -> int: ...
+    def approx_quantile(self, quantile: float) -> float: ...
     def quantile(
         self, quantile: float, interpolation: RollingInterpolationMethod
     ) -> float: ...
@@ -267,20 +275,16 @@ class EagerSeries(CompliantSeries[NativeSeriesT], Protocol[NativeSeriesT]):
     @property
     def list(self) -> EagerSeriesListNamespace[Self, NativeSeriesT]: ...
     @property
+    def map(self) -> EagerSeriesMapNamespace[Self, NativeSeriesT]: ...
+    @property
     def struct(self) -> EagerSeriesStructNamespace[Self, NativeSeriesT]: ...
 
 
-class _SeriesNamespace(  # type: ignore[misc]
+class _SeriesNamespace(
     _StoresCompliant[CompliantSeriesT_co],
     _StoresNative[NativeSeriesT_co],
     Protocol[CompliantSeriesT_co, NativeSeriesT_co],
 ):
-    _compliant_series: CompliantSeriesT_co
-
-    @property
-    def compliant(self) -> CompliantSeriesT_co:
-        return self._compliant_series
-
     @property
     def implementation(self) -> Implementation:
         return self.compliant._implementation
@@ -295,7 +299,7 @@ class _SeriesNamespace(  # type: ignore[misc]
 
     @property
     def native(self) -> NativeSeriesT_co:
-        return self._compliant_series.native  # type: ignore[no-any-return]
+        return self.compliant.native  # type: ignore[no-any-return]
 
     def with_native(self, series: Any, /) -> CompliantSeriesT_co:
         return self.compliant._with_native(series)
@@ -305,30 +309,39 @@ class EagerSeriesNamespace(
     _SeriesNamespace[EagerSeriesT_co, NativeSeriesT_co],
     Generic[EagerSeriesT_co, NativeSeriesT_co],
 ):
-    _compliant_series: EagerSeriesT_co
-
     def __init__(self, series: EagerSeriesT_co, /) -> None:
         self._compliant_series = series
 
+    @property
+    def compliant(self) -> EagerSeriesT_co:
+        return self._compliant_series
 
-class EagerSeriesCatNamespace(  # type: ignore[misc]
+
+class EagerSeriesCatNamespace(
     _SeriesNamespace[EagerSeriesT_co, NativeSeriesT_co],
     CatNamespace[EagerSeriesT_co],
     Protocol[EagerSeriesT_co, NativeSeriesT_co],
 ): ...
 
 
-class EagerSeriesDateTimeNamespace(  # type: ignore[misc]
+class EagerSeriesDateTimeNamespace(
     _SeriesNamespace[EagerSeriesT_co, NativeSeriesT_co],
     DateTimeNamespace[EagerSeriesT_co],
     Protocol[EagerSeriesT_co, NativeSeriesT_co],
 ): ...
 
 
-class EagerSeriesListNamespace(  # pyright: ignore[reportInvalidTypeVarUse]
-    _SeriesNamespace[EagerSeriesT, NativeSeriesT_co],
-    ListNamespace[EagerSeriesT],
-    Protocol[EagerSeriesT, NativeSeriesT_co],
+class EagerSeriesListNamespace(
+    _SeriesNamespace[EagerSeriesT_co, NativeSeriesT_co],
+    ListNamespace[EagerSeriesT_co],
+    Protocol[EagerSeriesT_co, NativeSeriesT_co],
+): ...
+
+
+class EagerSeriesMapNamespace(
+    _SeriesNamespace[EagerSeriesT_co, NativeSeriesT_co],
+    MapNamespace[EagerSeriesT_co],
+    Protocol[EagerSeriesT_co, NativeSeriesT_co],
 ): ...
 
 
@@ -339,7 +352,7 @@ class EagerSeriesStringNamespace(
 ): ...
 
 
-class EagerSeriesStructNamespace(  # type: ignore[misc]
+class EagerSeriesStructNamespace(
     _SeriesNamespace[EagerSeriesT_co, NativeSeriesT_co],
     StructNamespace[EagerSeriesT_co],
     Protocol[EagerSeriesT_co, NativeSeriesT_co],
@@ -380,7 +393,8 @@ class EagerSeriesHist(Protocol[NativeSeriesT, _CountsT_co]):  # type: ignore[mis
 
     # NOTE: **Should** be handled at narwhals-level
     def data_empty(self) -> HistData[NativeSeriesT, _CountsT_co]:
-        return {"breakpoint": [], "count": []} if self._breakpoint else {"count": []}
+        # No bins: typed like the result of a series that has data, not as plain lists
+        return self.series_empty(0)
 
     # NOTE: *Could* be handled at narwhals-level, **iff** we add `nw.repeat`, `nw.linear_space`
     # See https://github.com/narwhals-dev/narwhals/pull/2839#discussion_r2215630696

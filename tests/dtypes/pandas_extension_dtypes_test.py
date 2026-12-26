@@ -14,8 +14,7 @@ import narwhals as nw
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-
-    from typing_extensions import Self
+    from typing import Self
 
 
 class CustomInt16Dtype(pd.api.extensions.ExtensionDtype):  # pragma: no cover
