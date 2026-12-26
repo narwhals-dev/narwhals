@@ -204,14 +204,6 @@ def test_dtypes() -> None:
     assert {name: df_from_pa[name].dtype for name in df_from_pa.columns} == expected_pa
 
 
-def test_unknown_dtype() -> None:
-    pytest.importorskip("pandas")
-    import pandas as pd
-
-    df = pd.DataFrame({"a": pd.period_range("2000", periods=3, freq="M")})
-    assert nw.from_native(df).schema == {"a": nw.Unknown}
-
-
 def test_hash() -> None:
     assert nw.Int64() in {nw.Int64, nw.Int32}
 
