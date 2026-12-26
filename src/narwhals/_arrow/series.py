@@ -1198,6 +1198,44 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
             .to_frame()
         )
 
+    def factorize(self, *, sort: bool, encode_nulls: bool) -> tuple[Self, Self]:
+        native, dtype = self.native, self.native.type
+        if not len(native):
+            # `dictionary_encode` has no kernel for empty temporal or decimal input
+            return self._with_native(chunked_array([[]], pa.int64())), self
+        if pa.types.is_dictionary(dtype):
+            # `dictionary_encode` is a no-op on dictionary input (and raises on pyarrow 13),
+            # so it ignores `null_encoding`: decode first so "encode"/"mask" apply
+            native = native.cast(dtype.value_type)
+        encoded: Incomplete = pc.dictionary_encode(
+            native, null_encoding="encode" if encode_nulls else "mask"
+        ).combine_chunks()
+        uniques, codes = encoded.dictionary, encoded.indices
+        if pa.types.is_null(dtype) and not encode_nulls:
+            # https://github.com/apache/arrow/issues/33297: "mask" keeps a null in the dictionary
+            uniques = uniques[:0]
+
+        if sort:
+            sorted_uniques = pc.take(uniques, pc.sort_indices(uniques))
+            codes = pc.take(pc.index_in(uniques, value_set=sorted_uniques), codes)
+            uniques = sorted_uniques
+
+        if pa.types.is_dictionary(dtype):
+            index_type = dtype.index_type
+            n_indexable = 2 ** (
+                index_type.bit_width - pa.types.is_signed_integer(index_type)
+            )
+            if len(uniques) > n_indexable:
+                # Chunks with different dictionaries can hold more uniques than the
+                # input's index type can address
+                dtype = pa.dictionary(pa.int32(), dtype.value_type, dtype.ordered)
+            # Older pyarrow (e.g. 13) can't cast values straight to a dictionary type
+            uniques = pc.dictionary_encode(uniques).cast(dtype)
+        return (
+            self._with_native(chunked_array(codes.cast(pa.int64()))),
+            self._with_native(chunked_array(uniques)),
+        )
+
     def __iter__(self) -> Iterator[Any]:
         for x in self.native:
             yield maybe_extract_py_scalar(x, return_py_scalar=True)
