@@ -8,7 +8,7 @@ from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 from narwhals.exceptions import InvalidOperationError
-from tests.utils import PANDAS_VERSION, POLARS_VERSION, assert_equal_data
+from tests.utils import POLARS_VERSION, assert_equal_data
 
 if TYPE_CHECKING:
     from tests.utils import Constructor, ConstructorEager
@@ -35,8 +35,6 @@ def map_frame(
         return constructor({"a": data})
     if "polars" in name and POLARS_VERSION < PkgVersion("2"):  # pragma: no cover
         pytest.skip(reason="native Map dtype requires Polars 2.0.0")
-    if is_pandas_like and PANDAS_VERSION < PkgVersion("2.1"):  # pragma: no cover
-        pytest.skip(reason="map namespace requires pandas 2.1 or newer")
     if "sqlframe" in name or "pyspark" in name:
         # Spark infers `MapType` from dicts, but can't read Arrow maps.
         return constructor({"a": data})
@@ -110,19 +108,6 @@ def test_map_polars_unsupported() -> None:  # pragma: no cover
         df.select(nw.col("a").map.get("x"))
     with pytest.raises(NotImplementedError, match=msg):
         df.select(nw.col("a").map.len())
-
-
-@pytest.mark.skipif(
-    not PkgVersion("2.0") <= PANDAS_VERSION < PkgVersion("2.1"),
-    reason="map namespace version check on pandas 2.0",
-)
-def test_map_pandas_unsupported() -> None:  # pragma: no cover
-    pd = pytest.importorskip("pandas")
-    pa = pytest.importorskip("pyarrow")
-    maps = pa.array([[("x", 1)]], type=pa.map_(pa.string(), pa.int64()))
-    s = nw.from_native(pd.Series(maps, dtype=pd.ArrowDtype(maps.type)), series_only=True)
-    with pytest.raises(NotImplementedError, match=r"'pandas>=2\.1'"):
-        s.map.len()
 
 
 def test_get_pandas_non_pyarrow() -> None:
