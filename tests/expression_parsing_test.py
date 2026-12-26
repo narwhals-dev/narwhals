@@ -109,8 +109,6 @@ def test_per_group_broadcasting(
     ],
 )
 def test_invalid_operations(constructor: Constructor, expr: nw.Expr) -> None:
-    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1"):
-        pytest.skip(reason="too old for `over` without `partition_by`")
     df = nw.from_native(
         constructor({"a": [-1, 2, 3], "b": [1, 1, 1], "c": [2, 2, 2], "i": [0, 1, 2]})
     ).lazy()

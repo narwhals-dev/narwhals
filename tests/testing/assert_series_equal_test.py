@@ -224,13 +224,6 @@ def test_numeric(
 def test_values_beyond_float_precision(
     constructor_eager: ConstructorEager, dtype: type[int | Decimal], *, check_exact: bool
 ) -> None:
-    if (
-        "polars" in str(constructor_eager)
-        and dtype is Decimal
-        and POLARS_VERSION < PkgVersion("0.20.8")
-    ):  # pragma: no cover
-        pytest.skip(reason="Polars too old to compare decimals")
-
     data = {"left": [dtype(2**53)], "right": [dtype(2**53 + 1)]}
     frame = nw.from_native(constructor_eager(data), eager_only=True)
     left, right = frame["left"], frame["right"]

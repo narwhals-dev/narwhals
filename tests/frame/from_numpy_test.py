@@ -3,13 +3,12 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, cast
 
 import pytest
-from packaging.version import Version as PkgVersion
 
 pytest.importorskip("numpy")
 import numpy as np
 
 import narwhals as nw
-from tests.utils import POLARS_VERSION, assert_equal_data
+from tests.utils import assert_equal_data
 
 if TYPE_CHECKING:
     from narwhals._typing import EagerAllowed
@@ -38,8 +37,6 @@ def test_from_numpy_schema_dict(eager_backend: EagerAllowed) -> None:
 
 
 def test_from_numpy_schema_string_preserves_nulls(eager_backend: EagerAllowed) -> None:
-    if "polars" in str(eager_backend) and POLARS_VERSION < PkgVersion("0.20.6"):
-        pytest.skip(reason="casting Object to String requires Polars >= 0.20.6")
     rows = [["nan", None], [None, None], ["None", None]]
     data = np.array(rows, dtype=object)
     schema = {"flag": nw.String(), "absent": nw.String()}

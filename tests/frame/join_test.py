@@ -13,6 +13,7 @@ from tests.utils import (
     PANDAS_VERSION,
     POLARS_VERSION,
     Constructor,
+    ConstructorEager,
     assert_equal_data,
 )
 
@@ -1034,3 +1035,14 @@ def test_join_on_strings(constructor: Constructor) -> None:
     result = df_l.join(df_r, on="a").sort("a")
     expected = {"a": ["one", "two", "two"], "b": [5, 6, 6]}
     assert_equal_data(result, expected)
+
+
+@pytest.mark.parametrize("method", ["join", "join_asof"])
+def test_join_missing_right_key_no_left_columns_hint(
+    constructor_eager: ConstructorEager, method: str
+) -> None:
+    df_l = nw.from_native(constructor_eager({"a": [1], "b": [2]}), eager_only=True)
+    df_r = nw.from_native(constructor_eager({"a": [1], "c": [3]}), eager_only=True)
+    with pytest.raises(Exception) as exc_info:  # noqa: PT011
+        getattr(df_l, method)(df_r, left_on="a", right_on="z")
+    assert "['a', 'b']" not in str(exc_info.value)
