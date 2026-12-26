@@ -719,7 +719,7 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         import numpy as np  # ignore-banned-import
 
         rng = np.random.default_rng(seed=seed)
-        indices = rng.choice(np.arange(n), size=n, replace=with_replacement)
+        indices = rng.choice(len(self), size=n, replace=with_replacement)
         return self._with_native(self.native.take(pa.array(indices, type=pa.uint64())))
 
     def fill_nan(self, value: float | None) -> Self:
