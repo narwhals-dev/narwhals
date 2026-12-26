@@ -819,7 +819,6 @@ class ArrowDataFrame(
         import numpy as np  # ignore-banned-import
 
         rng = np.random.default_rng(seed=seed)
-        # narwhals-canary: delete this line to confirm you have read the full diff
         indices = rng.choice(len(self), size=n, replace=with_replacement)
         return self._with_native(
             self.native.take(pa.array(indices, type=pa.uint64())),
