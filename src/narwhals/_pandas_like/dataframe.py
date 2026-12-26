@@ -29,7 +29,9 @@ from narwhals._utils import (
     Implementation,
     _into_arrow_table,
     _remap_full_join_keys,
+    _temp_rename_map,
     check_column_names_are_unique,
+    check_join_column_names_are_unique,
     exclude_column_names,
     generate_temporary_column_name,
     parse_columns_to_drop,
@@ -627,6 +629,9 @@ class PandasLikeDataFrame(
     def _join_inner(
         self, other: Self, *, left_on: Sequence[str], right_on: Sequence[str], suffix: str
     ) -> pd.DataFrame:
+        check_join_column_names_are_unique(
+            self.columns, other.columns, suffix=suffix, left_on=left_on, right_on=right_on
+        )
         return drop_null_keys(self.native, left_on).merge(
             other.native,
             left_on=left_on,
@@ -638,18 +643,29 @@ class PandasLikeDataFrame(
     def _join_left(
         self, other: Self, *, left_on: Sequence[str], right_on: Sequence[str], suffix: str
     ) -> pd.DataFrame:
-        result_native = self.native.merge(
-            drop_null_keys(other.native, right_on),
-            how="left",
+        check_join_column_names_are_unique(
+            self.columns,
+            other.columns,
+            suffix=suffix,
             left_on=left_on,
             right_on=right_on,
+            coalesce_all_right_keys=True,
+        )
+        right_key_map = _temp_rename_map(right_on, (*self.columns, *other.columns))
+        other_native = rename(
+            drop_null_keys(other.native, right_on),
+            columns=right_key_map,
+            implementation=self._implementation,
+        )
+        right_on_tmp = [right_key_map[c] for c in right_on]
+        result_native = self.native.merge(
+            other_native,
+            how="left",
+            left_on=left_on,
+            right_on=right_on_tmp,
             suffixes=("", suffix),
         )
-        extra = [
-            right_key if right_key not in self.columns else f"{right_key}{suffix}"
-            for left_key, right_key in zip(left_on, right_on, strict=True)
-            if right_key != left_key
-        ]
+        extra = list(right_key_map.values())
         impl = self._implementation
         if impl.is_pandas() and impl._backend_version() < (3, 0):  # pragma: no cover
             # NOTE: Keep `inplace=True` to avoid making a redundant copy.
@@ -662,11 +678,11 @@ class PandasLikeDataFrame(
         self, other: Self, *, left_on: Sequence[str], right_on: Sequence[str], suffix: str
     ) -> pd.DataFrame:
         # Pandas coalesces keys in full joins unless there's no collision
+        check_join_column_names_are_unique(self.columns, other.columns, suffix=suffix)
         ns = self.__narwhals_namespace__()
         self_native = self.native
         right_on_mapper = _remap_full_join_keys(left_on, right_on, suffix)
         other_native = other.native.rename(columns=right_on_mapper)
-        check_column_names_are_unique(other_native.columns)
         right_suffixed = list(right_on_mapper.values())
 
         left_null_mask = self_native[list(left_on)].isna().any(axis=1)
@@ -691,6 +707,7 @@ class PandasLikeDataFrame(
         )
 
     def _join_cross(self, other: Self, *, suffix: str) -> pd.DataFrame:
+        check_join_column_names_are_unique(self.columns, other.columns, suffix=suffix)
         impl = self._implementation
         backend_version = impl._backend_version()
         if impl.is_modin() or impl.is_cudf():  # pragma: no cover
@@ -825,6 +842,13 @@ class PandasLikeDataFrame(
         strategy: AsofJoinStrategy,
         suffix: str,
     ) -> Self:
+        check_join_column_names_are_unique(
+            self.columns,
+            other.columns,
+            suffix=suffix,
+            left_on=(left_on, *(by_left or ())),
+            right_on=(right_on, *(by_right or ())),
+        )
         plx = self.__native_namespace__()
         return self._with_native(
             plx.merge_asof(
