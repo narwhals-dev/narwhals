@@ -193,3 +193,10 @@ def test_cov_group_by(constructor: Constructor, request: pytest.FixtureRequest) 
     )
     result = df.group_by("g").agg(nw.cov("a", "b").alias("cov")).sort("g")
     assert_equal_data(result, {"g": [1, 2], "cov": [0.5, None]})
+
+
+def test_cov_no_complete_pairs(constructor: Constructor) -> None:
+    df = nw.from_native(constructor({"a": [1.0, None], "b": [None, 1.0]}))
+    result = df.select(nw.cov("a", "b"))
+    assert result.collect_schema()["a"] == nw.Float64
+    assert_equal_data(result, {"a": [float("nan")]})

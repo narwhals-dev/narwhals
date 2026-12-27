@@ -539,7 +539,12 @@ class PandasLikeNamespace(
         def func(df: PandasLikeDataFrame) -> list[PandasLikeSeries]:
             name, pairs = self._evaluate_pairs(df, a, b)
             corr = pairs.corr(method=method).iloc[0, 1]
-            return [PandasLikeSeries.from_iterable([corr], context=self, name=name)]
+            dtype = self._version.dtypes.Float64()
+            return [
+                PandasLikeSeries.from_iterable(
+                    [corr], context=self, name=name, dtype=dtype
+                )
+            ]
 
         return self._expr._from_callable(
             func=func,
@@ -558,7 +563,12 @@ class PandasLikeNamespace(
                 value = float("nan")
             else:
                 value = pairs.cov(ddof=ddof).iloc[0, 1]
-            return [PandasLikeSeries.from_iterable([value], context=self, name=name)]
+            dtype = self._version.dtypes.Float64()
+            return [
+                PandasLikeSeries.from_iterable(
+                    [value], context=self, name=name, dtype=dtype
+                )
+            ]
 
         return self._expr._from_callable(
             func=func,
