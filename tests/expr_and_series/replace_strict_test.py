@@ -513,13 +513,16 @@ def test_replace_strict_large_uint64(
     if "polars" in str(constructor) and polars_lt_v1:
         pytest.skip(reason=pl_skip_reason)
 
-    if any(
-        x in str(constructor) for x in ("pyarrow_table", "ibis", "pyspark", "sqlframe")
+    no_large_literals = ("pyarrow_table", "ibis", "pyspark", "sqlframe")
+    if any(x in str(constructor) for x in no_large_literals) or (
+        "polars" in str(constructor)
+        and POLARS_VERSION < PkgVersion("1.17")
+        and replacement > default
     ):
         reason = "These backends can't create a literal above the Int64 range"
         request.applymarker(pytest.mark.xfail(reason=reason))
-    if "dask" in str(constructor) and replacement > default:
-        pytest.skip(reason="Some pandas versions can't `replace` Int64 with UInt64")
+    if "dask" in str(constructor):
+        pytest.skip(reason="Dask mixes Int64 and UInt64 as Float64")
     df = nw.from_native(constructor({"a": [1, 2]}))
     expr = nw.col("a").replace_strict(
         {1: replacement}, default=default, return_dtype=nw.UInt64
@@ -586,6 +589,13 @@ def test_replace_strict_datetime_to_boolean_raises(
     if "polars" in str(constructor) and polars_lt_v1:
         pytest.skip(reason=pl_skip_reason)
 
+    if (
+        "pyspark" in str(constructor)
+        and "sqlframe" not in str(constructor)
+        and PYSPARK_VERSION < PkgVersion("4")
+    ):
+        request.applymarker(pytest.mark.xfail(reason="Spark<4 (ANSI off) casts dates"))
+
     df = nw.from_native(constructor({"a": [1, 2], "b": [datetime(2020, 1, 1)] * 2}))
     if _is_builtin_dask(df):
         request.applymarker(pytest.mark.xfail(reason=BUILTIN_DASK_FROZEN))
@@ -603,7 +613,8 @@ def test_replace_strict_unused_default_of_uncastable_type(
         if polars_lt_v1:
             pytest.skip(reason=pl_skip_reason)
         reason = "Polars can't cast integers to Categorical, not even unused values"
-        request.applymarker(pytest.mark.xfail(reason=reason))
+        can_cast = PkgVersion("1.32") <= POLARS_VERSION < PkgVersion("2")
+        request.applymarker(pytest.mark.xfail(not can_cast, reason=reason))
     if "pyarrow_table" in str(constructor_eager) and PYARROW_VERSION < PkgVersion("15"):
         request.applymarker(
             pytest.mark.xfail(reason="pyarrow<15 cannot cast `string` to `dictionary`")

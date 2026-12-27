@@ -885,11 +885,12 @@ class PandasLikeSeries(EagerSeries[Any]):
             default_native = align_and_extract_native(self, default)[1]
 
         if return_dtype is not None:
-            is_modin = self._implementation.is_modin()
-            if is_modin and _is_native_series(default_native):
+            if self._implementation.is_modin() and _is_native_series(default_native):
                 default_native = default_native._to_pandas()
             result = self._replace_and_cast(idxs, new, default_native, return_dtype)
-            return self._with_native(namespace.Series(result) if is_modin else result)
+            if self._implementation.is_modin():
+                result = namespace.Series(result)
+            return self._with_native(result)
 
         new_series = namespace.Series(new, name=self.name)
         if dtype_backend := get_dtype_backend(native.dtype, self._implementation):
