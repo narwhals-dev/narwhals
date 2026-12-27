@@ -1208,7 +1208,7 @@ class PandasLikeDataFrame(
 
         import pyarrow as pa  # ignore-banned-import()
 
-        return pa.Table.from_pandas(self.native, preserve_index=False)
+        return pa.Table.from_pandas(self.native)
 
     def sample(self, n: int, *, with_replacement: bool, seed: int | None) -> Self:
         return self._with_native(
