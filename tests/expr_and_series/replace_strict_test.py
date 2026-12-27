@@ -476,6 +476,24 @@ def test_replace_strict_boolean_return_dtype_with_null_string_default(
     assert_equal_data(df.select(expr), {"a": [True, None]})
 
 
+def test_replace_strict_unused_default_of_uncastable_type(
+    constructor_eager: ConstructorEager, request: pytest.FixtureRequest
+) -> None:
+    if "polars" in str(constructor_eager):
+        if polars_lt_v1:
+            pytest.skip(reason=pl_skip_reason)
+        reason = "Polars can't cast integers to Categorical, not even unused values"
+        request.applymarker(pytest.mark.xfail(reason=reason))
+    if "pyarrow_table" in str(constructor_eager) and PYARROW_VERSION < PkgVersion("15"):
+        request.applymarker(
+            pytest.mark.xfail(reason="pyarrow<15 cannot cast `string` to `dictionary`")
+        )
+
+    df = nw.from_native(constructor_eager({"a": [1, 1]}))
+    result = df["a"].replace_strict({1: "x"}, default=0, return_dtype=nw.Categorical)
+    assert_equal_data({"a": result}, {"a": ["x", "x"]})
+
+
 def test_replace_strict_int_column_default_with_nulls_is_exact(
     constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:
