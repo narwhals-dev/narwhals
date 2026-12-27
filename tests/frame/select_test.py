@@ -248,9 +248,6 @@ def test_filtration_vs_aggregation(constructor_eager: ConstructorEager) -> None:
 
 
 def test_select_duplicates(constructor: Constructor) -> None:
-    if "cudf" in str(constructor):
-        # cudf already raises its own error
-        pytest.skip()
     df = nw.from_native(constructor({"a": [1, 2]})).lazy()
     msg = r"Expected unique|[Dd]uplicate|more than one|Duplicate column name"
     with pytest.raises(ValueError, match=msg):
