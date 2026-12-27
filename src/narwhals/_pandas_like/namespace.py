@@ -31,8 +31,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
     from typing import TypeAlias
 
-    import pyarrow as pa
-
+    from narwhals._arrow.typing import ArrayOrChunkedArray
     from narwhals._utils import Implementation, Version
     from narwhals.typing import (
         CorrelationMethod,
@@ -436,21 +435,18 @@ class PandasLikeNamespace(
         )
 
     def _series_from_arrow(
-        self, array: pa.Array[Any] | pa.ChunkedArray[Any], name: str, index: Any
+        self, array: ArrayOrChunkedArray, /, *, like: PandasLikeSeries
     ) -> PandasLikeSeries:
-        ns = self._implementation.to_native_namespace()
+        """Wrap `array`, taking the name and index from `like`."""
+        name, index = like.name, like.native.index
+        Series = self._implementation.to_native_namespace().Series
         if self._implementation.is_cudf():
-            # Build a device column: cuDF refuses implicit host Arrow conversion.
-            native = ns.Series.from_arrow(array)
-            native.index = index
-            native.name = name
+            # cuDF refuses implicit conversion from host Arrow data.
+            native = Series.from_arrow(array)
+            native.index, native.name = index, name
         else:
-            native = ns.Series(
-                pd.arrays.ArrowExtensionArray(array), name=name, index=index
-            )
-        return self._series(
-            native, implementation=self._implementation, version=self._version
-        )
+            native = Series(pd.arrays.ArrowExtensionArray(array), name=name, index=index)
+        return self._series.from_native(native, context=self)
 
     def struct(self, *exprs: PandasLikeExpr) -> PandasLikeExpr:
         def func(df: PandasLikeDataFrame) -> list[PandasLikeSeries]:
@@ -467,12 +463,11 @@ class PandasLikeNamespace(
             align = self._series._align_full_broadcast
             series = align(*chain.from_iterable(expr(df) for expr in exprs))
             check_column_names_are_unique([s.name for s in series])
-            name = series[0].name
             struct_array = pc.make_struct(
                 *(s.to_arrow() for s in series), field_names=[s.name for s in series]
             )
             result = pa.chunked_array([struct_array])
-            return [self._series_from_arrow(result, name, series[0].native.index)]
+            return [self._series_from_arrow(result, like=series[0])]
 
         return self._expr._from_callable(
             func=func,
@@ -505,9 +500,7 @@ class PandasLikeNamespace(
                 for s in series
             ]
             result = build_list_array(arrays)
-            return [
-                self._series_from_arrow(result, series[0].name, series[0].native.index)
-            ]
+            return [self._series_from_arrow(result, like=series[0])]
 
         return self._expr._from_callable(
             func=func,
@@ -525,24 +518,28 @@ class PandasLikeNamespace(
         where: Incomplete = then.where
         return where(when) if otherwise is None else where(when, otherwise)
 
+    def _evaluate_pairs(
+        self, df: PandasLikeDataFrame, a: PandasLikeExpr, b: PandasLikeExpr
+    ) -> tuple[str, pd.DataFrame]:
+        a_series = df._evaluate_single_output_expr(a)
+        b_series = df._evaluate_single_output_expr(b)
+        aligned = cast(
+            "list[NativeSeriesT]",
+            [df._extract_comparand(a_series), df._extract_comparand(b_series)],
+        )
+        pairs = cast("pd.DataFrame", self._concat_by_index(aligned))
+        if self._implementation.is_cudf():
+            # cuDF raises on nulls, pandas ignores incomplete pairs.
+            pairs = pairs.dropna()
+        return a_series.name, pairs
+
     def corr(
         self, a: PandasLikeExpr, b: PandasLikeExpr, *, method: CorrelationMethod
     ) -> PandasLikeExpr:
         def func(df: PandasLikeDataFrame) -> list[PandasLikeSeries]:
-            a_series = df._evaluate_single_output_expr(a)
-            b_series = df._evaluate_single_output_expr(b)
-            aligned = cast(
-                "list[NativeSeriesT]",
-                [df._extract_comparand(a_series), df._extract_comparand(b_series)],
-            )
-            _df = cast("pd.DataFrame", self._concat_by_index(aligned))
-            if self._implementation.is_cudf():
-                # cuDF can't skip nulls; pandas drops incomplete pairs, which matches.
-                _df = _df.dropna()
-            corr = _df.corr(method=method).iloc[0, 1]
-            return [
-                PandasLikeSeries.from_iterable([corr], context=self, name=a_series.name)
-            ]
+            name, pairs = self._evaluate_pairs(df, a, b)
+            corr = pairs.corr(method=method).iloc[0, 1]
+            return [PandasLikeSeries.from_iterable([corr], context=self, name=name)]
 
         return self._expr._from_callable(
             func=func,
@@ -553,26 +550,15 @@ class PandasLikeNamespace(
 
     def cov(self, a: PandasLikeExpr, b: PandasLikeExpr, *, ddof: int) -> PandasLikeExpr:
         def func(df: PandasLikeDataFrame) -> list[PandasLikeSeries]:
-            a_series = df._evaluate_single_output_expr(a)
-            b_series = df._evaluate_single_output_expr(b)
-            aligned = cast(
-                "list[NativeSeriesT]",
-                [df._extract_comparand(a_series), df._extract_comparand(b_series)],
-            )
-            _df = cast("pd.DataFrame", self._concat_by_index(aligned))
-            if self._implementation.is_cudf():
-                # cuDF can't skip nulls; pandas drops incomplete pairs, which matches.
-                _df = _df.dropna()
-            n = _df.count(axis=1).eq(2).sum()
+            name, pairs = self._evaluate_pairs(df, a, b)
+            n = pairs.count(axis=1).eq(2).sum()
             if ddof == 0 and n == 1:
                 value = 0.0
             elif n - ddof <= 0:
                 value = float("nan")
             else:
-                value = _df.cov(ddof=ddof).iloc[0, 1]
-            return [
-                PandasLikeSeries.from_iterable([value], context=self, name=a_series.name)
-            ]
+                value = pairs.cov(ddof=ddof).iloc[0, 1]
+            return [PandasLikeSeries.from_iterable([value], context=self, name=name)]
 
         return self._expr._from_callable(
             func=func,
