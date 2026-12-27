@@ -306,6 +306,14 @@ def test_large_integer_list_values(constructor_eager: ConstructorEager) -> None:
             partial(_assertion_error, "nested value mismatch"),
             nw.Array(nw.Float32(), 2),
         ),
+        # One nanosecond apart: Python datetimes would compare equal.
+        (
+            [[0]],
+            [[1]],
+            True,
+            partial(_assertion_error, "nested value mismatch"),
+            nw.List(nw.Datetime("ns")),
+        ),
         ([[0.0, 1e-10]], [[1e-10, 0.0]], False, does_not_raise, nw.List(nw.Float64())),
         (
             [[0.0, 1e-10]],
@@ -329,7 +337,10 @@ def test_list_like(
     if "cudf" in str(constructor_eager) and dtype == nw.Array:
         reason = "cuDF has no fixed-size list dtype"
         request.applymarker(pytest.mark.xfail(reason=reason, raises=NotImplementedError))
-    elif "cudf" in str(constructor_eager) and dtype == nw.List(nw.Float32()):
+    elif "cudf" in str(constructor_eager) and dtype in {
+        nw.List(nw.Float32()),
+        nw.List(nw.Datetime("ns")),
+    }:
         reason = "cuDF can't cast list columns"
         request.applymarker(pytest.mark.xfail(reason=reason, raises=NotImplementedError))
 
