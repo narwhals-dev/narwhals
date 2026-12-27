@@ -174,8 +174,8 @@ def test_pyarrow_units(
 @pytest.mark.parametrize(
     ("attribute", "expected"),
     [
-        ("total_microseconds", [1001000, -1500, 0]),
-        ("total_nanoseconds", [1001000000, -1500000, 0]),
+        ("total_microseconds", [1001000, -1500]),
+        ("total_nanoseconds", [1001000000, -1500000]),
     ],
 )
 @pytest.mark.parametrize("with_null", [False, True])
@@ -195,9 +195,8 @@ def test_duration_attributes_exact(
     if "duckdb" in str(constructor) and attribute == "total_nanoseconds":
         request.applymarker(pytest.mark.xfail)
 
-    values = [timedelta(milliseconds=1001), timedelta(microseconds=-1500), None]
-    if not with_null:
-        values[-1] = timedelta(0)
-    df = nw.from_native(constructor({"a": values}))
-    result = df.select(getattr(nw.col("a").dt, attribute)().fill_null(0))
-    assert_equal_data(result, {"a": expected})
+    values = [timedelta(milliseconds=1001), timedelta(microseconds=-1500)]
+    last = None if with_null else timedelta(0)
+    df = nw.from_native(constructor({"a": [*values, last]}))
+    result = df.select(getattr(nw.col("a").dt, attribute)())
+    assert_equal_data(result, {"a": [*expected, None if with_null else 0]})
