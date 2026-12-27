@@ -130,7 +130,6 @@ PANDAS_TO_NUMPY_DTYPE_MISSING = {
 }
 
 
-# narwhals-canary: delete this line to confirm you have read the full diff
 def _has_strings(values: pd.Series[Any]) -> bool:
     try:
         # `str.len` is only non-null for strings.
