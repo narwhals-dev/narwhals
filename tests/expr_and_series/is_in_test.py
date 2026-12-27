@@ -92,7 +92,6 @@ def test_expr_is_in_with_null(constructor: Constructor) -> None:
 
 
 def test_expr_is_in_with_nan(constructor: Constructor) -> None:
-    # A NaN is a value, not a null: it must not match, and must not become null.
     data_with_nan = {"a": [0.0, 4.0, None], "b": [0.0, 2.0, 1.0]}
     df = nw.from_native(constructor(data_with_nan))
     result = df.select((nw.col("a") / nw.col("b")).is_in([2.0]))
@@ -101,7 +100,7 @@ def test_expr_is_in_with_nan(constructor: Constructor) -> None:
     if any(constructor is c for c in NON_NULLABLE_CONSTRUCTORS):
         expected = {"a": [False, True, False]}
     elif "pandas" in str(constructor) and PANDAS_VERSION >= PkgVersion("3"):
-        # NaN values are coerced into NA for nullable datatypes by default
+        # pandas 3 turns NaN into NA for nullable dtypes.
         expected = {"a": [None, True, None]}
     else:
         expected = {"a": [False, True, None]}
