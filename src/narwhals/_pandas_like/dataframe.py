@@ -540,7 +540,7 @@ class PandasLikeDataFrame(
 
     def rename(self, mapping: Mapping[str, str]) -> Self:
         if self._implementation.is_cudf():
-            # cuDF raises its own `ValueError` on duplicates before our check runs.
+            # cuDF raises `ValueError` before our own check runs.
             check_column_names_are_unique([mapping.get(c, c) for c in self.columns])
         return self._with_native(
             rename(self.native, columns=mapping, implementation=self._implementation)
