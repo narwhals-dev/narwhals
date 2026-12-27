@@ -544,6 +544,23 @@ def test_replace_strict_not_an_integer_raises(
     assert not isinstance(exc_info.value, NotImplementedError)
 
 
+def test_replace_strict_float_above_int64_raises(
+    constructor_eager: ConstructorEager, request: pytest.FixtureRequest
+) -> None:
+    if "polars" in str(constructor_eager):
+        if polars_lt_v1:
+            pytest.skip(reason=pl_skip_reason)
+        request.applymarker(pytest.mark.xfail(reason="Polars returns null"))
+
+    if "pyarrow_table" in str(constructor_eager):
+        pytest.skip(reason="PyArrow only raises on some CPU architectures")
+
+    # As a float, `2**63 - 1` rounds to `2**63`.
+    df = nw.from_native(constructor_eager({"a": [2], "b": [2.0**63]}))
+    with pytest.raises(Exception, match=r"(?i)fit|range|overflow|cast"):
+        df["a"].replace_strict({1: 0}, default=df["b"], return_dtype=nw.Int64)
+
+
 def test_replace_strict_list_return_dtype(constructor_eager: ConstructorEager) -> None:
     if "polars" in str(constructor_eager) and polars_lt_v1:
         pytest.skip(reason=pl_skip_reason)

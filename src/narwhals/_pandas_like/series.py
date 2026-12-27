@@ -162,6 +162,11 @@ def _cast_to_number(
             values = python_values.astype("int64")
         if is_integer and (values != python_values).any():
             raise _unfit_error(return_dtype)
+    elif is_integer and values.dtype.kind == "f":
+        # Larger floats can become the largest integer, which compares equal to them.
+        upper_bound = 2.0**64 if return_dtype.is_unsigned_integer() else 2.0**63
+        if (values >= upper_bound).any():
+            raise _unfit_error(return_dtype)
     result = values.astype(native_dtype)
     # `astype` wraps ints around (1000 becomes -24 for Int8) and truncates floats.
     if is_integer and values.dtype.kind != "b" and (result != values).any():
