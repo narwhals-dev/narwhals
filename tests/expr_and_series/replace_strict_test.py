@@ -561,18 +561,24 @@ def test_replace_strict_not_an_integer_raises(
         ("x", nw.Int64),
     ],
 )
-def test_replace_strict_pandas_like_unfit_number_error_type(
-    constructor_eager: ConstructorEager,
+def test_replace_strict_unfit_number_error_type(
+    constructor: Constructor,
     data: list[int],
     replacement: int | str,
     return_dtype: type[NonNestedDType],
 ) -> None:
-    df = nw.from_native(constructor_eager({"a": data}))
-    if not df.implementation.is_pandas_like():
+    df = nw.from_native(constructor({"a": data}))
+    is_dask_plugin = df.implementation.is_dask() and not _is_builtin_dask(df)
+    if not (df.implementation.is_pandas_like() or is_dask_plugin):
         pytest.skip(reason="Other backends raise their native errors")
+    if is_dask_plugin and replacement == 2**63:
+        pytest.skip(reason="pandas' `replace` fails on ints above the Int64 range")
     # The unmatched 2 adds a null, which changes the native dtype for NumPy.
+    expr = nw.col("a").replace_strict(
+        {1: replacement}, default=None, return_dtype=return_dtype
+    )
     with pytest.raises(InvalidOperationError, match="don't fit"):
-        df["a"].replace_strict({1: replacement}, default=None, return_dtype=return_dtype)
+        df.lazy().select(expr).collect()
 
 
 def test_replace_strict_float_above_int64_raises(

@@ -90,10 +90,14 @@ def _has_strings(series: pd.Series) -> bool:
 
 
 def _cast_int_strict(series: pd.Series, dtype: ExtensionDtype) -> pd.Series:
-    result = series.astype(dtype)
+    msg = f"`replace_strict` has values in use that don't fit {dtype}."
+    try:
+        result = series.astype(dtype)
+    except (OverflowError, TypeError, ValueError) as exc:
+        # The error `astype` raises depends on the dtype of `series`.
+        raise InvalidOperationError(msg) from exc
     # Casts between nullable ints wrap values that don't fit (1000 -> -24 for Int8).
     if series.dtype.kind in "iu" and (result != series).any():
-        msg = f"`replace_strict` has values in use that don't fit {dtype}."
         raise InvalidOperationError(msg)
     return result
 
