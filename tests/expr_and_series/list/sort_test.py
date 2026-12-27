@@ -129,3 +129,25 @@ def test_sort_preserves_arrow_list_type(offset_bits: int) -> None:
     for result in (expr_result, series_result):
         assert result.to_pylist() == expected
         assert result.type.equals(list_type, check_metadata=True)
+
+
+@pytest.mark.parametrize("offset_bits", [32, 64])
+def test_sort_arrow_null_list_with_hidden_values(offset_bits: int) -> None:
+    pa = pytest.importorskip("pyarrow")
+    list_array_cls, offset_type = (
+        (pa.LargeListArray, pa.int64())
+        if offset_bits == 64
+        else (pa.ListArray, pa.int32())
+    )
+    # The null list still has one child value in Arrow's values buffer.
+    source = list_array_cls.from_arrays(
+        pa.array([0, 2, 3, 3, 5], type=offset_type),
+        pa.array([2, 1, 99, 5, 3]),
+        mask=pa.array([False, True, False, False]),
+    )
+    chunked = pa.chunked_array([source.slice(0, 2), source.slice(2)])
+    df = nw.from_native(pa.table({"a": chunked}), eager_only=True)
+
+    expected = {"a": [[1, 2], None, [], [3, 5]]}
+    assert_equal_data(df.select(nw.col("a").list.sort()), expected)
+    assert_equal_data({"a": df["a"].list.sort()}, expected)
