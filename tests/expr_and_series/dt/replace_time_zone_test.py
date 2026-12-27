@@ -67,7 +67,7 @@ def test_replace_time_zone_non_alpha_name_dtype_4220(
     constructor: Constructor, request: pytest.FixtureRequest, time_zone: str
 ) -> None:
     skip_if_no_tz_support(constructor)
-    if any(x in str(constructor) for x in ("cudf", "pyspark", "ibis", "duckdb")):
+    if any(x in str(constructor) for x in ("pyspark", "ibis", "duckdb")):
         request.applymarker(pytest.mark.xfail)
     df = nw.from_native(constructor({"a": [datetime(2020, 1, 1)]}))
     result = df.select(nw.col("a").dt.replace_time_zone(time_zone)).collect_schema()["a"]

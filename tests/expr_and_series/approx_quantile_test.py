@@ -154,6 +154,12 @@ def test_approx_quantile_over(
         request.applymarker(pytest.mark.xfail(reason="needs narwhals-dask"))
     if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
         pytest.skip(reason="`over` requires DuckDB 1.3.0")
+    if "cudf" in str(constructor):
+        reason = (
+            "cuDF `groupby.transform` takes no kwargs: "
+            "https://github.com/NVIDIA/cudf/issues/18159"
+        )
+        request.applymarker(pytest.mark.xfail(reason=reason))
     data = {"i": [0, 1, 2, 3], "g": [1, 1, 1, 2], "a": [1.0, 2.0, 3.0, 4.0]}
     df = nw.from_native(constructor(data)).lazy()
     result = (

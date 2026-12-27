@@ -104,6 +104,9 @@ def test_bin_intervals_group_by(
         request.applymarker(
             pytest.mark.xfail(reason="non-elementary agg", raises=ValueError)
         )
+    if "cudf" in str(constructor_eager):
+        reason = "cuDF `groupby.apply` pickles the function, which is a local function"
+        request.applymarker(pytest.mark.xfail(reason=reason))
     df = nw.from_native(
         constructor_eager({"g": [1, 1, 2], "a": [-1.0, 0.5, 2.0]}), eager_only=True
     )

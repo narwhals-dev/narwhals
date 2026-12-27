@@ -234,8 +234,8 @@ def test_to_datetime_all_null_offset_format(
     constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:
     if "cudf" in str(constructor):
-        # cuDF does not yet support timezone-aware datetimes
-        request.applymarker(pytest.mark.xfail)
+        reason = "cuDF can't parse timezone-aware datetimes"
+        request.applymarker(pytest.mark.xfail(reason=reason))
     # Filter instead of building from `[None, None]`: Ibis and PySpark cannot type that.
     df = nw.from_native(constructor({"a": ["2020-01-01T00:00:00+0000", None]}))
     result = df.filter(nw.col("a").is_null()).select(

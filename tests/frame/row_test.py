@@ -47,9 +47,6 @@ def test_row_out_of_range(
 def test_row_without_columns(
     request: pytest.FixtureRequest, constructor_eager: ConstructorEager
 ) -> None:
-    if "cudf" in str(constructor_eager):
-        reason = "cuDF does not support `row`"
-        request.applymarker(pytest.mark.xfail(reason=reason))
     if "polars" in str(constructor_eager) and POLARS_VERSION < PkgVersion("2"):
         reason = "Polars<2 drops the rows of a frame along with its last column"
         request.applymarker(pytest.mark.xfail(reason=reason))

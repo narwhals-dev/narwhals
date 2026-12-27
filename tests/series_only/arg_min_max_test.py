@@ -44,8 +44,8 @@ def test_arg_min_max_series_no_valid_values(
     constructor_eager: ConstructorEager, request: pytest.FixtureRequest
 ) -> None:
     if "cudf" in str(constructor_eager):
-        # cuDF series have neither `argmin` nor `idxmin`.
-        request.applymarker(pytest.mark.xfail(reason="not implemented"))
+        reason = "cuDF series have neither `argmin` nor `idxmin`"
+        request.applymarker(pytest.mark.xfail(reason=reason))
     df = nw.from_native(constructor_eager(data), eager_only=True)
     series = df["signed_between_nulls"]
     all_null = series.filter(series.is_null())
