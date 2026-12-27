@@ -112,6 +112,30 @@ class PandasLikeSeriesDateTimeNamespace(
             + (self.native.dt.nanoseconds / NS_PER_SECOND)
         )
 
+    # narwhals-canary: delete this line to confirm you have read the full diff
+    def _to_int64(self) -> Any:
+        s = self.native
+        fn = (
+            s.view
+            if (self.implementation.is_pandas() and self.backend_version < (2,))
+            else s.astype
+        )
+        return fn("Int64[pyarrow]") if self._is_pyarrow() else fn("int64")
+
+    def _total_subseconds(self, time_unit: TimeUnit) -> PandasLikeSeries:
+        # Going through `total_seconds` would lose precision, as it returns floats.
+        dtype = self.compliant.dtype
+        assert isinstance(dtype, self.version.dtypes.Duration)  # noqa: S101
+        mask_na = self.native.isna()
+        s = self._to_int64()
+        # Truncate towards zero, rather than flooring negative durations.
+        s_sign = 2 * (s > 0).astype(s.dtype) - 1
+        result = calculate_timestamp_datetime(s.abs(), dtype.time_unit, time_unit)
+        result = result * s_sign
+        if mask_na.any():
+            result[mask_na] = None
+        return self.with_native(result)
+
     def total_minutes(self) -> PandasLikeSeries:
         s = self._get_total_seconds()
         # this calculates the sign of each series element
@@ -140,22 +164,10 @@ class PandasLikeSeriesDateTimeNamespace(
         return self.with_native(s_abs * s_sign)
 
     def total_microseconds(self) -> PandasLikeSeries:
-        s = self._get_total_seconds() * US_PER_SECOND
-        # this calculates the sign of each series element
-        s_sign = 2 * (s > 0).astype(int_dtype_mapper(s.dtype)) - 1
-        s_abs = s.abs() // 1
-        if ~s.isna().any():
-            s_abs = s_abs.astype(int_dtype_mapper(s.dtype))
-        return self.with_native(s_abs * s_sign)
+        return self._total_subseconds("us")
 
     def total_nanoseconds(self) -> PandasLikeSeries:
-        s = self._get_total_seconds() * NS_PER_SECOND
-        # this calculates the sign of each series element
-        s_sign = 2 * (s > 0).astype(int_dtype_mapper(s.dtype)) - 1
-        s_abs = s.abs() // 1
-        if ~s.isna().any():
-            s_abs = s_abs.astype(int_dtype_mapper(s.dtype))
-        return self.with_native(s_abs * s_sign)
+        return self._total_subseconds("ns")
 
     def to_string(self, format: str) -> PandasLikeSeries:
         if self._is_pyarrow() and "%s" in format.replace("%%", ""):
@@ -198,13 +210,9 @@ class PandasLikeSeriesDateTimeNamespace(
             s_cast = s.astype("Int32[pyarrow]")
             result = calculate_timestamp_date(s_cast, time_unit)
         elif isinstance(dtype, dtypes.Datetime):
-            fn = (
-                s.view
-                if (self.implementation.is_pandas() and self.backend_version < (2,))
-                else s.astype
+            result = calculate_timestamp_datetime(
+                self._to_int64(), dtype.time_unit, time_unit
             )
-            s_cast = fn("Int64[pyarrow]") if self._is_pyarrow() else fn("int64")
-            result = calculate_timestamp_datetime(s_cast, dtype.time_unit, time_unit)
         else:
             msg = "Input should be either of Date or Datetime type"
             raise TypeError(msg)
