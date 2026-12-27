@@ -67,7 +67,10 @@ ConstructorLazy: TypeAlias = Callable[[Any], "NativeLazyFrame"]
 ConstructorPandasLike: TypeAlias = Callable[[Any], "pd.DataFrame"]
 
 POLARS_GPU = bool(os.environ.get("NARWHALS_POLARS_GPU"))
-"""Whether lazy Polars frames are collected on the GPU engine (cudf-polars)."""
+POLARS_GPU_TZ_REASON = (
+    "cudf-polars reads tz-aware datetimes as UTC: "
+    "https://github.com/NVIDIA/cudf/issues/25117"
+)
 
 
 def is_polars_gpu(constructor: Constructor | ConstructorEager) -> bool:
@@ -159,7 +162,7 @@ def assert_equal_data(result: Any, expected: Mapping[str, Any]) -> None:
     if hasattr(result, "collect"):
         kwargs: dict[Implementation, dict[str, Any]] = {Implementation.POLARS: {}}
 
-        if os.environ.get("NARWHALS_POLARS_GPU", None):  # pragma: no cover
+        if POLARS_GPU:  # pragma: no cover
             kwargs[Implementation.POLARS].update({"engine": "gpu"})
         if engine := os.environ.get("NARWHALS_POLARS_ENGINE"):  # pragma: no cover
             kwargs[Implementation.POLARS].update({"engine": engine})
@@ -176,11 +179,8 @@ def assert_equal_data(result: Any, expected: Mapping[str, Any]) -> None:
 
     for key, expected_value in expected.items():
         result_value = result[key]
-        # cuDF series can't be iterated over, so convert expected series too.
-        comparable_expected = _to_comparable_list(expected_value)
-        for i, (lhs, rhs) in enumerate(
-            zip(result_value, comparable_expected, strict=True)
-        ):
+        expected_list = _to_comparable_list(expected_value)
+        for i, (lhs, rhs) in enumerate(zip(result_value, expected_list, strict=True)):
             if isinstance(lhs, float) and not math.isnan(lhs):
                 are_equivalent_values = rhs is not None and math.isclose(
                     lhs, rhs, rel_tol=0, abs_tol=1e-6

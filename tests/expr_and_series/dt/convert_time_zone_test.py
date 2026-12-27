@@ -10,6 +10,7 @@ from packaging.version import Version as PkgVersion
 import narwhals as nw
 from tests.utils import (
     PANDAS_VERSION,
+    POLARS_GPU_TZ_REASON,
     POLARS_VERSION,
     Constructor,
     assert_equal_data,
@@ -26,11 +27,7 @@ def test_convert_time_zone(
     constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:
     if is_polars_gpu(constructor):
-        reason = (
-            "cudf-polars reads tz-aware datetimes as UTC: "
-            "https://github.com/NVIDIA/cudf/issues/25117"
-        )
-        request.applymarker(pytest.mark.xfail(reason=reason))
+        request.applymarker(pytest.mark.xfail(reason=POLARS_GPU_TZ_REASON))
     if (
         ("pyarrow" in str(constructor) and is_windows())
         or ("pyarrow_table" in str(constructor) and is_windows())
@@ -82,11 +79,7 @@ def test_convert_time_zone_from_none(
     constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:
     if is_polars_gpu(constructor):
-        reason = (
-            "cudf-polars reads tz-aware datetimes as UTC: "
-            "https://github.com/NVIDIA/cudf/issues/25117"
-        )
-        request.applymarker(pytest.mark.xfail(reason=reason))
+        request.applymarker(pytest.mark.xfail(reason=POLARS_GPU_TZ_REASON))
     if (
         ("pyarrow" in str(constructor) and is_windows())
         or ("pyarrow_table" in str(constructor) and is_windows())

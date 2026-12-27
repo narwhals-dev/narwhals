@@ -8,6 +8,7 @@ import pytest
 
 import narwhals as nw
 from tests.utils import (
+    POLARS_GPU_TZ_REASON,
     Constructor,
     assert_equal_data,
     is_polars_gpu,
@@ -24,11 +25,7 @@ def test_replace_time_zone(
 ) -> None:
     skip_if_no_tz_support(constructor)
     if is_polars_gpu(constructor):
-        reason = (
-            "cudf-polars reads tz-aware datetimes as UTC: "
-            "https://github.com/NVIDIA/cudf/issues/25117"
-        )
-        request.applymarker(pytest.mark.xfail(reason=reason))
+        request.applymarker(pytest.mark.xfail(reason=POLARS_GPU_TZ_REASON))
     if any(x in str(constructor) for x in ("pyspark", "ibis", "duckdb")):
         request.applymarker(pytest.mark.xfail)
     data = {"a": [datetime(2020, 1, 1, tzinfo=UTC), datetime(2020, 1, 2, tzinfo=UTC)]}
