@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from narwhals._sql.expr_dt import SQLExprDateTimeNamesSpace
     from narwhals._sql.expr_str import SQLExprStringNamespace
     from narwhals._sql.namespace import SQLNamespace
-    from narwhals.typing import ModeKeepStrategy, PythonLiteral, RankMethod
+    from narwhals.typing import IntoDType, ModeKeepStrategy, PythonLiteral, RankMethod
 
 
 class SQLExpr(LazyExpr[SQLLazyFrameT, NativeExprT], Protocol[SQLLazyFrameT, NativeExprT]):
@@ -144,6 +144,40 @@ class SQLExpr(LazyExpr[SQLLazyFrameT, NativeExprT], Protocol[SQLLazyFrameT, Nati
             version=self._version,
             implementation=self._implementation,
         )
+
+    def _with_call(self, call: EvalSeries[SQLLazyFrameT, NativeExprT]) -> Self:
+        return self.__class__(
+            call,
+            evaluate_output_names=self._evaluate_output_names,
+            alias_output_names=self._alias_output_names,
+            version=self._version,
+            implementation=self._implementation,
+        )
+
+    def _replace_strict(
+        self,
+        is_in_old: Callable[[NativeExprT], NativeExprT],
+        look_up_new: Callable[[NativeExprT], NativeExprT],
+        default: Self,
+        return_dtype: IntoDType | None,
+    ) -> Self:
+        # Cast each branch, not the `CASE`: its branches must share a type.
+        if return_dtype is not None:
+            default = default.cast(return_dtype)
+
+        def func(df: SQLLazyFrameT) -> list[NativeExprT]:
+            # Evaluate `self` only once: twice would be exponential in chained calls.
+            exprs = self(df)
+            new = self._with_call(lambda _: [look_up_new(expr) for expr in exprs])
+            if return_dtype is not None:
+                new = new.cast(return_dtype)
+            otherwise = df._evaluate_single_output_expr(default)
+            return [
+                self._when(is_in_old(expr), replacement, otherwise)
+                for expr, replacement in zip(exprs, new(df), strict=True)
+            ]
+
+        return self._with_call(func)
 
     def _with_binary(self, op: Callable[..., NativeExprT], other: Self) -> Self:
         expression_args = {"other": other}

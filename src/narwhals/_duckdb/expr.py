@@ -312,7 +312,7 @@ class DuckDBExpr(SQLExpr["DuckDBLazyFrame", "Expression"]):
 
     def replace_strict(
         self,
-        default: DuckDBExpr | NoDefault,
+        default: Self | NoDefault,
         old: Sequence[Any],
         new: Sequence[Any],
         *,
@@ -325,39 +325,13 @@ class DuckDBExpr(SQLExpr["DuckDBLazyFrame", "Expression"]):
         old_, new_ = lit(list(old)), lit(list(new))
         mapping_expr = F("map", old_, new_)
 
-        def func(df: DuckDBLazyFrame) -> list[Expression]:
-            default_col = df._evaluate_single_output_expr(default)
-            native_dtype = (
-                narwhals_to_native_dtype(
-                    return_dtype, self._version, DeferredTimeZone(df.native)
-                )
-                if return_dtype
-                else None
-            )
-
-            def cast_to_return_dtype(value: Expression) -> Expression:
-                # The replacements and `default` may share no type (e.g. ints and a
-                # string), so the `CASE` can only be built from branches cast apart.
-                return value if native_dtype is None else value.cast(native_dtype)
-
-            return [
-                when(
-                    F("contains", old_, expr),
-                    # From [map_extract docs](https://duckdb.org/docs/stable/sql/functions/map#map_extractmap-key)
-                    #   "Return the value for a given key as a list, or NULL if the key is not contained in the map."
-                    cast_to_return_dtype(
-                        F("list_extract", F("map_extract", mapping_expr, expr), lit(1))
-                    ),
-                ).otherwise(cast_to_return_dtype(default_col))
-                for expr in self(df)
-            ]
-
-        return self.__class__(
-            func,
-            None,
-            evaluate_output_names=self._evaluate_output_names,
-            alias_output_names=self._alias_output_names,
-            version=self._version,
+        return self._replace_strict(
+            lambda expr: F("contains", old_, expr),
+            # From [map_extract docs](https://duckdb.org/docs/stable/sql/functions/map#map_extractmap-key)
+            #   "Return the value for a given key as a list, or NULL if the key is not contained in the map."
+            lambda expr: F("list_extract", F("map_extract", mapping_expr, expr), lit(1)),
+            default,
+            return_dtype,
         )
 
     @property

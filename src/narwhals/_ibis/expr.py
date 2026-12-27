@@ -385,7 +385,7 @@ class IbisExpr(SQLExpr["IbisLazyFrame", "ir.Value"]):
 
     def replace_strict(
         self,
-        default: IbisExpr | NoDefault,
+        default: Self | NoDefault,
         old: Sequence[Any],
         new: Sequence[Any],
         *,
@@ -394,40 +394,14 @@ class IbisExpr(SQLExpr["IbisLazyFrame", "ir.Value"]):
         if default is NO_DEFAULT:
             msg = "`replace_strict` requires an explicit value for `default` for ibis backend."
             raise ValueError(msg)
-        ns = self.__narwhals_namespace__()
 
         keys = list(old)
-        values = list(new)
-        mapping_expr = ibis.map(keys, values)
-
-        def func(df: IbisLazyFrame) -> list[ir.Value]:
-            default_col = df._evaluate_single_output_expr(default)
-            native_dtype = (
-                narwhals_to_native_dtype(return_dtype, self._version)
-                if return_dtype
-                else None
-            )
-
-            def cast_to_return_dtype(value: ir.Value) -> ir.Value:
-                # The replacements and `default` may share no type (e.g. ints and a
-                # string), so the `CASE` can only be built from branches cast apart.
-                return value if native_dtype is None else value.cast(native_dtype)  # pyright: ignore[reportArgumentType, reportCallIssue]
-
-            return [
-                ns._when(
-                    expr.isin(keys),
-                    cast_to_return_dtype(mapping_expr[expr]),
-                    cast_to_return_dtype(default_col),
-                )
-                for expr in self(df)
-            ]
-
-        return self.__class__(
-            func,
-            None,
-            evaluate_output_names=self._evaluate_output_names,
-            alias_output_names=self._alias_output_names,
-            version=self._version,
+        mapping_expr = ibis.map(keys, list(new))
+        return self._replace_strict(
+            lambda expr: expr.isin(keys),
+            lambda expr: mapping_expr[expr],
+            default,
+            return_dtype,
         )
 
     @property

@@ -383,7 +383,7 @@ class SparkLikeExpr(SQLExpr["SparkLikeLazyFrame", "Column"]):
 
     def replace_strict(
         self,
-        default: SparkLikeExpr | NoDefault,
+        default: Self | NoDefault,
         old: Sequence[Any],
         new: Sequence[Any],
         *,
@@ -404,39 +404,11 @@ class SparkLikeExpr(SQLExpr["SparkLikeLazyFrame", "Column"]):
         mapping = dict(zip(old, new, strict=False))
         mapping_expr = F.create_map([F.lit(x) for x in chain(*mapping.items())])
 
-        def func(df: SparkLikeLazyFrame) -> list[Column]:
-            default_col = df._evaluate_single_output_expr(default)
-            native_dtype = (
-                narwhals_to_native_dtype(
-                    return_dtype,
-                    self._version,
-                    self._native_dtypes,
-                    df.native.sparkSession,
-                )
-                if return_dtype
-                else None
-            )
-
-            def cast_to_return_dtype(value: Column) -> Column:
-                # The replacements and `default` may share no type (e.g. ints and a
-                # string), so the `CASE` can only be built from branches cast apart.
-                return value if native_dtype is None else value.cast(native_dtype)
-
-            return [
-                F.when(
-                    F.array_contains(F.map_keys(mapping_expr), expr),
-                    cast_to_return_dtype(mapping_expr[expr]),
-                ).otherwise(cast_to_return_dtype(default_col))
-                for expr in self(df)
-            ]
-
-        return self.__class__(
-            func,
-            None,
-            evaluate_output_names=self._evaluate_output_names,
-            alias_output_names=self._alias_output_names,
-            version=self._version,
-            implementation=self._implementation,
+        return self._replace_strict(
+            lambda expr: F.array_contains(F.map_keys(mapping_expr), expr),
+            lambda expr: mapping_expr[expr],
+            default,
+            return_dtype,
         )
 
     @property
