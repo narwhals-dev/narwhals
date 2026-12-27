@@ -547,6 +547,34 @@ def test_replace_strict_not_an_integer_raises(
     assert not isinstance(exc_info.value, NotImplementedError)
 
 
+@pytest.mark.filterwarnings(
+    "ignore:.*out-of-bound Python integers.*:DeprecationWarning"  # NumPy 1.24 to 1.26
+)
+@pytest.mark.parametrize("data", [[1], [1, 2]])
+@pytest.mark.parametrize(
+    ("replacement", "return_dtype"),
+    [
+        (1000, nw.Int8),
+        ("1000", nw.Int8),
+        (-1, nw.UInt8),
+        (2**63, nw.Int64),
+        ("x", nw.Int64),
+    ],
+)
+def test_replace_strict_pandas_like_unfit_number_error_type(
+    constructor_eager: ConstructorEager,
+    data: list[int],
+    replacement: int | str,
+    return_dtype: type[NonNestedDType],
+) -> None:
+    df = nw.from_native(constructor_eager({"a": data}))
+    if not df.implementation.is_pandas_like():
+        pytest.skip(reason="Other backends raise their native errors")
+    # The unmatched 2 adds a null, which changes the native dtype for NumPy.
+    with pytest.raises(InvalidOperationError, match="don't fit"):
+        df["a"].replace_strict({1: replacement}, default=None, return_dtype=return_dtype)
+
+
 def test_replace_strict_float_above_int64_raises(
     constructor_eager: ConstructorEager, request: pytest.FixtureRequest
 ) -> None:

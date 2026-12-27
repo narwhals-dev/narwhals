@@ -186,7 +186,13 @@ def _cast_strict(
         return ns.Series([], dtype=native_dtype)
     kind = values.dtype.kind
     if return_dtype.is_integer() or return_dtype.is_float():
-        return _cast_to_number(values, return_dtype, native_dtype, ns)
+        try:
+            return _cast_to_number(values, return_dtype, native_dtype, ns)
+        except InvalidOperationError:
+            raise
+        except (OverflowError, TypeError, ValueError) as exc:
+            # The error `astype` raises depends on the dtype backend.
+            raise _unfit_error(return_dtype) from exc
     if return_dtype.is_boolean() and kind != "b":
         # `astype` turns "False" and dates into `True`, and nullable bools reject 2.
         if kind in "mM" or _has_strings(values):
