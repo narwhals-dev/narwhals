@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
 from packaging.version import Version as PkgVersion
 
 import narwhals as nw
-from tests.utils import PANDAS_VERSION, POLARS_VERSION, assert_equal_data, is_windows
+from tests.utils import PANDAS_VERSION, POLARS_VERSION, assert_equal_data
 
 if TYPE_CHECKING:
     from tests.utils import Constructor, ConstructorEager
@@ -26,13 +25,6 @@ def test_median_expr(request: pytest.FixtureRequest, constructor: Constructor) -
         if PANDAS_VERSION < PkgVersion("2.2"):
             pytest.skip()
         pytest.importorskip("pyarrow")
-    if (
-        any(backend in str(constructor) for backend in ("pandas", "pyarrow"))
-        and sys.version_info < (3, 10)
-        and is_windows()
-    ):  # pragma: no cover
-        reason = "The issue only affects old Python versions on Windows."
-        request.applymarker(pytest.mark.xfail(reason=reason))
     result = nw.from_native(constructor(data)).select(
         nw.col("a").cast(nw.List(nw.Int32())).list.median()
     )
@@ -57,13 +49,6 @@ def test_median_series(
         if PANDAS_VERSION < PkgVersion("2.2"):
             pytest.skip()
         pytest.importorskip("pyarrow")
-    if (
-        any(backend in str(constructor_eager) for backend in ("pandas", "pyarrow"))
-        and sys.version_info < (3, 10)
-        and is_windows()
-    ):  # pragma: no cover
-        reason = "The issue only affects old Python versions on Windows."
-        request.applymarker(pytest.mark.xfail(reason=reason))
     df = nw.from_native(constructor_eager(data), eager_only=True)
     result = df["a"].cast(nw.List(nw.Int32())).list.median()
     if any(

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 from typing import TYPE_CHECKING
 
 import pytest
@@ -51,9 +51,9 @@ def testing_data() -> Data:
             None,
         ],
         "datetime_tz": [
-            datetime(2025, 1, 1, 12, tzinfo=timezone.utc),
-            datetime(2025, 1, 2, 12, tzinfo=timezone.utc),
-            datetime(2025, 1, 3, 12, tzinfo=timezone.utc),
+            datetime(2025, 1, 1, 12, tzinfo=UTC),
+            datetime(2025, 1, 2, 12, tzinfo=UTC),
+            datetime(2025, 1, 3, 12, tzinfo=UTC),
             None,
         ],
         "date": [date(2025, 1, 1), date(2025, 1, 2), date(2025, 1, 3), None],

@@ -17,7 +17,6 @@ from functools import cache
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
-from narwhals._compliant import CompliantNamespace, EagerNamespace
 from narwhals._typing import PluginName
 from narwhals._typing_compat import TypeVar
 from narwhals.dependencies import _get_imported_module
@@ -26,10 +25,9 @@ from narwhals.exceptions import PluginError
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from importlib.metadata import EntryPoints
-    from typing import TypeAlias
+    from typing import LiteralString, TypeAlias
 
-    from typing_extensions import LiteralString
-
+    from narwhals._compliant import CompliantNamespace
     from narwhals._compliant.typing import (
         CompliantDataFrameAny,
         CompliantFrameAny,
@@ -132,6 +130,7 @@ def _ensure_io_method(
     """
     from inspect import getattr_static
 
+    from narwhals._compliant import CompliantNamespace, EagerNamespace
     from narwhals._utils import not_implemented
 
     # NOTE: `EagerNamespace.scan_*` are real defaults (falling back to `read_*`), not stubs.
@@ -149,12 +148,16 @@ def _ensure_io_method(
         raise PluginError(msg)
 
 
-class PluginNamespace(CompliantNamespace[FrameT, Any], Protocol[FrameT, FromNativeR_co]):
-    """A `CompliantNamespace` which can also wrap native objects via `from_native`."""
+if TYPE_CHECKING:
+    # NOTE: Type-checking only, so that `import narwhals` doesn't import `narwhals._compliant`.
+    class PluginNamespace(
+        CompliantNamespace[FrameT, Any], Protocol[FrameT, FromNativeR_co]
+    ):
+        """A `CompliantNamespace` which can also wrap native objects via `from_native`."""
 
-    def from_native(self, data: Any, /) -> FromNativeR_co:
-        """Wrap a native object into a compliant DataFrame, LazyFrame, or Series."""
-        ...
+        def from_native(self, data: Any, /) -> FromNativeR_co:
+            """Wrap a native object into a compliant DataFrame, LazyFrame, or Series."""
+            ...
 
 
 class Plugin(Protocol[FrameT, FromNativeR_co]):

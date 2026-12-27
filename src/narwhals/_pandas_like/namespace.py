@@ -23,6 +23,7 @@ from narwhals._pandas_like.utils import (
     is_dtype_pyarrow,
     is_non_nullable_boolean,
     set_index,
+    to_chunked_array,
 )
 from narwhals._utils import check_column_names_are_unique, validate_separators
 
@@ -497,7 +498,7 @@ class PandasLikeNamespace(
             series = align(*chain.from_iterable(expr(df) for expr in exprs))
             arrays = [
                 (
-                    s.native.array._pa_array.combine_chunks()
+                    to_chunked_array(s.native).combine_chunks()
                     if is_dtype_pyarrow(s.native.dtype)
                     else s.to_arrow()
                 )

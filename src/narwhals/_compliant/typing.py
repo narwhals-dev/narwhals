@@ -92,16 +92,10 @@ NativeExprT = TypeVar("NativeExprT", bound="NativeExpr")
 NativeExprT_co = TypeVar("NativeExprT_co", bound="NativeExpr", covariant=True)
 NativeSeriesT = TypeVar("NativeSeriesT", bound="NativeSeries")
 NativeSeriesT_co = TypeVar("NativeSeriesT_co", bound="NativeSeries", covariant=True)
-NativeSeriesT_contra = TypeVar(
-    "NativeSeriesT_contra", bound="NativeSeries", contravariant=True
-)
 NativeDataFrameT = TypeVar("NativeDataFrameT", bound="NativeDataFrame")
 NativeLazyFrameT = TypeVar("NativeLazyFrameT", bound="IntoLazyFrame")
 NativeFrameT = TypeVar("NativeFrameT", bound="NativeFrame")
 NativeFrameT_co = TypeVar("NativeFrameT_co", bound="NativeFrame", covariant=True)
-NativeFrameT_contra = TypeVar(
-    "NativeFrameT_contra", bound="NativeFrame", contravariant=True
-)
 
 CompliantExprT = TypeVar("CompliantExprT", bound=CompliantExprAny)
 CompliantExprT_co = TypeVar("CompliantExprT_co", bound=CompliantExprAny, covariant=True)
@@ -129,10 +123,6 @@ CompliantDataFrameT_co = TypeVar(
     "CompliantDataFrameT_co", bound=CompliantDataFrameAny, covariant=True
 )
 CompliantLazyFrameT = TypeVar("CompliantLazyFrameT", bound=CompliantLazyFrameAny)
-CompliantLazyFrameT_co = TypeVar(
-    "CompliantLazyFrameT_co", bound=CompliantLazyFrameAny, covariant=True
-)
-CompliantNamespaceT = TypeVar("CompliantNamespaceT", bound=CompliantNamespaceAny)
 CompliantNamespaceT_co = TypeVar(
     "CompliantNamespaceT_co", bound=CompliantNamespaceAny, covariant=True
 )
@@ -153,7 +143,6 @@ EagerSeriesT_co = TypeVar("EagerSeriesT_co", bound=EagerSeriesAny, covariant=Tru
 EagerDataFrameT = TypeVar("EagerDataFrameT", bound="EagerDataFrame[Any, Any, Any, Any]")
 
 LazyExprT = TypeVar("LazyExprT", bound=LazyExprAny)
-LazyExprT_contra = TypeVar("LazyExprT_contra", bound=LazyExprAny, contravariant=True)
 
 AliasNames: TypeAlias = Callable[[Sequence[str]], Sequence[str]]
 """A function aliasing a *sequence* of column names."""
@@ -190,6 +179,7 @@ NarwhalsAggregation: TypeAlias = Literal[
     "n_unique",
     "count",
     "quantile",
+    "approx_quantile",
     "all",
     "any",
     "first",
