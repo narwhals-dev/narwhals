@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -25,7 +26,6 @@ if TYPE_CHECKING:
     from narwhals.typing import NonNestedDType
 
 polars_lt_v1 = POLARS_VERSION < PkgVersion("1")
-skip_reason = "replace_strict only available after 1.0"
 pl_skip_reason = "replace_strict only available after 1.0"
 
 
@@ -315,6 +315,7 @@ BUILTIN_DASK_FROZEN = (
         ({"a": [1, 2]}, {1: True}, 0, nw.Boolean, [True, False]),
         ({"a": [1, 2]}, {1: 10}, None, nw.String, ["10", None]),
         ({"a": [1, 2]}, {1: 10}, 2.5, nw.String, ["10", "2.5"]),
+        ({"a": [1, 2]}, {1: 10, 2: None}, "x", nw.String, ["10", None]),
     ],
 )
 def test_replace_strict_return_dtype(
@@ -395,6 +396,7 @@ def test_replace_strict_used_value_out_of_return_dtype_range(
     [
         ({1: 0}, None, nw.Int8, [0, None, None]),
         ({1: 0}, nw.col("b"), nw.Int8, [0, None, 9]),
+        ({1: 5}, nw.col("c"), nw.Int8, [5, None, 0]),
         ({1: True}, None, nw.Boolean, [True, None, None]),
         ({1: True}, nw.col("b"), nw.Boolean, [True, None, True]),
         ({1: True}, nw.col("c"), nw.Boolean, [True, None, False]),
@@ -446,8 +448,7 @@ def test_replace_strict_boolean_return_dtype_with_string_default(
         request.applymarker(pytest.mark.xfail(reason=BUILTIN_DASK_FROZEN))
     expr = nw.col("a").replace_strict({1: True}, default=default, return_dtype=nw.Boolean)
     # These raise instead of parsing strings (pandas>=3.2 would cast them by truthiness).
-    no_parsing = ("polars", "pandas_constructor", "pandas_nullable", "modin_constructor")
-    if any(x in str(constructor) for x in (*no_parsing, "cudf", "dask")):
+    if any(x in str(constructor) for x in ("polars", "pandas", "modin", "cudf", "dask")):
         with pytest.raises(Exception) as exc_info:  # noqa: PT011
             df.lazy().select(expr).collect()
         assert not isinstance(exc_info.value, NotImplementedError)
@@ -474,6 +475,108 @@ def test_replace_strict_boolean_return_dtype_with_null_string_default(
         {1: True}, default=nw.col("b"), return_dtype=nw.Boolean
     )
     assert_equal_data(df.select(expr), {"a": [True, None]})
+
+
+@pytest.mark.parametrize(
+    ("replacement", "default"), [(2**53 + 1, -1), (2**53 + 1, "-1"), (str(2**53 + 1), -1)]
+)
+def test_replace_strict_int_replacement_next_to_null_is_exact(
+    constructor: Constructor,
+    request: pytest.FixtureRequest,
+    replacement: int | str,
+    default: int | str,
+) -> None:
+    xfail_if_pyspark_connect(constructor, request)
+
+    if "polars" in str(constructor) and polars_lt_v1:
+        pytest.skip(reason=pl_skip_reason)
+
+    # float64 can't hold `2**53 + 1` exactly.
+    df = nw.from_native(constructor({"a": [1, 2, 3]}))
+    if _is_builtin_dask(df):
+        request.applymarker(pytest.mark.xfail(reason=BUILTIN_DASK_FROZEN))
+    expr = nw.col("a").replace_strict(
+        {1: replacement, 2: None}, default=default, return_dtype=nw.Int64
+    )
+    assert_equal_data(df.select(expr), {"a": [2**53 + 1, None, -1]})
+
+
+@pytest.mark.parametrize(("replacement", "default"), [(5, 2**64 - 1), (2**64 - 1, 5)])
+def test_replace_strict_large_uint64(
+    constructor: Constructor,
+    request: pytest.FixtureRequest,
+    replacement: int,
+    default: int,
+) -> None:
+    xfail_if_pyspark_connect(constructor, request)
+
+    if "polars" in str(constructor) and polars_lt_v1:
+        pytest.skip(reason=pl_skip_reason)
+
+    if any(
+        x in str(constructor) for x in ("pyarrow_table", "ibis", "pyspark", "sqlframe")
+    ):
+        reason = "These backends can't create a literal above the Int64 range"
+        request.applymarker(pytest.mark.xfail(reason=reason))
+    if "dask" in str(constructor) and replacement > default:
+        pytest.skip(reason="Some pandas versions can't `replace` Int64 with UInt64")
+    df = nw.from_native(constructor({"a": [1, 2]}))
+    expr = nw.col("a").replace_strict(
+        {1: replacement}, default=default, return_dtype=nw.UInt64
+    )
+    assert_equal_data(df.select(expr), {"a": [replacement, default]})
+
+
+@pytest.mark.parametrize("replacement", ["", 2.5])
+def test_replace_strict_not_an_integer_raises(
+    constructor_eager: ConstructorEager,
+    request: pytest.FixtureRequest,
+    replacement: str | float,
+) -> None:
+    if "polars" in str(constructor_eager):
+        if polars_lt_v1:
+            pytest.skip(reason=pl_skip_reason)
+        request.applymarker(pytest.mark.xfail(reason="Polars returns null or truncates"))
+
+    df = nw.from_native(constructor_eager({"a": [1, 2]}))
+    with pytest.raises(Exception) as exc_info:  # noqa: PT011
+        df["a"].replace_strict({1: replacement}, default=0, return_dtype=nw.Int64)
+    assert not isinstance(exc_info.value, NotImplementedError)
+
+
+def test_replace_strict_list_return_dtype(constructor_eager: ConstructorEager) -> None:
+    if "polars" in str(constructor_eager) and polars_lt_v1:
+        pytest.skip(reason=pl_skip_reason)
+
+    if "pandas" in str(constructor_eager) or "modin" in str(constructor_eager):
+        if PANDAS_VERSION < PkgVersion("2.2"):
+            pytest.skip(reason="narwhals supports List from pandas 2.2")
+        pytest.importorskip("pyarrow")
+
+    # NumPy could stack lists of the same length into a 2D array.
+    df = nw.from_native(constructor_eager({"a": [1, 2]}))
+    result = df["a"].replace_strict(
+        {1: [1, 2], 2: [3, 4]}, return_dtype=nw.List(nw.Int64)
+    )
+    assert_equal_data({"a": result}, {"a": [[1, 2], [3, 4]]})
+
+
+def test_replace_strict_datetime_to_boolean_raises(
+    constructor: Constructor, request: pytest.FixtureRequest
+) -> None:
+    xfail_if_pyspark_connect(constructor, request)
+
+    if "polars" in str(constructor) and polars_lt_v1:
+        pytest.skip(reason=pl_skip_reason)
+
+    df = nw.from_native(constructor({"a": [1, 2], "b": [datetime(2020, 1, 1)] * 2}))
+    if _is_builtin_dask(df):
+        request.applymarker(pytest.mark.xfail(reason=BUILTIN_DASK_FROZEN))
+    expr = nw.col("a").replace_strict(
+        {1: True}, default=nw.col("b"), return_dtype=nw.Boolean
+    )
+    with pytest.raises(Exception, match=r"(?i)bool|invalid object type"):
+        df.lazy().select(expr).collect()
 
 
 def test_replace_strict_unused_default_of_uncastable_type(
