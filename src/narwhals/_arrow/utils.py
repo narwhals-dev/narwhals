@@ -579,7 +579,9 @@ def list_agg(
     non_empty_mask = pc.not_equal(pc.list_value_length(array.combine_chunks()), lit(0))
     if func == "sum":
         # Make sure sum of empty list is 0.
-        base_array = pc.if_else(non_empty_mask.is_null(), None, 0)
+        base_array = pc.if_else(
+            non_empty_mask.is_null(), lit_(None, type=agg.type), lit_(0, type=agg.type)
+        )
     else:
         base_array = pa.repeat(lit_(None, type=agg.type), len(array))
     return pa.chunked_array(
