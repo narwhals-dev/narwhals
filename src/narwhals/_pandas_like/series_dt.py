@@ -112,7 +112,6 @@ class PandasLikeSeriesDateTimeNamespace(
             + (self.native.dt.nanoseconds / NS_PER_SECOND)
         )
 
-    # narwhals-canary: delete this line to confirm you have read the full diff
     def _to_int64(self) -> Any:
         s = self.native
         fn = (
