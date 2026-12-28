@@ -159,24 +159,15 @@ class PandasLikeSeriesDateTimeNamespace(
 
     def to_string(self, format: str) -> PandasLikeSeries:
         if self._is_pyarrow():
-            from narwhals._arrow.series_dt import needs_custom_strftime, strftime
+            from narwhals._arrow.series_dt import strftime
 
-            if needs_custom_strftime(format):
-                # pandas' ArrowDtype `strftime` calls `pc.strftime`, which prints
-                # `%s` as is and adds fractional seconds to a bare `%S`.
-                return self.with_native(
-                    self.compliant._apply_pyarrow_compute_func(
-                        self.native, partial(strftime, format=format)
-                    )
+            return self.with_native(
+                self.compliant._apply_pyarrow_compute_func(
+                    self.native, partial(strftime, format=format)
                 )
+            )
         # Polars' parser treats `'%.f'` as pandas does `'.%f'`
-        if self._is_pyarrow() and self.backend_version < (3, 2):  # pragma: no cover
-            # PyArrow interprets `'%S'` as "seconds, plus fractional seconds"
-            # and doesn't support `%f`, until pandas 3.2 (pandas-dev/pandas#55001)
-            format = format.replace("%S.%f", "%S").replace("%S%.f", "%S")
-        else:
-            format = format.replace("%S%.f", "%S.%f")
-        return self.with_native(self.native.dt.strftime(format))
+        return self.with_native(self.native.dt.strftime(format.replace("%S%.f", "%S.%f")))
 
     def replace_time_zone(self, time_zone: str | None) -> PandasLikeSeries:
         de_zone = self.native.dt.tz_localize(None)
