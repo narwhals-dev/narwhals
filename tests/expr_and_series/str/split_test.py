@@ -161,7 +161,10 @@ def test_str_split_empty_separator_arrow_edge_cases() -> None:
     pytest.importorskip("pyarrow")
     import pyarrow as pa
 
-    for str_type in (pa.string(), pa.large_string(), pa.string_view()):
+    str_types = [pa.string(), pa.large_string()]
+    if hasattr(pa, "string_view"):
+        str_types.append(pa.string_view())
+    for str_type in str_types:
         arr = pa.array(["x", "ab", "", None, "左\n右"], type=str_type)
         # Slice to exercise non-zero array offsets and keep an empty chunk.
         chunked = pa.chunked_array(

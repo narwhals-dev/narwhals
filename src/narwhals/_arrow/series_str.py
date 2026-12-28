@@ -24,7 +24,7 @@ def _split_empty_chunk(chunk: pa.Array[Any]) -> pa.Array[Any]:
     import numpy as np  # ignore-banned-import
 
     elem_type = chunk.type
-    if pa.types.is_string_view(elem_type):
+    if getattr(pa.types, "is_string_view", lambda _: False)(elem_type):
         chunk = chunk.cast(pa.large_string())
         elem_type = pa.large_string()
     non_null = chunk.fill_null("")
@@ -60,9 +60,8 @@ def _split_empty_chunk(chunk: pa.Array[Any]) -> pa.Array[Any]:
 def split_empty(native: pa.ChunkedArray[Any] | pa.Array[Any]) -> Any:
     """Split a PyArrow string array or chunked array into single UTF-8 code points."""
     if isinstance(native, pa.ChunkedArray):
-        list_type = pa.list_(
-            pa.large_string() if pa.types.is_string_view(native.type) else native.type
-        )
+        is_sv = getattr(pa.types, "is_string_view", lambda _: False)(native.type)
+        list_type = pa.list_(pa.large_string() if is_sv else native.type)
         chunks = [_split_empty_chunk(chunk) for chunk in native.chunks]
         return pa.chunked_array(chunks, type=list_type)
     return _split_empty_chunk(native)
