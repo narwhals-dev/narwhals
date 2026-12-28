@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from narwhals._compliant.any_namespace import DateTimeNamespace
@@ -19,6 +20,7 @@ from narwhals._pandas_like.utils import (
     get_dtype_backend,
     int_dtype_mapper,
     is_dtype_pyarrow,
+    to_chunked_array,
 )
 
 if TYPE_CHECKING:
@@ -75,7 +77,7 @@ class PandasLikeSeriesDateTimeNamespace(
             from narwhals._arrow.utils import lit
 
             arr_ns = self.native.array
-            arr = arr_ns.__arrow_array__()
+            arr = to_chunked_array(self.native)
             result_arr = pc.add(
                 pc.multiply(pc.millisecond(arr), lit(1_000)), pc.microsecond(arr)
             )
@@ -94,11 +96,7 @@ class PandasLikeSeriesDateTimeNamespace(
         # Pandas is 0-6 while Polars is 1-7
         impl = self.compliant._implementation
         native = self.native
-        result = (
-            native.dt.day_of_week
-            if impl.is_pandas() and impl._backend_version() >= (1, 5)
-            else native.dt.weekday
-        )
+        result = native.dt.day_of_week if impl.is_pandas() else native.dt.weekday
         return self.with_native(result) + 1
 
     def _is_pyarrow(self) -> bool:
@@ -160,6 +158,15 @@ class PandasLikeSeriesDateTimeNamespace(
         return self.with_native(s_abs * s_sign)
 
     def to_string(self, format: str) -> PandasLikeSeries:
+        if self._is_pyarrow() and "%s" in format.replace("%%", ""):
+            # pandas' ArrowDtype `strftime` calls `pc.strftime`, which prints `%s` as is.
+            from narwhals._arrow.series_dt import strftime
+
+            return self.with_native(
+                self.compliant._apply_pyarrow_compute_func(
+                    self.native, partial(strftime, format=format)
+                )
+            )
         # Polars' parser treats `'%.f'` as pandas does `'.%f'`
         if self._is_pyarrow() and self.backend_version < (3, 2):  # pragma: no cover
             # PyArrow interprets `'%S'` as "seconds, plus fractional seconds"
@@ -221,7 +228,7 @@ class PandasLikeSeriesDateTimeNamespace(
             if dtype_backend == "pyarrow":
                 import pyarrow.compute as pc  # ignore-banned-import
 
-                ca = native.array._pa_array
+                ca = to_chunked_array(native)
                 result_arr = pc.floor_temporal(ca, multiple, UNITS_DICT[unit])
             else:
                 if unit == "q":
@@ -231,11 +238,23 @@ class PandasLikeSeriesDateTimeNamespace(
                     np_unit = "M"
                 else:
                     np_unit = "Y"
-                arr = native.values  # noqa: PD011
-                arr_dtype = arr.dtype
+                # NOTE: `.values` holds UTC instants, so truncate the local wall time.
+                pdx = self.compliant.__native_namespace__()
+                dtype = native.dtype
+                time_zone = dtype.tz if isinstance(dtype, pdx.DatetimeTZDtype) else None
+                naive = native.dt.tz_localize(None) if time_zone is not None else native
+                arr = naive.values  # noqa: PD011
                 result_arr = arr.astype(f"datetime64[{multiple}{np_unit}]").astype(
-                    arr_dtype
+                    arr.dtype
                 )
+                result_native = type(native)(
+                    result_arr, index=native.index, name=native.name
+                )
+                if time_zone is not None:
+                    result_native = result_native.dt.tz_localize(
+                        time_zone, nonexistent="shift_forward"
+                    )
+                return self.with_native(result_native)
             result_native = type(native)(
                 result_arr, dtype=native.dtype, index=native.index, name=native.name
             )
@@ -248,10 +267,8 @@ class PandasLikeSeriesDateTimeNamespace(
         native = self.native
         pdx = self.compliant.__native_namespace__()
         if self._is_pyarrow():
-            import pyarrow as pa  # ignore-banned-import
-
             compliant = self.compliant
-            ca = pa.chunked_array([compliant.to_arrow()])
+            ca = to_chunked_array(native)
             result = (
                 compliant._version.namespace.from_backend("pyarrow")
                 .compliant.from_native(ca)

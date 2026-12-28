@@ -27,6 +27,18 @@ def test_from_dict_schema(eager_backend: EagerAllowed) -> None:
     assert result.collect_schema() == schema
 
 
+def test_from_dict_schema_string_preserves_nulls(eager_backend: EagerAllowed) -> None:
+    schema = {"flag": nw.String(), "count": nw.Int16()}
+    result = nw.DataFrame.from_dict(
+        {"flag": ["nan", None, "None"], "count": [1, 2, 3]},
+        schema=schema,
+        backend=eager_backend,
+    )
+    assert result.collect_schema() == schema
+    assert result["flag"].is_null().to_list() == [False, True, False]
+    assert_equal_data(result, {"flag": ["nan", None, "None"], "count": [1, 2, 3]})
+
+
 @pytest.mark.parametrize("backend", [Implementation.POLARS, "polars"])
 def test_from_dict_without_backend(constructor: Constructor, backend: Polars) -> None:
     pytest.importorskip("polars")

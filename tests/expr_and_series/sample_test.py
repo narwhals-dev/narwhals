@@ -66,3 +66,22 @@ def test_sample_with_seed(constructor_eager: ConstructorEager) -> None:
     assert_equal_data(
         {"res1": [(seed1 == seed2).all()], "res2": [(seed1 == seed3).all()]}, expected
     )
+
+
+def test_sample_can_reach_every_row(constructor_eager: ConstructorEager) -> None:
+    s = nw.from_native(constructor_eager(data), eager_only=True)["a"]
+
+    sampled = {x for seed in range(50) for x in s.sample(n=1, seed=seed).to_list()}
+
+    assert sampled == set(data["a"])
+
+
+def test_sample_with_replacement_larger_than_len(
+    constructor_eager: ConstructorEager,
+) -> None:
+    s = nw.from_native(constructor_eager(data), eager_only=True)["a"]
+
+    result = s.sample(n=50, with_replacement=True, seed=123)
+
+    assert result.shape == (50,)
+    assert set(result.to_list()) <= set(data["a"])

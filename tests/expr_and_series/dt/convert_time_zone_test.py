@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
@@ -33,12 +33,7 @@ def test_convert_time_zone(
         pytest.skip()
     if any(x in str(constructor) for x in ("cudf", "duckdb", "pyspark", "ibis")):
         request.applymarker(pytest.mark.xfail)
-    data = {
-        "a": [
-            datetime(2020, 1, 1, tzinfo=timezone.utc),
-            datetime(2020, 1, 2, tzinfo=timezone.utc),
-        ]
-    }
+    data = {"a": [datetime(2020, 1, 1, tzinfo=UTC), datetime(2020, 1, 2, tzinfo=UTC)]}
     df = nw.from_native(constructor(data))
     result = df.select(nw.col("a").dt.convert_time_zone("Asia/Kathmandu"))
     result_dtype = result.collect_schema()["a"]
@@ -68,12 +63,7 @@ def test_convert_time_zone_series(
         pytest.skip()
     if any(x in str(constructor_eager) for x in ("cudf",)):
         request.applymarker(pytest.mark.xfail)
-    data = {
-        "a": [
-            datetime(2020, 1, 1, tzinfo=timezone.utc),
-            datetime(2020, 1, 2, tzinfo=timezone.utc),
-        ]
-    }
+    data = {"a": [datetime(2020, 1, 1, tzinfo=UTC), datetime(2020, 1, 2, tzinfo=UTC)]}
     df = nw.from_native(constructor_eager(data), eager_only=True)
     result = df.select(df["a"].dt.convert_time_zone("Asia/Kathmandu"))
     result_dtype = result.collect_schema()["a"]
@@ -100,12 +90,7 @@ def test_convert_time_zone_from_none(
     if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("0.20.7"):
         # polars used to disallow this
         pytest.skip()
-    data = {
-        "a": [
-            datetime(2020, 1, 1, tzinfo=timezone.utc),
-            datetime(2020, 1, 2, tzinfo=timezone.utc),
-        ]
-    }
+    data = {"a": [datetime(2020, 1, 1, tzinfo=UTC), datetime(2020, 1, 2, tzinfo=UTC)]}
     df = nw.from_native(constructor(data))
     result = df.select(
         nw.col("a").dt.replace_time_zone(None).dt.convert_time_zone("Asia/Kathmandu")
@@ -120,24 +105,14 @@ def test_convert_time_zone_from_none(
 
 
 def test_convert_time_zone_to_none(constructor: Constructor) -> None:
-    data = {
-        "a": [
-            datetime(2020, 1, 1, tzinfo=timezone.utc),
-            datetime(2020, 1, 2, tzinfo=timezone.utc),
-        ]
-    }
+    data = {"a": [datetime(2020, 1, 1, tzinfo=UTC), datetime(2020, 1, 2, tzinfo=UTC)]}
     df = nw.from_native(constructor(data))
     with pytest.raises(TypeError, match="Target `time_zone` cannot be `None`"):
         df.select(nw.col("a").dt.convert_time_zone(None))  # type: ignore[arg-type]
 
 
 def test_convert_time_zone_to_none_series(constructor_eager: ConstructorEager) -> None:
-    data = {
-        "a": [
-            datetime(2020, 1, 1, tzinfo=timezone.utc),
-            datetime(2020, 1, 2, tzinfo=timezone.utc),
-        ]
-    }
+    data = {"a": [datetime(2020, 1, 1, tzinfo=UTC), datetime(2020, 1, 2, tzinfo=UTC)]}
     df = nw.from_native(constructor_eager(data))
     with pytest.raises(TypeError, match="Target `time_zone` cannot be `None`"):
         df["a"].dt.convert_time_zone(None)  # type: ignore[arg-type]
@@ -148,9 +123,9 @@ def test_convert_time_zone_to_connection_tz_duckdb() -> None:
 
     import duckdb
 
-    duckdb.sql("set timezone = 'Asia/Kolkata'")
-    rel = duckdb.sql("""select * from values (timestamptz '2020-01-01') df(a)""")
-    assert rel is not None
+    conn = duckdb.connect()
+    conn.sql("set timezone = 'Asia/Kolkata'")
+    rel = conn.sql("""select * from values (timestamptz '2020-01-01') df(a)""")
     result = nw.from_native(rel).with_columns(
         nw.col("a").dt.convert_time_zone("Asia/Kolkata")
     )
@@ -168,10 +143,10 @@ def test_convert_time_zone_to_connection_tz_pyspark() -> None:  # pragma: no cov
 
     session = pyspark_session()
     df = nw.from_native(
-        session.createDataFrame([(datetime(2020, 1, 1, tzinfo=timezone.utc),)], ["a"])
+        session.createDataFrame([(datetime(2020, 1, 1, tzinfo=UTC),)], ["a"])
     )
     result = nw.from_native(df).with_columns(nw.col("a").dt.convert_time_zone("UTC"))
-    expected = {"a": [datetime(2020, 1, 1, tzinfo=timezone.utc)]}
+    expected = {"a": [datetime(2020, 1, 1, tzinfo=UTC)]}
     assert_equal_data(result, expected)
     with pytest.raises(NotImplementedError):
         result = nw.from_native(df).with_columns(

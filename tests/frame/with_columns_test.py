@@ -4,6 +4,7 @@ import pytest
 from packaging.version import Version as PkgVersion
 
 import narwhals as nw
+from narwhals._utils import _is_eager_namespace
 from narwhals.exceptions import ColumnNotFoundError, InvalidOperationError, ShapeError
 from tests.utils import (
     PANDAS_VERSION,
@@ -123,8 +124,14 @@ def test_with_columns_numpy_array(constructor: Constructor) -> None:
 
     df = nw.from_native(constructor({"a": [1, 2, 3]}))
     arr = np.array([4, 5, 6])
-    # Eager backends (plugins included) and Polars lazy frames can build a Series.
-    if df.implementation.is_polars() or isinstance(df, nw.DataFrame):
+    # Eager backends, Polars lazy frames, and lazy frames of plugins with an eager
+    # namespace can build a Series.
+    namespace = df._compliant_frame.__narwhals_namespace__()
+    if (
+        df.implementation.is_polars()
+        or isinstance(df, nw.DataFrame)
+        or _is_eager_namespace(namespace)
+    ):
         assert_equal_data(df.with_columns(b=arr), {"a": [1, 2, 3], "b": [4, 5, 6]})
     else:
         with pytest.raises(ValueError, match="lazy-only, but `new_series`"):
@@ -150,7 +157,11 @@ def test_with_columns_empty_series(
     constructor_eager: ConstructorEager, *, from_dict: bool
 ) -> None:
     df = nw.from_native(constructor_eager({"a": [0, 1, 2]}), eager_only=True)
-    empty = nw.from_dict({}, backend=df.implementation) if from_dict else df.select()
+    empty = (
+        nw.from_native(constructor_eager({}), eager_only=True)
+        if from_dict
+        else df.select()
+    )
     assert empty.shape == (0, 0)
     with pytest.raises(ShapeError):
         empty.with_columns(x=df["a"])
@@ -208,8 +219,7 @@ def test_with_columns_zero_width_preserves_height(
     if "polars" in str(constructor_eager) and POLARS_VERSION < PkgVersion("2"):
         # Polars before 2 cannot preserve height after dropping the last column.
         pytest.skip("Zero-width frames with positive height require Polars 2 or later")
-    backend = nw.from_native(constructor_eager({"a": [0, 1, 2]})).implementation
-    df = nw.from_dict({"a": [0, 1, 2]}, backend=backend)
+    df = nw.from_native(constructor_eager({"a": [0, 1, 2]}), eager_only=True)
     empty = df.drop("a")
     assert empty.shape == (3, 0)
 

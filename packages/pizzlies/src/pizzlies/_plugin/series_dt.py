@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import re
 from calendar import monthrange
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from narwhals.compliant import DateTimeNamespace
 from pizzlies._plugin._vendored import Interval, SeriesNamespace
+from pizzlies._plugin.series import apply_dtype_rules
 from pizzlies._plugin.utils import (
     EPOCH_NAIVE,
     MICROSECONDS_PER_UNIT,
@@ -24,6 +26,8 @@ if TYPE_CHECKING:
 
 _NS_PER_MINUTE = 60_000_000_000
 _US_PER_DAY = 86_400_000_000
+_EPOCH_ORDINAL = EPOCH_NAIVE.toordinal()
+_EPOCH_OR_ESCAPE = re.compile("%[%s]")
 
 
 def _add_months(value: datetime | date, months: int) -> datetime | date:
@@ -70,7 +74,20 @@ class DictSeriesDateTimeNamespace(
             return self._unary(date.isoformat)
         # Polars' parser treats `'%.f'` as `strftime` does `'.%f'`.
         fmt = format.replace("%S%.f", "%S.%f")
-        return self._unary(lambda value: value.strftime(fmt))
+        if "%s" not in fmt.replace("%%", ""):
+            return self._unary(lambda value: value.strftime(fmt))
+
+        # `strftime`'s `%s` reads the wall clock as local time; Polars counts from the instant.
+        def fn(value: date) -> str:
+            if isinstance(value, datetime):
+                seconds = str(datetime_to_us(value) // 1_000_000)
+            else:
+                seconds = str((value.toordinal() - _EPOCH_ORDINAL) * 86_400)
+            return value.strftime(
+                _EPOCH_OR_ESCAPE.sub(lambda m: seconds if m[0] == "%s" else "%%", fmt)
+            )
+
+        return self._unary(fn)
 
     def replace_time_zone(self, time_zone: str | None) -> DictSeries:
         from zoneinfo import ZoneInfo
@@ -85,7 +102,7 @@ class DictSeriesDateTimeNamespace(
 
         def fn(value: datetime) -> datetime:
             if value.tzinfo is None:
-                value = value.replace(tzinfo=timezone.utc)
+                value = value.replace(tzinfo=UTC)
             return value.astimezone(tzinfo)
 
         return self._unary(fn)
@@ -184,7 +201,13 @@ class DictSeriesDateTimeNamespace(
                     year=1970 + floored // 12, month=floored % 12 + 1, day=1
                 )
                 if isinstance(start, datetime):
-                    return start.replace(hour=0, minute=0, second=0, microsecond=0)
+                    # NOTE: The input's `fold` says nothing about the period start, so reset it.
+                    start = start.replace(
+                        hour=0, minute=0, second=0, microsecond=0, fold=0
+                    )
+                    if start.tzinfo is not None:
+                        # A local midnight in a DST gap moves to the next valid wall time.
+                        return start.astimezone(UTC).astimezone(start.tzinfo)
                 return start
 
             return self._unary(fn)
@@ -234,3 +257,6 @@ class DictSeriesDateTimeNamespace(
             delta = Interval(multiple, unit).to_timedelta()
 
         return self._unary(lambda value: value + delta)
+
+
+apply_dtype_rules(DictSeriesDateTimeNamespace, "dt")
