@@ -55,6 +55,9 @@ def test_sum_expr(
         nw.col("a").cast(nw.List(inner_dtype)).list.sum()
     )
     assert_equal_data(result, {"a": expected})
+    out_dtype = result.collect_schema()["a"]
+    assert out_dtype.is_integer() == inner_dtype.is_integer()
+    assert out_dtype.is_float() == inner_dtype.is_float()
 
 
 @pytest.mark.parametrize(("data", "inner_dtype", "expected"), SUM_CASES)
@@ -74,6 +77,8 @@ def test_sum_series(
     df = nw.from_native(constructor_eager(data), eager_only=True)
     result = df["a"].cast(nw.List(inner_dtype)).list.sum()
     assert_equal_data({"a": result}, {"a": expected})
+    assert result.dtype.is_integer() == inner_dtype.is_integer()
+    assert result.dtype.is_float() == inner_dtype.is_float()
 
 
 def test_sum_pyarrow_edge_cases() -> None:
@@ -82,35 +87,49 @@ def test_sum_pyarrow_edge_cases() -> None:
     multi_chunk = pa.chunked_array(
         [[[1.5, 2.5], None], [[], [None, None], [3.0]]], type=pa.list_(pa.float64())
     )
-    s_multi = nw.from_native(multi_chunk, series_only=True)
-    assert_equal_data({"a": s_multi.list.sum()}, {"a": [4.0, None, 0.0, 0.0, 3.0]})
+    res = nw.from_native(multi_chunk, series_only=True).list.sum()
+    assert_equal_data({"a": res}, {"a": [4.0, None, 0.0, 0.0, 3.0]})
+    assert res.to_native().type == pa.float64()
 
     empty = pa.chunked_array([], type=pa.list_(pa.float64()))
-    assert nw.from_native(empty, series_only=True).list.sum().to_list() == []
+    res = nw.from_native(empty, series_only=True).list.sum()
+    assert res.to_list() == []
+    assert res.to_native().type == pa.float64()
 
     all_empty = pa.chunked_array([[[], []]], type=pa.list_(pa.float64()))
-    assert_equal_data(
-        {"a": nw.from_native(all_empty, series_only=True).list.sum()}, {"a": [0.0, 0.0]}
-    )
+    res = nw.from_native(all_empty, series_only=True).list.sum()
+    assert_equal_data({"a": res}, {"a": [0.0, 0.0]})
+    assert res.to_native().type == pa.float64()
 
     all_null = pa.chunked_array([[None, None]], type=pa.list_(pa.float64()))
-    assert_equal_data(
-        {"a": nw.from_native(all_null, series_only=True).list.sum()}, {"a": [None, None]}
-    )
+    res = nw.from_native(all_null, series_only=True).list.sum()
+    assert_equal_data({"a": res}, {"a": [None, None]})
+    assert res.to_native().type == pa.float64()
 
     large_list = pa.chunked_array(
         [[[1.5, 2.5], [], None, [None]]], type=pa.large_list(pa.float64())
     )
-    assert_equal_data(
-        {"a": nw.from_native(large_list, series_only=True).list.sum()},
-        {"a": [4.0, 0.0, None, 0.0]},
-    )
+    res = nw.from_native(large_list, series_only=True).list.sum()
+    assert_equal_data({"a": res}, {"a": [4.0, 0.0, None, 0.0]})
+    assert res.to_native().type == pa.float64()
+
+    int_list = pa.chunked_array([[[3, None, 2], [], None]], type=pa.list_(pa.int32()))
+    res = nw.from_native(int_list, series_only=True).list.sum()
+    assert_equal_data({"a": res}, {"a": [5, 0, None]})
+    assert res.to_native().type == pa.int64()
+
+    uint_list = pa.chunked_array([[[3, None, 2], [], None]], type=pa.list_(pa.uint32()))
+    res = nw.from_native(uint_list, series_only=True).list.sum()
+    assert_equal_data({"a": res}, {"a": [5, 0, None]})
+    assert res.to_native().type == pa.uint64()
 
     decimal_list = pa.chunked_array(
         [[[Decimal("1.50"), None, Decimal("2.50")], [], None, [None]]],
         type=pa.list_(pa.decimal128(10, 2)),
     )
+    res = nw.from_native(decimal_list, series_only=True).list.sum()
     assert_equal_data(
-        {"a": nw.from_native(decimal_list, series_only=True).list.sum()},
-        {"a": [Decimal("4.00"), Decimal("0.00"), None, Decimal("0.00")]},
+        {"a": res}, {"a": [Decimal("4.00"), Decimal("0.00"), None, Decimal("0.00")]}
     )
+    assert res.dtype == nw.Decimal
+    assert res.to_native().type == pa.decimal128(38, 2)
