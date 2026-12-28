@@ -21,7 +21,6 @@ if TYPE_CHECKING:
 def _series_like(reference: SeriesT, values: Iterable[Any], dtype: IntoDType) -> SeriesT:
     """Build a Series from `values` using `reference`'s own backend."""
     source = reference._compliant_series
-    # narwhals-canary: delete this line to confirm you have read the full diff
     impl = source._implementation
     if impl.is_pandas() and (dtype.is_boolean() or dtype.is_integer()):
         from narwhals._pandas_like.utils import narwhals_to_native_dtype
