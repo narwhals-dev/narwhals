@@ -612,6 +612,27 @@ def test_agg_selector_matching_only_keys(
     assert_equal_data(result, {"a": keys, "len": [2, 1][: len(keys)]})
 
 
+@pytest.mark.parametrize("keys", [["a"], ["a", "b"]])
+def test_first_last_with_null_keys(
+    constructor_eager: ConstructorEager, keys: list[str]
+) -> None:
+    # The null group starts after "x" but also ends before it.
+    data = {"a": ["x", None, "x"], "b": [1, 1, 1], "c": [1, 2, 3]}
+    result = (
+        nw.from_native(constructor_eager(data))
+        .group_by(keys, drop_null_keys=False)
+        .agg(
+            nw.col("c").sum().alias("sum"),
+            nw.col("c").first().alias("first"),
+            nw.col("c").last().alias("last"),
+        )
+        .sort("a", nulls_last=True)
+    )
+    expected: dict[str, Any] = {key: {"a": ["x", None], "b": [1, 1]}[key] for key in keys}
+    expected |= {"sum": [4, 2], "first": [1, 2], "last": [3, 2]}
+    assert_equal_data(result, expected)
+
+
 def test_renaming_edge_case(constructor: Constructor) -> None:
     data = {"a": [0, 0, 0], "_a_tmp": [1, 2, 3], "b": [4, 5, 6]}
     result = nw.from_native(constructor(data)).group_by(nw.col("a")).agg(nw.all().min())
