@@ -132,7 +132,7 @@ downstream:
 
   - name: timebasedcv
     homepage: https://fbruzzesi.github.io/timebasedcv/
-    logo_light: https://raw.githubusercontent.com/FBruzzesi/timebasedcv/main/docs/img/timebasedcv-logo.svg
+    logo_light: https://raw.githubusercontent.com/FBruzzesi/timebasedcv/main/docs/assets/logo.svg
 
   - name: tubular
     homepage: https://tubular.readthedocs.io/en/latest/index.html
