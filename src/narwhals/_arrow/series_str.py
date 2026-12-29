@@ -114,7 +114,9 @@ class ArrowSeriesStringNamespace(ArrowSeriesNamespace, StringNamespace["ArrowSer
             return self.compliant
         binary_join: Incomplete = pc.binary_join_element_wise
         native = self.native
-        hyphen, plus = lit("-"), lit("+")
+        # Match the input type, `string` and `large_string` can't be joined together.
+        native_type = native.type
+        hyphen, plus, separator = (lit(char, native_type) for char in ("-", "+", ""))
         first_char, remaining_chars = (
             self.slice(0, 1).native,
             self.slice(1, None).native,
@@ -137,10 +139,10 @@ class ArrowSeriesStringNamespace(ArrowSeriesNamespace, StringNamespace["ArrowSer
         result = pc.case_when(
             conditions,
             binary_join(
-                pa.repeat(hyphen, len(native)), padded_remaining_chars, ""
+                pa.repeat(hyphen, len(native)), padded_remaining_chars, separator
             ),  # starts with hyphen and less than width
             binary_join(
-                pa.repeat(plus, len(native)), padded_remaining_chars, ""
+                pa.repeat(plus, len(native)), padded_remaining_chars, separator
             ),  # starts with plus and less than width
             pc.utf8_lpad(native, width=width, padding="0"),  # less than width
             native,
