@@ -32,6 +32,19 @@ def _check_offset_limit(count: int) -> None:
         raise OverflowError(msg)
 
 
+def _check_utf8_code_point_limit(raw: Any) -> None:
+    import numpy as np  # ignore-banned-import
+
+    # In UTF-8, continuation bytes match 0b10xxxxxx; all other bytes start a code point.
+    # Count in 64 MiB blocks so oversized chunks fail before allocating rel_starts.
+    block_size = 1 << 26
+    total = 0
+    for i in range(0, len(raw), block_size):
+        block = raw[i : i + block_size]
+        total += int(np.count_nonzero((block & 0xC0) != 0x80))
+        _check_offset_limit(total)
+
+
 def _split_empty_chunk(chunk: pa.Array[Any]) -> pa.Array[Any]:
     import numpy as np  # ignore-banned-import
 
@@ -51,9 +64,8 @@ def _split_empty_chunk(chunk: pa.Array[Any]) -> pa.Array[Any]:
         list_offsets = pa.array(np.zeros(len(non_null) + 1, dtype=np.int32))
     else:
         raw = np.frombuffer(data_buf, dtype=np.uint8, count=end - start, offset=start)
-        # In UTF-8, continuation bytes match 0b10xxxxxx; all other bytes start a code point.
+        _check_utf8_code_point_limit(raw)
         rel_starts = np.flatnonzero((raw & 0xC0) != 0x80)
-        _check_offset_limit(len(rel_starts))
         char_offsets = np.empty(len(rel_starts) + 1, dtype=off_dtype)
         char_offsets[:-1] = rel_starts
         char_offsets[-1] = end - start
