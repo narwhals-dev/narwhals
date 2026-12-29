@@ -178,3 +178,15 @@ def test_str_split_empty_separator_arrow_edge_cases() -> None:
             [],
             None,
         ]
+
+
+def test_str_split_empty_separator_overflow(monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("pyarrow")
+    import pyarrow as pa
+
+    from narwhals._arrow import series_str
+
+    monkeypatch.setattr(series_str, "_MAX_LIST_OFFSETS", 2)
+    arr = pa.chunked_array([pa.array(["abc"], type=pa.large_string())])
+    with pytest.raises(OverflowError, match="32-bit offset PyArrow list array"):
+        nw.from_native(arr, series_only=True).str.split("")

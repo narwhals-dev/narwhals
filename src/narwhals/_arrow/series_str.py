@@ -20,6 +20,18 @@ if TYPE_CHECKING:
     from narwhals._arrow.typing import Incomplete
 
 
+_MAX_LIST_OFFSETS = 2**31 - 1
+
+
+def _check_offset_limit(count: int) -> None:
+    if count > _MAX_LIST_OFFSETS:
+        msg = (
+            "Cannot split a chunk with more than 2**31 - 1 code points "
+            "into a 32-bit offset PyArrow list array"
+        )
+        raise OverflowError(msg)
+
+
 def _split_empty_chunk(chunk: pa.Array[Any]) -> pa.Array[Any]:
     import numpy as np  # ignore-banned-import
 
@@ -41,6 +53,7 @@ def _split_empty_chunk(chunk: pa.Array[Any]) -> pa.Array[Any]:
         raw = np.frombuffer(data_buf, dtype=np.uint8, count=end - start, offset=start)
         # In UTF-8, continuation bytes match 0b10xxxxxx; all other bytes start a code point.
         rel_starts = np.flatnonzero((raw & 0xC0) != 0x80)
+        _check_offset_limit(len(rel_starts))
         char_offsets = np.empty(len(rel_starts) + 1, dtype=off_dtype)
         char_offsets[:-1] = rel_starts
         char_offsets[-1] = end - start
