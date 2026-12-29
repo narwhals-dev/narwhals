@@ -185,8 +185,18 @@ def test_cov_numerical_stability(
 def test_cov_group_by(constructor: Constructor, request: pytest.FixtureRequest) -> None:
     if "pyarrow_table" in str(constructor) or "dask" in str(constructor):
         request.applymarker(pytest.mark.xfail(reason="non-elementary agg"))
+    if "cudf" in str(constructor):
+        reason = "cuDF `groupby.apply` pickles the function, which is a local lambda"
+        request.applymarker(pytest.mark.xfail(reason=reason))
     df = nw.from_native(
         constructor({"g": [1, 1, 2], "a": [1.0, 2.0, 3.0], "b": [1.0, 2.0, 3.0]})
     )
     result = df.group_by("g").agg(nw.cov("a", "b").alias("cov")).sort("g")
     assert_equal_data(result, {"g": [1, 2], "cov": [0.5, None]})
+
+
+def test_cov_no_complete_pairs(constructor: Constructor) -> None:
+    df = nw.from_native(constructor({"a": [1.0, None], "b": [None, 1.0]}))
+    result = df.select(nw.cov("a", "b"))
+    assert result.collect_schema()["a"] == nw.Float64
+    assert_equal_data(result, {"a": [float("nan")]})

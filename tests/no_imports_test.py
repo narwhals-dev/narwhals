@@ -109,9 +109,9 @@ def test_pyarrow(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_no_heavy_imports() -> None:
     # None of these are needed by `import narwhals` itself, and they noticeably slow it down.
     code = (
-        "import sys; import narwhals; "
+        "import sys; preloaded = set(sys.modules); import narwhals; "
         "print([m for m in ('inspect', 'secrets', 'pathlib', 'platform', 'narwhals._compliant') "
-        "if m in sys.modules])"
+        "if m in sys.modules and m not in preloaded])"
     )
     result = subprocess.run(  # noqa: S603
         [sys.executable, "-c", code], capture_output=True, text=True, check=True

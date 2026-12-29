@@ -441,6 +441,12 @@ class PandasLikeSeries(EagerSeries[Any]):
     def is_in(self, other: Any) -> Self:
         ser = self.native
         res = ser.isin(other)
+        if self._implementation.is_cudf():
+            is_null = ser.isna()
+            if self.dtype.is_float():
+                # `isna` also flags NaN, which is a value.
+                is_null &= ~(ser != ser).fillna(False)  # noqa: PLR0124
+            return self._with_native(res.mask(is_null))
         dtype_backend = get_dtype_backend(ser.dtype, self._implementation)
         if dtype_backend is not None:
             res = res.convert_dtypes(dtype_backend=dtype_backend)
@@ -1165,6 +1171,10 @@ class PandasLikeSeries(EagerSeries[Any]):
 
     def is_finite(self) -> Self:
         native = self.native
+        if self._implementation.is_cudf():
+            # CuPy rejects masked arrays, while comparisons keep nulls.
+            inf = float("inf")
+            return self._with_native((native > -inf) & (native < inf))
         if self.is_native_dtype_pyarrow(native.dtype):
             import pyarrow.compute as pc
 

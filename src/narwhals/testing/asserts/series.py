@@ -260,7 +260,12 @@ def _check_list_like(
     # Notice that order within the array/list must be the same, regardless of
     # `check_order` value at the top level.
     try:
-        for lv, rv in zip(left_vals, right_vals, strict=True):
+        # cuDF series aren't iterable. Elsewhere, `to_list` would truncate nanoseconds.
+        left_rows, right_rows = (
+            s.to_list() if s.implementation.is_cudf() else s
+            for s in (left_vals, right_vals)
+        )
+        for lv, rv in zip(left_rows, right_rows, strict=True):
             check_fn(
                 _series_like(reference=left_vals, values=lv, dtype=left_dtype.inner),
                 _series_like(reference=right_vals, values=rv, dtype=right_dtype.inner),

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from narwhals._compliant.any_namespace import StringNamespace
 from narwhals._pandas_like.utils import (
@@ -20,6 +20,9 @@ class PandasLikeSeriesStringNamespace(
 ):
     def _with_native_bool(self, result: Any) -> PandasLikeSeries:
         # See https://narwhals-dev.github.io/narwhals/concepts/boolean/.
+        if self.implementation.is_cudf():
+            # cuDF returns `False` for null input.
+            return self.with_native(result.mask(self.native.isna()))
         if (
             result.dtype == object
             and get_dtype_backend(self.native.dtype, self.implementation) is None
@@ -62,13 +65,21 @@ class PandasLikeSeriesStringNamespace(
         return self.replace(value, pattern, literal=literal, n=-1)
 
     def strip_chars(self, characters: str | None) -> PandasLikeSeries:
-        return self.with_native(self.native.str.strip(characters))
+        return self._strip("strip", characters)
 
     def strip_chars_start(self, characters: str) -> PandasLikeSeries:
-        return self.with_native(self.native.str.lstrip(characters))
+        return self._strip("lstrip", characters)
 
     def strip_chars_end(self, characters: str) -> PandasLikeSeries:
-        return self.with_native(self.native.str.rstrip(characters))
+        return self._strip("rstrip", characters)
+
+    def _strip(
+        self, method: Literal["strip", "lstrip", "rstrip"], characters: str | None
+    ) -> PandasLikeSeries:
+        if characters == "":
+            # cuDF strips whitespace for `""`.
+            return self.compliant
+        return self.with_native(getattr(self.native.str, method)(characters))
 
     def starts_with(self, prefix: PandasLikeSeries) -> PandasLikeSeries:
         _, prefix_native = align_and_extract_native(self.compliant, prefix)

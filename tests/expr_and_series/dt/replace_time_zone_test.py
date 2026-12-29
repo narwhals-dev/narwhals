@@ -8,8 +8,10 @@ import pytest
 
 import narwhals as nw
 from tests.utils import (
+    POLARS_GPU_TZ_REASON,
     Constructor,
     assert_equal_data,
+    is_polars_gpu,
     pyspark_session,
     skip_if_no_tz_support,
 )
@@ -22,7 +24,9 @@ def test_replace_time_zone(
     constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:
     skip_if_no_tz_support(constructor)
-    if any(x in str(constructor) for x in ("cudf", "pyspark", "ibis", "duckdb")):
+    if is_polars_gpu(constructor):
+        request.applymarker(pytest.mark.xfail(reason=POLARS_GPU_TZ_REASON))
+    if any(x in str(constructor) for x in ("pyspark", "ibis", "duckdb")):
         request.applymarker(pytest.mark.xfail)
     data = {"a": [datetime(2020, 1, 1, tzinfo=UTC), datetime(2020, 1, 2, tzinfo=UTC)]}
     df = nw.from_native(constructor(data))
@@ -63,7 +67,7 @@ def test_replace_time_zone_non_alpha_name_dtype_4220(
     constructor: Constructor, request: pytest.FixtureRequest, time_zone: str
 ) -> None:
     skip_if_no_tz_support(constructor)
-    if any(x in str(constructor) for x in ("cudf", "pyspark", "ibis", "duckdb")):
+    if any(x in str(constructor) for x in ("pyspark", "ibis", "duckdb")):
         request.applymarker(pytest.mark.xfail)
     df = nw.from_native(constructor({"a": [datetime(2020, 1, 1)]}))
     result = df.select(nw.col("a").dt.replace_time_zone(time_zone)).collect_schema()["a"]
@@ -71,12 +75,8 @@ def test_replace_time_zone_non_alpha_name_dtype_4220(
     assert result.time_zone == time_zone
 
 
-def test_replace_time_zone_series(
-    constructor_eager: ConstructorEager, request: pytest.FixtureRequest
-) -> None:
+def test_replace_time_zone_series(constructor_eager: ConstructorEager) -> None:
     skip_if_no_tz_support(constructor_eager)
-    if any(x in str(constructor_eager) for x in ("cudf",)):
-        request.applymarker(pytest.mark.xfail)
     data = {"a": [datetime(2020, 1, 1, tzinfo=UTC), datetime(2020, 1, 2, tzinfo=UTC)]}
     df = nw.from_native(constructor_eager(data), eager_only=True)
     result = df.select(df["a"].dt.replace_time_zone("Asia/Kathmandu"))

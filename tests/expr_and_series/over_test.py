@@ -467,9 +467,8 @@ def test_aggregation_over_without_partition_by(
 def test_len_over_2369(constructor: Constructor, request: pytest.FixtureRequest) -> None:
     if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
         pytest.skip()
-    if any(x in str(constructor) for x in ("modin", "cudf")):
+    if "modin" in str(constructor):
         # https://github.com/modin-project/modin/issues/7508
-        # https://github.com/rapidsai/cudf/issues/18491
         request.applymarker(pytest.mark.xfail)
     df = nw.from_native(constructor({"a": [1, 2, 4], "b": ["x", "x", "y"]}))
     result = df.with_columns(a_len_per_group=nw.len().over("b")).sort("a")

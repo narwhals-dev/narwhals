@@ -467,6 +467,10 @@ class PandasLikeDataFrame(
         if not new_series:
             # return empty dataframe, like Polars does
             return self._with_native(type(self.native)(), validate_column_names=False)
+        if self._implementation.is_cudf():
+            # Duplicate names should raise `DuplicateError`, which `_with_native` does below.
+            # cuDF can't concatenate them in the first place, so check before we get there.
+            check_column_names_are_unique([s.name for s in new_series])
         new_series = new_series[0]._align_full_broadcast(*new_series)
         namespace = self.__narwhals_namespace__()
         df = namespace._concat_by_index([s.native for s in new_series])
@@ -539,6 +543,9 @@ class PandasLikeDataFrame(
         return self._with_native(df, validate_column_names=False)
 
     def rename(self, mapping: Mapping[str, str]) -> Self:
+        if self._implementation.is_cudf():
+            # cuDF raises `ValueError` before our own check runs.
+            check_column_names_are_unique([mapping.get(c, c) for c in self.columns])
         return self._with_native(
             rename(self.native, columns=mapping, implementation=self._implementation)
         )

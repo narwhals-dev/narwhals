@@ -121,6 +121,9 @@ def test_logic_operators_kleene_all_null(
     if "dask" in str(constructor):
         # Dask infers `[True, False, None]` as `object` dtype, and then `__or__` fails.
         request.applymarker(pytest.mark.xfail)
+    if "cudf" in str(constructor):
+        reason = "https://github.com/rapidsai/cudf/issues/19171"
+        request.applymarker(pytest.mark.xfail(reason=reason))
     if null == "literal" and any(
         x in str(constructor)
         for x in ("pandas_nullable", "pandas_pyarrow", "modin_pyarrow")

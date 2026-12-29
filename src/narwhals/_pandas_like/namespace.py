@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
     from typing import TypeAlias
 
+    from narwhals._arrow.typing import ArrayOrChunkedArray
     from narwhals._utils import Implementation, Version
     from narwhals.typing import (
         CorrelationMethod,
@@ -433,10 +434,23 @@ class PandasLikeNamespace(
             context=self,
         )
 
+    def _series_from_arrow(
+        self, array: ArrayOrChunkedArray, /, *, like: PandasLikeSeries
+    ) -> PandasLikeSeries:
+        """Wrap `array`, taking the name and index from `like`."""
+        name, index = like.name, like.native.index
+        Series = self._implementation.to_native_namespace().Series
+        if self._implementation.is_cudf():
+            # cuDF refuses implicit conversion from host Arrow data.
+            native = Series.from_arrow(array)
+            native.index, native.name = index, name
+        else:
+            native = Series(pd.arrays.ArrowExtensionArray(array), name=name, index=index)
+        return self._series.from_native(native, context=self)
+
     def struct(self, *exprs: PandasLikeExpr) -> PandasLikeExpr:
         def func(df: PandasLikeDataFrame) -> list[PandasLikeSeries]:
             try:
-                import pandas as pd  # ignore-banned-import
                 import pyarrow as pa  # ignore-banned-import
                 import pyarrow.compute as pc  # ignore-banned-import
             except ImportError as exc:  # pragma: no cover
@@ -449,23 +463,11 @@ class PandasLikeNamespace(
             align = self._series._align_full_broadcast
             series = align(*chain.from_iterable(expr(df) for expr in exprs))
             check_column_names_are_unique([s.name for s in series])
-            name = series[0].name
             struct_array = pc.make_struct(
-                *(pa.array(s.native, from_pandas=True) for s in series),
-                field_names=[s.name for s in series],
+                *(s.to_arrow() for s in series), field_names=[s.name for s in series]
             )
             result = pa.chunked_array([struct_array])
-
-            version = self._version
-            impl = self._implementation
-            ns = impl.to_native_namespace()
-
-            result_native = ns.Series(
-                pd.arrays.ArrowExtensionArray(result),
-                name=name,
-                index=series[0].native.index,
-            )
-            return [self._series(result_native, implementation=impl, version=version)]
+            return [self._series_from_arrow(result, like=series[0])]
 
         return self._expr._from_callable(
             func=func,
@@ -477,7 +479,7 @@ class PandasLikeNamespace(
     def list(self, *exprs: PandasLikeExpr) -> PandasLikeExpr:
         def func(df: PandasLikeDataFrame) -> list[PandasLikeSeries]:
             try:
-                import pyarrow as pa  # ignore-banned-import
+                import pyarrow as pa  # ignore-banned-import  # noqa: F401
             except ImportError as exc:  # pragma: no cover
                 msg = (
                     "list requires pyarrow to be installed for pandas backend. "
@@ -493,21 +495,12 @@ class PandasLikeNamespace(
                 (
                     to_chunked_array(s.native).combine_chunks()
                     if is_dtype_pyarrow(s.native.dtype)
-                    else pa.array(s.native, from_pandas=True)
+                    else s.to_arrow()
                 )
                 for s in series
             ]
             result = build_list_array(arrays)
-
-            impl = self._implementation
-            result_native = impl.to_native_namespace().Series(
-                pd.arrays.ArrowExtensionArray(result),
-                name=series[0].name,
-                index=series[0].native.index,
-            )
-            return [
-                self._series(result_native, implementation=impl, version=self._version)
-            ]
+            return [self._series_from_arrow(result, like=series[0])]
 
         return self._expr._from_callable(
             func=func,
@@ -525,20 +518,32 @@ class PandasLikeNamespace(
         where: Incomplete = then.where
         return where(when) if otherwise is None else where(when, otherwise)
 
+    def _evaluate_pairs(
+        self, df: PandasLikeDataFrame, a: PandasLikeExpr, b: PandasLikeExpr
+    ) -> tuple[str, pd.DataFrame]:
+        a_series = df._evaluate_single_output_expr(a)
+        b_series = df._evaluate_single_output_expr(b)
+        aligned = cast(
+            "list[NativeSeriesT]",
+            [df._extract_comparand(a_series), df._extract_comparand(b_series)],
+        )
+        pairs = cast("pd.DataFrame", self._concat_by_index(aligned))
+        if self._implementation.is_cudf():
+            # cuDF raises on nulls, pandas ignores incomplete pairs.
+            pairs = pairs.dropna()
+        return a_series.name, pairs
+
     def corr(
         self, a: PandasLikeExpr, b: PandasLikeExpr, *, method: CorrelationMethod
     ) -> PandasLikeExpr:
         def func(df: PandasLikeDataFrame) -> list[PandasLikeSeries]:
-            a_series = df._evaluate_single_output_expr(a)
-            b_series = df._evaluate_single_output_expr(b)
-            aligned = cast(
-                "list[NativeSeriesT]",
-                [df._extract_comparand(a_series), df._extract_comparand(b_series)],
-            )
-            _df = self._concat_by_index(aligned)
-            corr = _df.corr(method=method).iloc[0, 1]  # type: ignore[union-attr]
+            name, pairs = self._evaluate_pairs(df, a, b)
+            corr = pairs.corr(method=method).iloc[0, 1]
+            dtype = self._version.dtypes.Float64()
             return [
-                PandasLikeSeries.from_iterable([corr], context=self, name=a_series.name)
+                PandasLikeSeries.from_iterable(
+                    [corr], context=self, name=name, dtype=dtype
+                )
             ]
 
         return self._expr._from_callable(
@@ -550,22 +555,19 @@ class PandasLikeNamespace(
 
     def cov(self, a: PandasLikeExpr, b: PandasLikeExpr, *, ddof: int) -> PandasLikeExpr:
         def func(df: PandasLikeDataFrame) -> list[PandasLikeSeries]:
-            a_series = df._evaluate_single_output_expr(a)
-            b_series = df._evaluate_single_output_expr(b)
-            aligned = cast(
-                "list[NativeSeriesT]",
-                [df._extract_comparand(a_series), df._extract_comparand(b_series)],
-            )
-            _df = cast("pd.DataFrame", self._concat_by_index(aligned))
-            n = _df.count(axis=1).eq(2).sum()
+            name, pairs = self._evaluate_pairs(df, a, b)
+            n = pairs.count(axis=1).eq(2).sum()
             if ddof == 0 and n == 1:
                 value = 0.0
             elif n - ddof <= 0:
                 value = float("nan")
             else:
-                value = _df.cov(ddof=ddof).iloc[0, 1]
+                value = pairs.cov(ddof=ddof).iloc[0, 1]
+            dtype = self._version.dtypes.Float64()
             return [
-                PandasLikeSeries.from_iterable([value], context=self, name=a_series.name)
+                PandasLikeSeries.from_iterable(
+                    [value], context=self, name=name, dtype=dtype
+                )
             ]
 
         return self._expr._from_callable(

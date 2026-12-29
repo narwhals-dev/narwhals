@@ -11,6 +11,7 @@ from tests.utils import (
     ConstructorEager,
     assert_equal_data,
     constructor_with_tz,
+    is_polars_gpu,
     is_windows,
     uses_pyarrow_backend,
 )
@@ -170,6 +171,7 @@ EPOCH_DATA = {
         None,
     ]
 }
+CUDF_EPOCH_REASON = "cuDF's `strftime` doesn't support `%s`"
 EPOCH_CASES = [
     ("%s", ["1773450123", "-1", None]),
     ("%s|%s", ["1773450123|1773450123", "-1|-1", None]),
@@ -184,9 +186,14 @@ EPOCH_CASES = [
 @pytest.mark.parametrize(("fmt", "expected"), EPOCH_CASES)
 @pytest.mark.skipif(is_windows(), reason="pyarrow breaking on windows")
 def test_dt_to_string_epoch_seconds_series(
-    constructor_eager: ConstructorEager, fmt: str, expected: list[str | None]
+    constructor_eager: ConstructorEager,
+    fmt: str,
+    expected: list[str | None],
+    request: pytest.FixtureRequest,
 ) -> None:
     # https://github.com/narwhals-dev/narwhals/issues/3983
+    if "cudf" in str(constructor_eager) and fmt != "%%s":
+        request.applymarker(pytest.mark.xfail(reason=CUDF_EPOCH_REASON))
     df = nw.from_native(constructor_eager(EPOCH_DATA), eager_only=True)
     assert_equal_data({"a": df["a"].dt.to_string(fmt)}, {"a": expected})
 
@@ -199,6 +206,8 @@ def test_dt_to_string_epoch_seconds_expr(
     expected: list[str | None],
     request: pytest.FixtureRequest,
 ) -> None:
+    if fmt != "%%s" and ("cudf" in str(constructor) or is_polars_gpu(constructor)):
+        request.applymarker(pytest.mark.xfail(reason=CUDF_EPOCH_REASON))
     if fmt != "%%s" and any(x in str(constructor) for x in ("duckdb", "ibis")):
         reason = "DuckDB's `strftime` (also behind Ibis here) doesn't support `%s`"
         request.applymarker(pytest.mark.xfail(reason=reason))
@@ -215,6 +224,8 @@ def test_dt_to_string_epoch_seconds_expr(
 def test_dt_to_string_epoch_seconds_tz_aware(
     constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:
+    if "cudf" in str(constructor) or is_polars_gpu(constructor):
+        request.applymarker(pytest.mark.xfail(reason=CUDF_EPOCH_REASON))
     if "duckdb" in str(constructor):
         reason = "DuckDB's `strftime` doesn't support `%s`"
         request.applymarker(pytest.mark.xfail(reason=reason))

@@ -26,12 +26,14 @@ from narwhals._utils import (
 )
 from tests.utils import (
     NOT_INSTALLED,
+    POLARS_GPU_TZ_REASON,
     any_integer_like_floats,
     assert_equal_data,
     constructor_with_ns,
     constructor_with_tz,
     duckdb_relation,
     get_module_version,
+    is_polars_gpu,
     maybe_collect,
 )
 
@@ -717,6 +719,8 @@ def test_constructor_with_tz(
         and nw.Implementation.SQLFRAME._backend_version() < (4, 7)
     ):
         request.applymarker(pytest.mark.xfail)
+    if is_polars_gpu(constructor) and time_zone != "UTC":
+        request.applymarker(pytest.mark.xfail(reason=POLARS_GPU_TZ_REASON))
     data = {"a": [datetime(2019, 12, 31, 23, tzinfo=UTC), None], "b": [1, 2]}
     df = nw.from_native(constructor_with_tz(constructor, data, time_zone=time_zone))
     dtype = df.collect_schema()["a"]
