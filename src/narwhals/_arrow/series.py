@@ -662,7 +662,6 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         return self._with_native(self.native.slice(abs(n)))
 
     def is_in(self, other: Any) -> Self:
-        # narwhals-canary: delete this line to confirm you have read the full diff
         native = self.native
         if self._is_native(other):
             value_set: ArrayOrChunkedArray = other
