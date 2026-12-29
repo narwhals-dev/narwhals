@@ -294,6 +294,13 @@ def test_large_integer_list_values(constructor_eager: ConstructorEager) -> None:
         ),
         ([[1, None]], [[1, None]], False, does_not_raise, nw.List(nw.Int64())),
         (
+            [[1, None]],
+            [[1, 0]],
+            False,
+            partial(_assertion_error, "nested value mismatch"),
+            nw.List(nw.Int64()),
+        ),
+        (
             [["foo", "bar"]],
             [["foo", None]],
             True,
