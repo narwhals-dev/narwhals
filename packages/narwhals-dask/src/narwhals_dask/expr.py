@@ -37,6 +37,7 @@ if TYPE_CHECKING:
 
     import dask.dataframe.dask_expr as dx
 
+    from narwhals._utils import _LimitedContext
     from narwhals.typing import (
         FillNullStrategy,
         IntoDType,
@@ -190,7 +191,7 @@ class DaskExpr(CompliantExpr["DaskLazyFrame", "dx.Series"]):  # pyright: ignore[
         evaluate_column_names: EvalNames[DaskLazyFrame],
         /,
         *,
-        context: Any,
+        context: _LimitedContext,
     ) -> Self:
         def func(df: DaskLazyFrame) -> list[dx.Series]:
             try:
@@ -211,7 +212,7 @@ class DaskExpr(CompliantExpr["DaskLazyFrame", "dx.Series"]):  # pyright: ignore[
         )
 
     @classmethod
-    def from_column_indices(cls, *column_indices: int, context: Any) -> Self:
+    def from_column_indices(cls, *column_indices: int, context: _LimitedContext) -> Self:
         def func(df: DaskLazyFrame) -> list[dx.Series]:
             return [df.native.iloc[:, i] for i in column_indices]
 
