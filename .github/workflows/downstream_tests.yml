@@ -213,7 +213,7 @@ jobs:
           uv pip install -e ./..
           # Temporary pin to get CI green: linkify-it-py 3.0 removed `LinkifyIt.pretest`, which
           # markdown-it-py 4.4.0 calls, and py-shiny doesn't limit the version.
-          # Remove once py-shiny requires `linkify-it-py<3`.
+          # Remove once py-shiny requires `markdown-it-py[linkify]`, which does.
           uv pip install "linkify-it-py<3"
           # Temporary pin to get CI green: opentelemetry 1.46 deprecates `opentelemetry._logs`,
           # which logfire and py-shiny's own tests import, and py-shiny turns warnings into errors.
