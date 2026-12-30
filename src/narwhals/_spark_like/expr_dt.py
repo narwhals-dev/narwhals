@@ -155,11 +155,16 @@ class SparkLikeExprDateTimeNamespace(SQLExprDateTimeNamesSpace["SparkLikeExpr"])
             )
         return self._no_op_time_zone(time_zone)
 
+    def _iso_year(self, expr: Column) -> Column:
+        # An ISO week belongs to the year that contains its Thursday
+        F = self.compliant._F
+        return F.date_format(F.date_add(F.date_trunc("week", expr), 3), "yyyy")
+
     def _format_iso_week_with_day(self, expr: Column) -> Column:
         """Format datetime as ISO week string with day."""
         F = self.compliant._F
 
-        year = F.date_format(expr, "yyyy")
+        year = self._iso_year(expr)
         week = F.lpad(F.weekofyear(expr).cast("string"), 2, "0")
         day = self._weekday(expr)
         return F.concat(year, F.lit("-W"), week, F.lit("-"), day.cast("string"))
@@ -168,7 +173,7 @@ class SparkLikeExprDateTimeNamespace(SQLExprDateTimeNamesSpace["SparkLikeExpr"])
         """Format datetime as ISO week string."""
         F = self.compliant._F
 
-        year = F.date_format(expr, "yyyy")
+        year = self._iso_year(expr)
         week = F.lpad(F.weekofyear(expr).cast("string"), 2, "0")
         return F.concat(year, F.lit("-W"), week)
 

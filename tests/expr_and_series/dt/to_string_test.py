@@ -163,6 +163,25 @@ def test_dt_to_string_iso_week_sunday(constructor: Constructor) -> None:
     assert_equal_data(result, {"a": ["2024-W01-7"]})
 
 
+@pytest.mark.parametrize(
+    ("fmt", "expected"),
+    [
+        ("%G-W%V", ["2025-W01", "2022-W52", "2020-W53", None]),
+        ("%G-W%V-%u", ["2025-W01-1", "2022-W52-7", "2020-W53-5", None]),
+    ],
+)
+@pytest.mark.skipif(is_windows(), reason="pyarrow breaking on windows")
+def test_dt_to_string_iso_week_year_boundary(
+    constructor: Constructor, fmt: str, expected: list[str | None]
+) -> None:
+    # The ISO year differs from the calendar year around 1 January
+    dates = {
+        "a": [datetime(2024, 12, 30), datetime(2023, 1, 1), datetime(2021, 1, 1), None]
+    }
+    result = nw.from_native(constructor(dates)).select(nw.col("a").dt.to_string(fmt))
+    assert_equal_data(result, {"a": expected})
+
+
 EPOCH_DATA = {
     "a": [
         datetime(2026, 3, 14, 1, 2, 3),
