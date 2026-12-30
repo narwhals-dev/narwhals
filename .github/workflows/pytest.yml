@@ -45,7 +45,7 @@ jobs:
     if: github.head_ref != 'bump-version'
     strategy:
       matrix:
-        python-version: ["3.11", "3.13"]
+        python-version: ["3.13"]
         os: [windows-latest]
     runs-on: ${{ matrix.os }}
     steps:

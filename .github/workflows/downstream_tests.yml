@@ -24,7 +24,7 @@ jobs:
     if: github.head_ref != 'bump-version'
     strategy:
       matrix:
-        python-version: ["3.12"]
+        python-version: ["3.13"]
         os: [ubuntu-latest]
 
     runs-on: ${{ matrix.os }}
@@ -72,7 +72,7 @@ jobs:
     if: github.head_ref != 'bump-version'
     strategy:
       matrix:
-        python-version: ["3.12"]
+        python-version: ["3.13"]
         os: [ubuntu-latest]
         dependencies: ["core,optional"]
 
@@ -133,7 +133,7 @@ jobs:
       UV_PIP_SYSTEM_PYTHON: true
     strategy:
       matrix:
-        python-version: ["3.11"]
+        python-version: ["3.13"]
         os: [ubuntu-latest]
 
     runs-on: ${{ matrix.os }}
@@ -173,7 +173,7 @@ jobs:
     if: github.head_ref != 'bump-version'
     strategy:
       matrix:
-        python-version: ["3.12"]
+        python-version: ["3.13"]
         os: [ubuntu-latest]
 
     runs-on: ${{ matrix.os }}
@@ -211,10 +211,10 @@ jobs:
           cd py-shiny
           uv pip uninstall narwhals
           uv pip install -e ./..
-          # Temporary pin to get CI green: pytest 9.2.0 deprecates session-scoped fixtures
-          # defined as instance methods, which pytest-playwright 0.10.0's fallback
-          # `base_url` is, and py-shiny turns that warning into a setup error.
-          uv pip install "pytest<9.2"
+          # Temporary pin to get CI green: linkify-it-py 3.0 removed `LinkifyIt.pretest`, which
+          # markdown-it-py 4.4.0 calls, and py-shiny doesn't limit the version.
+          # Remove once py-shiny requires `markdown-it-py[linkify]`, which does.
+          uv pip install "linkify-it-py<3"
           # Temporary pin to get CI green: opentelemetry 1.46 deprecates `opentelemetry._logs`,
           # which logfire and py-shiny's own tests import, and py-shiny turns warnings into errors.
           # `logfire` is listed so that its opentelemetry dependencies are downgraded together.
@@ -235,7 +235,7 @@ jobs:
     if: github.head_ref != 'bump-version'
     strategy:
       matrix:
-        python-version: ["3.12"]
+        python-version: ["3.13"]
         os: [ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
@@ -288,7 +288,7 @@ jobs:
       UV_PIP_SYSTEM_PYTHON: true
     strategy:
       matrix:
-        python-version: ["3.12"]
+        python-version: ["3.13"]
         os: [ubuntu-latest]
 
     runs-on: ${{ matrix.os }}
@@ -332,7 +332,7 @@ jobs:
     if: github.head_ref != 'bump-version'
     strategy:
       matrix:
-        python-version: ["3.12"]
+        python-version: ["3.13"]
         os: [ubuntu-latest]
 
     runs-on: ${{ matrix.os }}
@@ -385,7 +385,7 @@ jobs:
       UV_PIP_SYSTEM_PYTHON: true
     strategy:
       matrix:
-        python-version: ["3.12"]
+        python-version: ["3.13"]
         os: [ubuntu-latest]
 
     runs-on: ${{ matrix.os }}
@@ -430,7 +430,7 @@ jobs:
     if: github.head_ref != 'bump-version'
     strategy:
       matrix:
-        python-version: ["3.12"]
+        python-version: ["3.13"]
         os: [ubuntu-latest]
 
     runs-on: ${{ matrix.os }}
@@ -479,7 +479,7 @@ jobs:
       PYTEST_ADDOPTS: --no-cov
     strategy:
       matrix:
-        python-version: ["3.12"]
+        python-version: ["3.13"]
         os: [ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
@@ -598,7 +598,7 @@ jobs:
       UV_PIP_SYSTEM_PYTHON: true
     strategy:
       matrix:
-        python-version: ["3.12"]
+        python-version: ["3.13"]
         os: ["ubuntu-latest"]
     runs-on: ${{ matrix.os }}
     steps:
@@ -648,7 +648,7 @@ jobs:
     if: github.head_ref != 'bump-version'
     strategy:
       matrix:
-        python-version: ["3.12"]
+        python-version: ["3.13"]
         os: [ubuntu-latest]
 
     runs-on: ${{ matrix.os }}
@@ -694,7 +694,7 @@ jobs:
       UV_PIP_SYSTEM_PYTHON: true
     strategy:
       matrix:
-        python-version: ["3.12"]
+        python-version: ["3.13"]
         os: [ubuntu-latest]
 
     runs-on: ${{ matrix.os }}
@@ -737,7 +737,7 @@ jobs:
       UV_PIP_SYSTEM_PYTHON: true
     strategy:
       matrix:
-        python-version: ["3.12"]
+        python-version: ["3.13"]
         os: [ubuntu-latest]
 
     runs-on: ${{ matrix.os }}
@@ -790,7 +790,7 @@ jobs:
       UV_PIP_SYSTEM_PYTHON: true
     strategy:
       matrix:
-        python-version: ["3.12"]
+        python-version: ["3.13"]
         os: [ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:

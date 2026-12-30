@@ -500,8 +500,9 @@ class ExprDateTimeNamespace(Generic[ExprT]):
             ---
             Therefore, we make the following adjustments.
 
-            - for pandas-like libraries, we replace `"%S.%f"` with `"%S%.f"`.
-            - for PyArrow, we replace `"%S.%f"` with `"%S"`.
+            - for pandas-like libraries, we replace `"%S%.f"` with `"%S.%f"`.
+            - for PyArrow-backed data, `"%S"` and `"%T"` print whole seconds, and only
+              `"%S.%f"` and `"%S%.f"` print fractional seconds.
             - for PyArrow-backed data, we compute `"%s"` (seconds since the epoch)
               ourselves, as PyArrow prints it as literal text.
             ---
