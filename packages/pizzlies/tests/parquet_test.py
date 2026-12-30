@@ -200,6 +200,15 @@ def test_int96_timestamps() -> None:
     assert read_parquet(buf) == {"a": values}
 
 
+@pytest.mark.parametrize("unit", ["s", "ms", "us", "ns"])
+def test_duration(unit: str) -> None:
+    values = [dt.timedelta(seconds=90), None, dt.timedelta(days=-2)]
+    table = pa.table({"a": pa.array(values, pa.duration(unit)), "b": [1, 2, 3]})
+    assert read_parquet(_write(table)) == {"a": values, "b": [1, 2, 3]}
+    schema = pz.scan_parquet(_write(table)).collect_schema()
+    assert schema == {"a": pz.Duration("us"), "b": pz.Int64}
+
+
 def test_required_columns() -> None:
     schema = pa.schema(
         [
