@@ -29,7 +29,7 @@ jobs:
     if: github.head_ref != 'bump-version'
     strategy:
       matrix:
-        python-version: ["3.11"]
+        python-version: ["3.13"]
         os: [ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
@@ -49,7 +49,8 @@ jobs:
           distribution: temurin
           java-version: "17"
       - name: Run pytest
-        run: make run-ci DEPS="--group core-tests --extra pyspark --extra pandas" CMD="pytest tests --cov=src/narwhals/_spark_like --cov-fail-under=95 --runslow --constructors=pyspark"
+        # `uv.lock` only has PySpark 3.5.0, from `min-pyspark-version`, so get the latest with `--with`
+        run: make run-ci DEPS="--group core-tests --extra pandas" RUN_ONLY="--with 'pyspark[connect]>=4'" CMD="pytest tests --cov=src/narwhals/_spark_like --cov-fail-under=95 --runslow --constructors=pyspark"
 
   pytest-pyspark-min-version-constructor:
     if: github.head_ref != 'bump-version'
@@ -81,7 +82,7 @@ jobs:
     if: github.head_ref != 'bump-version'
     strategy:
       matrix:
-        python-version: ["3.11"]
+        python-version: ["3.13"]
         os: [ubuntu-latest]
     env:
       SPARK_VERSION: 4.1.0
