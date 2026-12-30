@@ -46,3 +46,30 @@ def test_to_dummies_drop_first_na(constructor_eager: ConstructorEager, sep: str)
 
     assert_equal_data(result, expected)
     assert result.schema == {f"a{sep}null": nw.Int8, f"a{sep}y": nw.Int8}
+
+
+def test_to_dummies_none_literal(constructor_eager: ConstructorEager) -> None:
+    s = nw.from_native(constructor_eager({"a": ["None", "x"]}), eager_only=True)["a"]
+    assert_equal_data(s.to_dummies(separator="_"), {"a_None": [1, 0], "a_x": [0, 1]})
+    assert_equal_data(s.to_dummies(drop_first=True, separator="_"), {"a_x": [0, 1]})
+
+
+def test_to_dummies_null_literal_drop_first(constructor_eager: ConstructorEager) -> None:
+    s = nw.from_native(constructor_eager({"a": ["a", "null", "b"]}), eager_only=True)["a"]
+    result = s.to_dummies(drop_first=True, separator="_")
+    assert list(result.columns) == ["a_b", "a_null"]
+    assert_equal_data(result, {"a_b": [0, 0, 1], "a_null": [0, 1, 0]})
+
+
+def test_to_dummies_none_literal_with_real_null(
+    constructor_eager: ConstructorEager,
+) -> None:
+    s = nw.from_native(constructor_eager({"a": ["None", None, "x"]}), eager_only=True)[
+        "a"
+    ]
+    result = s.to_dummies(separator="_")
+    assert set(result.columns) == {"a_None", "a_null", "a_x"}
+    assert_equal_data(
+        result.select("a_None", "a_null", "a_x"),
+        {"a_None": [1, 0, 0], "a_null": [0, 1, 0], "a_x": [0, 0, 1]},
+    )
