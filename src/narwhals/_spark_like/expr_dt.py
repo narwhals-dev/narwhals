@@ -156,9 +156,10 @@ class SparkLikeExprDateTimeNamespace(SQLExprDateTimeNamesSpace["SparkLikeExpr"])
         return self._no_op_time_zone(time_zone)
 
     def _iso_year(self, expr: Column) -> Column:
-        # An ISO week belongs to the year that contains its Thursday
+        # Moving `26 - week` days always lands in the ISO year. `date_trunc("week")`
+        # is avoided because its first day depends on the session in Snowflake.
         F = self.compliant._F
-        return F.date_format(F.date_add(F.date_trunc("week", expr), 3), "yyyy")
+        return F.date_format(F.date_add(expr, 26 - F.weekofyear(expr)), "yyyy")
 
     def _format_iso_week_with_day(self, expr: Column) -> Column:
         """Format datetime as ISO week string with day."""
