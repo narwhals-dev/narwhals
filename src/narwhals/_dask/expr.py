@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import operator
 import warnings
 from typing import TYPE_CHECKING, Any, cast
 
@@ -51,28 +52,49 @@ if TYPE_CHECKING:
     )
 
 
-def simple_aggregation(attr: str) -> Any:
+def simple_aggregation(attr: str) -> Callable[..., Any]:
     # Translate an aggregation which differs from Dask in name only.
-    return lambda self, **kwargs: self._with_callable(
-        lambda expr: getattr(expr, attr)(**kwargs).to_series()
-    )
+    def func(expr: dx.Series) -> dx.Series:
+        return getattr(expr, attr)().to_series()
+
+    def method(self: DaskExpr) -> DaskExpr:
+        return self._with_callable(func)
+
+    return method
 
 
-def simple_method(attr: str) -> Any:
+def simple_method(attr: str) -> Callable[..., Any]:
     # Translate a method which differs from Dask in name only.
-    return lambda self, **kwargs: self._with_callable(
-        lambda expr: getattr(expr, attr)(**kwargs)
-    )
+    def method(self: DaskExpr, **kwargs: Any) -> DaskExpr:
+        return self._with_callable(operator.methodcaller(attr, **kwargs))
+
+    return method
 
 
-def simple_binary(attr: str) -> Any:
+def simple_ufunc(name: str) -> Callable[..., Any]:
+    # Translate a method which is a `dask.array` ufunc.
+    def method(self: DaskExpr) -> DaskExpr:
+        import dask.array as da
+
+        return self._with_callable(getattr(da, name))
+
+    return method
+
+
+def simple_binary(attr: str) -> Callable[..., Any]:
     # Translate a binary method which differs from Dask in name only.
-    return lambda self, other: self._binary_op(attr, other)
+    def method(self: DaskExpr, other: DaskExpr) -> DaskExpr:
+        return self._binary_op(attr, other)
+
+    return method
 
 
-def trivial_binary_right(op: Callable[..., dx.Series]) -> Any:
+def trivial_binary_right(op: Callable[..., dx.Series]) -> Callable[..., Any]:
     # Translate a (right) binary method which differs from Dask in name only.
-    return lambda self, other: self._reverse_binary_op(op, other)
+    def method(self: DaskExpr, other: DaskExpr) -> DaskExpr:
+        return self._reverse_binary_op(op, other)
+
+    return method
 
 
 class DaskExpr(
@@ -98,10 +120,10 @@ class DaskExpr(
     __and__ = simple_binary("__and__")
     __or__ = simple_binary("__or__")
     __xor__ = simple_binary("__xor__")
-    __rsub__ = trivial_binary_right(lambda x, y: x - y)
-    __rtruediv__ = trivial_binary_right(lambda x, y: x / y)
-    __rpow__ = trivial_binary_right(lambda x, y: x**y)
-    __rmod__ = trivial_binary_right(lambda x, y: x % y)
+    __rsub__ = trivial_binary_right(operator.sub)
+    __rtruediv__ = trivial_binary_right(operator.truediv)
+    __rpow__ = trivial_binary_right(operator.pow)
+    __rmod__ = trivial_binary_right(operator.mod)
     all = simple_aggregation("all")
     any = simple_aggregation("any")
     count = simple_aggregation("count")
@@ -119,6 +141,13 @@ class DaskExpr(
     is_null = simple_method("isna")
     round = simple_method("round")
     unique = simple_method("unique")
+    ceil = simple_ufunc("ceil")
+    cos = simple_ufunc("cos")
+    exp = simple_ufunc("exp")
+    floor = simple_ufunc("floor")
+    is_finite = simple_ufunc("isfinite")
+    sin = simple_ufunc("sin")
+    sqrt = simple_ufunc("sqrt")
 
     def __init__(
         self,
@@ -373,16 +402,6 @@ class DaskExpr(
             )
         msg = "Dask backend only supports `ddof=1` for `rolling_std`"
         raise NotImplementedError(msg)
-
-    def floor(self) -> Self:
-        import dask.array as da
-
-        return self._with_callable(da.floor)
-
-    def ceil(self) -> Self:
-        import dask.array as da
-
-        return self._with_callable(da.ceil)
 
     def fill_nan(self, value: float | None) -> Self:
         value_nullable = pd.NA if value is None else value
@@ -650,38 +669,13 @@ class DaskExpr(
 
         return self._with_callable(func)
 
-    def is_finite(self) -> Self:
-        import dask.array as da
-
-        return self._with_callable(da.isfinite)
-
     def log(self, base: float) -> Self:
         import dask.array as da
 
         def _log(expr: dx.Series) -> dx.Series:
-            return da.log(expr) / da.log(base)
+            return cast("dx.Series", da.log(expr) / da.log(base))
 
         return self._with_callable(_log)
-
-    def exp(self) -> Self:
-        import dask.array as da
-
-        return self._with_callable(da.exp)
-
-    def sin(self) -> Self:
-        import dask.array as da
-
-        return self._with_callable(da.sin)
-
-    def cos(self) -> Self:
-        import dask.array as da
-
-        return self._with_callable(da.cos)
-
-    def sqrt(self) -> Self:
-        import dask.array as da
-
-        return self._with_callable(da.sqrt)
 
     def mode(self, *, keep: ModeKeepStrategy) -> Self:
         def func(expr: dx.Series) -> dx.Series:
