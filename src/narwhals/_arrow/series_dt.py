@@ -75,6 +75,8 @@ def _floor_to_seconds(native: ChunkedArrayAny) -> ChunkedArrayAny:
         return native.cast(pa.time32("s"), safe=False)
     if pa.types.is_date(dtype):
         return native.cast(pa.timestamp("s"))
+    if not pa.types.is_timestamp(dtype):
+        return native  # `pc.strftime` raises a clear error.
     # `pc.floor_temporal` raises on ambiguous local times.
     per_second = ArrowSeriesDateTimeNamespace._UNITS_PER_SECOND[dtype.unit]
     epoch_seconds = floordiv_compat(native.cast(pa.int64()), lit(per_second))

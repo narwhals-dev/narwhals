@@ -4,9 +4,11 @@ from datetime import UTC, date, datetime, time
 from typing import Any
 
 import pytest
+from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 from tests.utils import (
+    PANDAS_VERSION,
     Constructor,
     ConstructorEager,
     assert_equal_data,
@@ -288,12 +290,25 @@ def test_dt_to_string_whole_seconds_sub_minute_offset(
 
 @pytest.mark.skipif(is_windows(), reason="pyarrow breaking on windows")
 def test_dt_to_string_whole_seconds_time(constructor_eager: ConstructorEager) -> None:
-    if not any(x in str(constructor_eager) for x in ("polars", "pyarrow_table")):
-        pytest.skip("only Polars and PyArrow format `Time` columns")
+    if not any(x in str(constructor_eager) for x in ("polars", "pyarrow")):
+        pytest.skip("only Polars and PyArrow-backed data format `Time` columns")
+    if "pandas" in str(constructor_eager) and PANDAS_VERSION < PkgVersion("2.2"):
+        pytest.skip("pandas<2.2 can't cast to `Time`")
     df = nw.from_native(
         constructor_eager({"a": [time(1, 2, 3, 123456), None]}), eager_only=True
     )
-    assert_equal_data({"a": df["a"].dt.to_string("%H:%M:%S")}, {"a": ["01:02:03", None]})
+    result = df["a"].cast(nw.Time()).dt.to_string("%H:%M:%S")
+    assert_equal_data({"a": result}, {"a": ["01:02:03", None]})
+
+
+@pytest.mark.parametrize("fmt", ["%Y", "%S", "%T"])
+def test_dt_to_string_non_temporal_raises(fmt: str) -> None:
+    pytest.importorskip("pyarrow")
+    import pyarrow as pa
+
+    df = nw.from_native(pa.table({"a": [1, None]}), eager_only=True)
+    with pytest.raises(pa.ArrowNotImplementedError):
+        df["a"].dt.to_string(fmt)
 
 
 @pytest.mark.skipif(is_windows(), reason="pyarrow breaking on windows")
