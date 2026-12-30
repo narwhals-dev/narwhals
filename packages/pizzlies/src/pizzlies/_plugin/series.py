@@ -806,11 +806,16 @@ class DictSeries(EagerSeries["NativeSeries"]):  # type: ignore[type-var]
         return_dtype: IntoDType | None,
     ) -> Self:
         # Casting the replacements (and default) up front keeps the pass over
-        # the data itself to a single `dict.get` per value.
-        if return_dtype is not None:
-            new = cast_values(new, return_dtype, self._version)
-        mapping = dict(zip(canonical_nans(old), new, strict=True))
+        # the data itself to a single `dict.get` per value. Only the replacements
+        # that a value selects are cast: an unused one that doesn't fit
+        # `return_dtype` is not an error.
         values = canonical_nans(self.native)
+        mapping = dict(zip(canonical_nans(old), new, strict=True))
+        if return_dtype is not None:
+            present = set(values)
+            mapping = {key: val for key, val in mapping.items() if key in present}
+            casted = cast_values(list(mapping.values()), return_dtype, self._version)
+            mapping = dict(zip(mapping, casted, strict=True))
         if default is NO_DEFAULT:
             unset = object()
             unmatched: dict[Any, None] = {}
