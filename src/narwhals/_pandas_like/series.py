@@ -20,6 +20,7 @@ from narwhals._pandas_like.utils import (
     floordiv_null_on_zero,
     get_dtype_backend,
     import_array_module,
+    is_dtype_nullable_string,
     is_dtype_pyarrow,
     is_pandas_or_modin,
     narwhals_to_native_dtype,
@@ -440,8 +441,16 @@ class PandasLikeSeries(EagerSeries[Any]):
 
     def is_in(self, other: Any) -> Self:
         ser = self.native
-        res = ser.isin(other)
+        # A null in `other` never matches, whereas `isin` would match null rows with it.
+        values = (
+            other.dropna()
+            if self._is_native(other)
+            else [v for v in other if v is not None]
+        )
+        res = ser.isin(values)
         dtype_backend = get_dtype_backend(ser.dtype, self._implementation)
+        if is_dtype_nullable_string(ser.dtype):
+            dtype_backend = "numpy_nullable"
         if dtype_backend is not None:
             res = res.convert_dtypes(dtype_backend=dtype_backend)
             if self._implementation.is_pandas() and self._backend_version < (3, 0):

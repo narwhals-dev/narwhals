@@ -388,6 +388,14 @@ def is_dtype_numpy_nullable(dtype: Any) -> TypeIs[BaseMaskedDtype]:
     )
 
 
+def is_dtype_nullable_string(dtype: Any) -> bool:
+    """Return `True` for a `StringDtype` whose missing value is `pd.NA`.
+
+    `get_dtype_backend` returns `None` for it.
+    """
+    return isinstance(dtype, pd.StringDtype) and dtype.na_value is pd.NA
+
+
 def get_dtype_backend(dtype: Any, implementation: Implementation) -> DTypeBackend:
     """Get dtype backend for pandas type.
 

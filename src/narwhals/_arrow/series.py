@@ -662,21 +662,17 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         return self._with_native(self.native.slice(abs(n)))
 
     def is_in(self, other: Any) -> Self:
-        native = self.native
         if self._is_native(other):
             value_set: ArrayOrChunkedArray = other
         else:
             value_set = pa.array(other)
-            # `pa.array([])` / `pa.array([None])` infer `null`, which `pc.is_in`
-            # rejects for String, LargeString and Categorical columns.
-            if pa.types.is_null(value_set.type) and not pa.types.is_null(native.type):
-                value_type = (
-                    native.type.value_type
-                    if pa.types.is_dictionary(native.type)
-                    else native.type
-                )
-                value_set = value_set.cast(value_type)
-        is_in = pc.is_in(native, value_set=value_set)
+        native = self.native
+        # `pc.is_in` rejects a `null` value set (e.g. `[]`) for some dtypes.
+        is_in = (
+            lit(False)
+            if pa.types.is_null(value_set.type)
+            else pc.is_in(native, value_set=value_set)
+        )
         return self._with_native(pc.if_else(native.is_null(), None, is_in))
 
     def arg_true(self) -> Self:

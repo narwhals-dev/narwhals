@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from typing import Any
 
 import pytest
@@ -12,8 +13,15 @@ from tests.conftest import (
     dask_lazy_p2_constructor,
     modin_constructor,
     pandas_constructor,
+    pandas_nullable_constructor,
 )
-from tests.utils import POLARS_VERSION, Constructor, ConstructorEager, assert_equal_data
+from tests.utils import (
+    POLARS_VERSION,
+    PYARROW_VERSION,
+    Constructor,
+    ConstructorEager,
+    assert_equal_data,
+)
 
 data = {"a": [1, 4, 2, 5]}
 
@@ -41,12 +49,47 @@ def test_expr_is_in_empty_list(constructor: Constructor) -> None:
     assert_equal_data(result, expected)
 
 
-def test_expr_is_in_empty_list_string(constructor: Constructor) -> None:
-    df = nw.from_native(constructor({"a": ["x", "y"]}))
-    result = df.select(nw.col("a").is_in([]))
-    expected = {"a": [False, False]}
-
+@pytest.mark.parametrize(
+    "values",
+    [["x", "y", None], [1, 2, None], [datetime(2020, 1, 1), datetime(2021, 1, 1), None]],
+)
+def test_expr_is_in_ignores_nulls_in_other(
+    constructor: Constructor, values: list[Any]
+) -> None:
+    df = nw.from_native(constructor({"a": values}))
+    result = df.select(
+        empty=nw.col("a").is_in([]),
+        only_null=nw.col("a").is_in([None]),
+        mixed=nw.col("a").is_in([values[0], None]),
+    )
+    # `pandas[nullable]` has no nullable datetimes.
+    is_nullable = not any(constructor is c for c in NON_NULLABLE_CONSTRUCTORS) and not (
+        constructor is pandas_nullable_constructor and isinstance(values[0], datetime)
+    )
+    null_row = None if is_nullable else False
+    expected = {
+        "empty": [False, False, null_row],
+        "only_null": [False, False, null_row],
+        "mixed": [True, False, null_row],
+    }
     assert_equal_data(result, expected)
+
+
+@pytest.mark.parametrize("dtype", [nw.String, nw.Categorical])
+def test_ser_is_in_all_null_series(
+    constructor_eager: ConstructorEager, dtype: type[nw.String | nw.Categorical]
+) -> None:
+    if (
+        "pyarrow_table" in str(constructor_eager)
+        and dtype is nw.Categorical
+        and PYARROW_VERSION < PkgVersion("15.0.0")
+    ):
+        pytest.skip(reason="Unsupported cast from string to dictionary")
+    data = {"a": ["x", "y"], "b": [None, None]}
+    df = nw.from_native(constructor_eager(data), eager_only=True)
+    ser = df["a"].cast(dtype)
+    result = {"empty": ser.is_in([]), "all_null": ser.is_in(df["b"])}
+    assert_equal_data(result, {"empty": [False, False], "all_null": [False, False]})
 
 
 def test_ser_is_in(constructor_eager: ConstructorEager) -> None:

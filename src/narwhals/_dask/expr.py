@@ -546,7 +546,9 @@ class DaskExpr(
         return self._with_callable(func)
 
     def is_in(self, other: Any) -> Self:
-        return self._with_callable(lambda expr: expr.isin(other))
+        # A null in `other` never matches, whereas `isin` would match null rows with it.
+        values = [v for v in other if v is not None]
+        return self._with_callable(lambda expr: expr.isin(values))
 
     def null_count(self) -> Self:
         return self._with_callable(lambda expr: expr.isna().sum().to_series())
