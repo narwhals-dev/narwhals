@@ -52,7 +52,7 @@ if TYPE_CHECKING:
     )
 
 
-def simple_aggregation(attr: str) -> Callable[..., Any]:
+def simple_aggregation(attr: str) -> Callable[..., DaskExpr]:
     # Translate an aggregation which differs from Dask in name only.
     def func(expr: dx.Series) -> dx.Series:
         return getattr(expr, attr)().to_series()
@@ -63,7 +63,7 @@ def simple_aggregation(attr: str) -> Callable[..., Any]:
     return method
 
 
-def simple_method(attr: str) -> Callable[..., Any]:
+def simple_method(attr: str) -> Callable[..., DaskExpr]:
     # Translate a method which differs from Dask in name only.
     def method(self: DaskExpr, **kwargs: Any) -> DaskExpr:
         return self._with_callable(operator.methodcaller(attr, **kwargs))
@@ -71,7 +71,7 @@ def simple_method(attr: str) -> Callable[..., Any]:
     return method
 
 
-def simple_ufunc(name: str) -> Callable[..., Any]:
+def simple_ufunc(name: str) -> Callable[..., DaskExpr]:
     # Translate a method which is a `dask.array` ufunc.
     def method(self: DaskExpr) -> DaskExpr:
         import dask.array as da
@@ -81,7 +81,7 @@ def simple_ufunc(name: str) -> Callable[..., Any]:
     return method
 
 
-def simple_binary(attr: str) -> Callable[..., Any]:
+def simple_binary(attr: str) -> Callable[..., DaskExpr]:
     # Translate a binary method which differs from Dask in name only.
     def method(self: DaskExpr, other: DaskExpr) -> DaskExpr:
         return self._binary_op(attr, other)
@@ -89,7 +89,7 @@ def simple_binary(attr: str) -> Callable[..., Any]:
     return method
 
 
-def trivial_binary_right(op: Callable[..., dx.Series]) -> Callable[..., Any]:
+def trivial_binary_right(op: Callable[..., dx.Series]) -> Callable[..., DaskExpr]:
     # Translate a (right) binary method which differs from Dask in name only.
     def method(self: DaskExpr, other: DaskExpr) -> DaskExpr:
         return self._reverse_binary_op(op, other)
@@ -111,8 +111,8 @@ class DaskExpr(
     __truediv__ = simple_binary("__truediv__")
     __pow__ = simple_binary("__pow__")
     __mod__ = simple_binary("__mod__")
-    __eq__ = simple_binary("__eq__")
-    __ne__ = simple_binary("__ne__")
+    __eq__ = simple_binary("__eq__")  # type: ignore[assignment]
+    __ne__ = simple_binary("__ne__")  # type: ignore[assignment]
     __gt__ = simple_binary("__gt__")
     __ge__ = simple_binary("__ge__")
     __lt__ = simple_binary("__lt__")

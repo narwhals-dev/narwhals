@@ -31,7 +31,7 @@ class DaskSelectorNamespace(CompliantSelectorNamespace["DaskLazyFrame", "dx.Seri
         yield from zip(self._iter_columns(df), df.schema.values(), strict=True)
 
 
-class DaskSelector(CompliantSelector["DaskLazyFrame", "dx.Series"], DaskExpr):  # pyright: ignore[reportInvalidTypeArguments]
+class DaskSelector(CompliantSelector["DaskLazyFrame", "dx.Series"], DaskExpr):  # type: ignore[misc]  # pyright: ignore[reportInvalidTypeArguments]
     def _to_expr(self) -> DaskExpr:
         return DaskExpr(
             self._call,
