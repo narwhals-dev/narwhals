@@ -143,3 +143,15 @@ def test_is_in_incompatible_dtype(
     expected = {"a": [True, False, False, False]}
 
     assert_equal_data(result, expected)
+
+
+@pytest.mark.parametrize("dtype", ["string", "large_string"])
+def test_expr_is_in_empty_list_arrow_string(dtype: str) -> None:
+    # https://github.com/narwhals-dev/narwhals/issues/4397
+    pa = pytest.importorskip("pyarrow")
+    values = pa.array(["x", "y"], type=getattr(pa, dtype)())
+    df = nw.from_native(pa.table({"a": values}))
+    result = df.select(nw.col("a").is_in([]))
+    assert_equal_data(result, {"a": [False, False]})
+    result = df.select(nw.col("a").is_in(["x"]))
+    assert_equal_data(result, {"a": [True, False]})
