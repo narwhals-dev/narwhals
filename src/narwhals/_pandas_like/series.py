@@ -452,7 +452,10 @@ class PandasLikeSeries(EagerSeries[Any]):
         if is_dtype_nullable_string(ser.dtype):
             dtype_backend = "numpy_nullable"
         if dtype_backend is not None:
-            res = res.convert_dtypes(dtype_backend=dtype_backend)
+            if PANDAS_VERSION < (2,):
+                res = res.convert_dtypes()
+            else:
+                res = res.convert_dtypes(dtype_backend=dtype_backend)
             if self._implementation.is_pandas() and self._backend_version < (3, 0):
                 res.mask(ser.isna(), inplace=True)  # noqa: PD002
             else:

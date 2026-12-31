@@ -552,6 +552,12 @@ class DaskExpr(CompliantExpr["DaskLazyFrame", "dx.Series"]):  # pyright: ignore[
         return self._with_callable(func)
 
     def is_in(self, other: Any) -> Self:
+        from dask.base import is_dask_collection
+
+        # Iterating a Dask collection computes it, so drop nulls lazily instead.
+        if is_dask_collection(other):
+            values = other.dropna() if hasattr(other, "dropna") else other
+            return self._with_callable(lambda expr: expr.isin(values))
         # A null in `other` never matches, whereas `isin` would match null rows with it.
         values = [v for v in other if v is not None]
         return self._with_callable(lambda expr: expr.isin(values))

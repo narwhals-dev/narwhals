@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
+from importlib.util import find_spec
 from typing import Any
 
 import pytest
@@ -54,9 +55,18 @@ def test_expr_is_in_empty_list(constructor: Constructor) -> None:
     [["x", "y", None], [1, 2, None], [datetime(2020, 1, 1), datetime(2021, 1, 1), None]],
 )
 def test_expr_is_in_ignores_nulls_in_other(
-    constructor: Constructor, values: list[Any]
+    constructor: Constructor, values: list[Any], request: pytest.FixtureRequest
 ) -> None:
     df = nw.from_native(constructor({"a": values}))
+    if type(df._compliant_frame).__module__.startswith("narwhals._dask") and isinstance(
+        values[0], (str, datetime)
+    ):
+        request.applymarker(
+            pytest.mark.xfail(
+                reason="Fixed in the narwhals-dask plugin only, the built-in backend is frozen",
+                raises=AssertionError,
+            )
+        )
     result = df.select(
         empty=nw.col("a").is_in([]),
         only_null=nw.col("a").is_in([None]),
@@ -90,6 +100,42 @@ def test_ser_is_in_all_null_series(
     ser = df["a"].cast(dtype)
     result = {"empty": ser.is_in([]), "all_null": ser.is_in(df["b"])}
     assert_equal_data(result, {"empty": [False, False], "all_null": [False, False]})
+
+
+def test_ser_is_in_pandas_nullable_string() -> None:
+    pd = pytest.importorskip("pandas")
+
+    ser = nw.from_native(pd.Series(["x", "y", None], dtype="string"), series_only=True)
+    result = ser.is_in(["x"]).to_native()
+    assert str(result.dtype) == "boolean"
+    pd.testing.assert_series_equal(
+        result, pd.Series([True, False, pd.NA], dtype="boolean")
+    )
+
+
+def test_expr_is_in_native_dask_collection() -> None:
+    if find_spec("dask") is None or find_spec("narwhals_dask") is None:
+        pytest.skip(reason="requires narwhals-dask")
+    import dask.dataframe as dd
+    from dask.callbacks import Callback
+
+    df = dd.from_dict({"a": ["x", "y", "z", "x"]}, npartitions=2)
+    frame = nw.from_native(df)
+    if type(frame._compliant_frame).__module__.startswith("narwhals._dask"):
+        pytest.skip(reason="requires narwhals-dask")
+    calls: list[int] = []
+    with Callback(start=lambda _dsk: calls.append(1)):
+        other = dd.from_dict({"b": ["x"]}, npartitions=1)["b"]
+        result = frame.select(nw.col("a").is_in(other))
+        assert not calls
+        with pytest.raises(NotImplementedError, match="isin"):
+            frame.select(nw.col("a").is_in(df["a"]))
+        null_frame = nw.from_native(dd.from_dict({"a": ["x", None, "y"]}, npartitions=1))
+        null_other = dd.from_dict({"b": ["x", None]}, npartitions=1)["b"]
+        null_result = null_frame.select(nw.col("a").is_in(null_other))
+        assert not calls
+        assert result.collect().to_native()["a"].tolist() == [True, False, False, True]
+        assert null_result.collect().to_native()["a"].tolist() == [True, False, False]
 
 
 def test_ser_is_in(constructor_eager: ConstructorEager) -> None:
