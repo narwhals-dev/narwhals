@@ -22,10 +22,22 @@ if TYPE_CHECKING:
     from narwhals._spark_like.expr import SparkLikeExpr
 
 
-# Matches an ISO directive, an escaped `%`, or a run of other directives joined by
-# characters that Spark prints unchanged. Letters outside a match are plain text, which
-# Spark would read as pattern letters.
-_FORMAT_DIRECTIVES = re.compile(r"(%[GVu%]|%[-.]?[^\WGVu](?:[-/:., ]*%[-.]?[^\WGVu])*)")
+# Splits a format into the segments that `_format_segment` handles. The text between
+# matches is literal: Spark would read its letters as a pattern.
+_FORMAT_SEGMENTS = re.compile(
+    r"""
+    (                         # capture, so that `split` keeps the directives
+        %[GVuf%]              # computed by us, or an escaped `%`
+      | %\.f                  # Polars' spelling of `.%f`
+      | %-?[^\WGVuf]          # any other directive, such as `%Y`...
+        (?:
+            [-/:., ]*         # ...with the ones that follow it, if only characters that
+            %-?[^\WGVuf]      # Spark prints unchanged separate them: `%Y-%m-%d`
+        )*                    # needs a single `date_format` call
+    )
+    """,
+    re.VERBOSE,
+)
 
 
 class SparkLikeExprDateTimeNamespace(SQLExprDateTimeNamesSpace["SparkLikeExpr"]):
@@ -43,10 +55,9 @@ class SparkLikeExprDateTimeNamespace(SQLExprDateTimeNamesSpace["SparkLikeExpr"])
         F = self.compliant._F
 
         def _to_string(expr: Column) -> Column:
-            base_format, fraction = self._format_microseconds(expr, format)
-            segments = _FORMAT_DIRECTIVES.split(base_format)
+            segments = _FORMAT_SEGMENTS.split(format)
             result = F.concat(
-                *(self._format_segment(expr, s) for s in segments), *fraction
+                *(self._format_segment(expr, segment) for segment in segments)
             )
             # Literal text is never null, and `concat` skips nulls on older SQLFrame.
             return F.when(expr.isNotNull(), result)
@@ -143,14 +154,14 @@ class SparkLikeExprDateTimeNamespace(SQLExprDateTimeNamesSpace["SparkLikeExpr"])
         return self._no_op_time_zone(time_zone)
 
     def _iso_year(self, expr: Column) -> Column:
-        # Week 1 moves 25 days forward and week 53 moves 27 days back, so dates near
-        # 1 January land inside their ISO year. `date_trunc("week")` would depend on the
-        # session's first day of the week in Snowflake.
+        # Move week 1 forward 25 days and week 53 back 27 days, so that every date lands in
+        # the calendar year equal to its ISO year. `date_trunc("week")` is not an option: on
+        # Snowflake it depends on the session's first day of the week.
         F = self.compliant._F
         return F.date_format(F.date_add(expr, 26 - F.weekofyear(expr)), "yyyy")
 
-    def _format_segment(self, expr: Column, segment: str) -> Column:
-        """Format one segment of a format string split by `_FORMAT_DIRECTIVES`."""
+    def _format_segment(self, expr: Column, segment: str) -> Column:  # noqa: PLR0911
+        """Format one segment of a format string split by `_FORMAT_SEGMENTS`."""
         F = self.compliant._F
 
         if segment == "%G":
@@ -159,27 +170,15 @@ class SparkLikeExprDateTimeNamespace(SQLExprDateTimeNamesSpace["SparkLikeExpr"])
             return F.lpad(F.weekofyear(expr).cast("string"), 2, "0")
         if segment == "%u":
             return self._weekday(expr).cast("string")
+        if segment == "%f":
+            return F.lpad(self._microsecond_of_second(expr).cast("string"), 6, "0")
+        if segment == "%.f":
+            return F.concat(F.lit("."), self._format_segment(expr, "%f"))
         if segment == "%%":
             return F.lit("%")
         if segment.startswith("%"):
             return F.date_format(expr, strptime_to_pyspark_format(segment))
         return F.lit(segment)
-
-    def _format_microseconds(
-        self, expr: Column, format: str
-    ) -> tuple[str, tuple[Column, ...]]:
-        """Format microseconds if present in format, else it's a no-op."""
-        F = self.compliant._F
-
-        suffix: tuple[Column, ...]
-        if format.endswith((".%f", "%.f")):
-            micros = self._microsecond_of_second(expr)
-            micros_str = F.lpad(micros.cast("string"), 6, "0")
-            suffix = (F.lit("."), micros_str)
-            format_ = re.sub(r"(.%|%.)f$", "", format)
-            return format_, suffix
-
-        return format, ()
 
     timestamp = not_implemented()
     total_seconds = not_implemented()

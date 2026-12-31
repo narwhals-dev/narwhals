@@ -194,6 +194,7 @@ def test_dt_to_string_iso_directives_year_boundary(
         ("%Y-%m-%d T%H", ["2021-03-08 T12", None]),
         ("100%% of %Y", ["100% of 2021", None]),
         ("%%Y", ["%Y", None]),
+        ("%%.f", ["%.f", None]),
         ("Week", ["Week", None]),
     ],
 )
