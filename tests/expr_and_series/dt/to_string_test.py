@@ -97,6 +97,7 @@ def test_dt_to_string_iso_local_datetime_series(
         (datetime(2020, 1, 9, 12, 34, 56), "2020-01-09T12:34:56.000000"),
         (datetime(2020, 1, 9, 12, 34, 56, 123), "2020-01-09T12:34:56.000123"),
         (datetime(2020, 1, 9, 12, 34, 56, 123456), "2020-01-09T12:34:56.123456"),
+        (datetime(1969, 12, 31, 23, 59, 59, 500000), "1969-12-31T23:59:59.500000"),
     ],
 )
 @pytest.mark.skipif(is_windows(), reason="pyarrow breaking on windows")

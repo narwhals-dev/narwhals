@@ -34,6 +34,11 @@ class SparkLikeExprDateTimeNamespace(SQLExprDateTimeNamesSpace["SparkLikeExpr"])
         # Monday-Sunday to match other backends
         return (self.compliant._F.dayofweek(expr) + 5) % 7 + 1
 
+    def _microsecond_of_second(self, expr: Column) -> Column:
+        # `%` keeps the sign of the dividend, and `unix_micros` is negative before 1970.
+        micros = self.compliant._F.unix_micros(expr) % US_PER_SECOND
+        return (micros + US_PER_SECOND) % US_PER_SECOND
+
     def to_string(self, format: str) -> SparkLikeExpr:
         F = self.compliant._F
 
@@ -50,21 +55,16 @@ class SparkLikeExprDateTimeNamespace(SQLExprDateTimeNamesSpace["SparkLikeExpr"])
 
     def millisecond(self) -> SparkLikeExpr:
         def _millisecond(expr: Column) -> Column:
-            return self.compliant._F.floor(
-                (self.compliant._F.unix_micros(expr) % US_PER_SECOND) / 1000
-            )
+            return self.compliant._F.floor(self._microsecond_of_second(expr) / 1000)
 
         return self.compliant._with_elementwise(_millisecond)
 
     def microsecond(self) -> SparkLikeExpr:
-        def _microsecond(expr: Column) -> Column:
-            return self.compliant._F.unix_micros(expr) % US_PER_SECOND
-
-        return self.compliant._with_elementwise(_microsecond)
+        return self.compliant._with_elementwise(self._microsecond_of_second)
 
     def nanosecond(self) -> SparkLikeExpr:
         def _nanosecond(expr: Column) -> Column:
-            return (self.compliant._F.unix_micros(expr) % US_PER_SECOND) * 1000
+            return self._microsecond_of_second(expr) * 1000
 
         return self.compliant._with_elementwise(_nanosecond)
 
@@ -173,7 +173,7 @@ class SparkLikeExprDateTimeNamespace(SQLExprDateTimeNamesSpace["SparkLikeExpr"])
 
         suffix: tuple[Column, ...]
         if format.endswith((".%f", "%.f")):
-            micros = F.unix_micros(expr) % US_PER_SECOND
+            micros = self._microsecond_of_second(expr)
             micros_str = F.lpad(micros.cast("string"), 6, "0")
             suffix = (F.lit("."), micros_str)
             format_ = re.sub(r"(.%|%.)f$", "", format)
