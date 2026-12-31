@@ -40,7 +40,11 @@ class SparkLikeExprDateTimeNamespace(SQLExprDateTimeNamesSpace["SparkLikeExpr"])
         def _to_string(expr: Column) -> Column:
             base_format, fraction = self._format_microseconds(expr, format)
             segments = _FORMAT_DIRECTIVES.split(base_format)
-            return F.concat(*(self._format_segment(expr, s) for s in segments), *fraction)
+            result = F.concat(
+                *(self._format_segment(expr, s) for s in segments), *fraction
+            )
+            # Literal text is never null, and `concat` skips nulls on older SQLFrame.
+            return F.when(expr.isNotNull(), result)
 
         return self.compliant._with_elementwise(_to_string)
 
