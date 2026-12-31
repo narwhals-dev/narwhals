@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 from narwhals._constants import US_PER_SECOND
@@ -31,33 +32,12 @@ class SparkLikeExprDateTimeNamespace(SQLExprDateTimeNamesSpace["SparkLikeExpr"])
         F = self.compliant._F
 
         def _to_string(expr: Column) -> Column:
-            # Handle special formats
-            if format == "%G-W%V":
-                return self._format_iso_week(expr)
-            if format == "%G-W%V-%u":
-                return self._format_iso_week_with_day(expr)
-
             format_, suffix = self._format_microseconds(expr, format)
-
-            # Convert Python format to PySpark format
-            pyspark_fmt = strptime_to_pyspark_format(format_)
-
-            result = F.date_format(expr, pyspark_fmt)
-            if "T" in format_:
-                # `strptime_to_pyspark_format` replaces "T" with " " since pyspark
-                # does not support the literal "T" in `date_format`.
-                # If no other spaces are in the given format, then we can revert this
-                # operation, otherwise we raise an exception.
-                if " " not in format_:
-                    result = F.replace(result, F.lit(" "), F.lit("T"))
-                else:  # pragma: no cover
-                    msg = (
-                        "`dt.to_string` with a format that contains both spaces and "
-                        " the literal 'T' is not supported for spark-like backends."
-                    )
-                    raise NotImplementedError(msg)
-
-            return F.concat(result, *suffix)
+            # `%%` is split too, so that `%%G` stays a literal `%G`.
+            pieces = [p for p in re.split(r"(%%|%[GVu])", format_) if p]
+            if {"%G", "%V", "%u"}.isdisjoint(pieces):
+                return F.concat(self._format_non_iso(expr, format_), *suffix)
+            return F.concat(*(self._format_piece(expr, p) for p in pieces), *suffix)
 
         return self.compliant._with_elementwise(_to_string)
 
@@ -161,22 +141,40 @@ class SparkLikeExprDateTimeNamespace(SQLExprDateTimeNamesSpace["SparkLikeExpr"])
         F = self.compliant._F
         return F.date_format(F.date_add(expr, 26 - F.weekofyear(expr)), "yyyy")
 
-    def _format_iso_week_with_day(self, expr: Column) -> Column:
-        """Format datetime as ISO week string with day."""
+    def _format_piece(self, expr: Column, piece: str) -> Column:
+        """Format a single ISO directive, or the text between two of them."""
         F = self.compliant._F
 
-        year = self._iso_year(expr)
-        week = F.lpad(F.weekofyear(expr).cast("string"), 2, "0")
-        day = self._weekday(expr)
-        return F.concat(year, F.lit("-W"), week, F.lit("-"), day.cast("string"))
+        if piece == "%G":
+            return self._iso_year(expr)
+        if piece == "%V":
+            return F.lpad(F.weekofyear(expr).cast("string"), 2, "0")
+        if piece == "%u":
+            return self._weekday(expr).cast("string")
+        if piece == "%%":
+            return F.lit("%")
+        if "%" not in piece:
+            return F.lit(piece)
+        return self._format_non_iso(expr, piece)
 
-    def _format_iso_week(self, expr: Column) -> Column:
-        """Format datetime as ISO week string."""
+    def _format_non_iso(self, expr: Column, format: str) -> Column:
         F = self.compliant._F
 
-        year = self._iso_year(expr)
-        week = F.lpad(F.weekofyear(expr).cast("string"), 2, "0")
-        return F.concat(year, F.lit("-W"), week)
+        # Convert Python format to PySpark format
+        result = F.date_format(expr, strptime_to_pyspark_format(format))
+        if "T" in format:
+            # `strptime_to_pyspark_format` replaces "T" with " " since pyspark
+            # does not support the literal "T" in `date_format`.
+            # If no other spaces are in the given format, then we can revert this
+            # operation, otherwise we raise an exception.
+            if " " not in format:
+                return F.replace(result, F.lit(" "), F.lit("T"))
+            msg = (  # pragma: no cover
+                "`dt.to_string` with a format that contains both spaces and "
+                " the literal 'T' is not supported for spark-like backends."
+            )
+            raise NotImplementedError(msg)  # pragma: no cover
+        return result
 
     def _format_microseconds(
         self, expr: Column, format: str
@@ -186,8 +184,6 @@ class SparkLikeExprDateTimeNamespace(SQLExprDateTimeNamesSpace["SparkLikeExpr"])
 
         suffix: tuple[Column, ...]
         if format.endswith((".%f", "%.f")):
-            import re
-
             micros = F.unix_micros(expr) % US_PER_SECOND
             micros_str = F.lpad(micros.cast("string"), 6, "0")
             suffix = (F.lit("."), micros_str)

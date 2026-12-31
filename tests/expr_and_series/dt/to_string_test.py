@@ -154,12 +154,27 @@ def test_dt_to_string_iso_week_sunday(constructor: Constructor) -> None:
 @pytest.mark.parametrize(
     ("fmt", "expected"),
     [
+        ("%G", ["2025", "2022", "2020", None]),
+        ("%V", ["01", "52", "53", None]),
+        ("%u", ["1", "7", "5", None]),
+        ("%G-%V", ["2025-01", "2022-52", "2020-53", None]),
+        ("%G%V", ["202501", "202252", "202053", None]),
         ("%G-W%V", ["2025-W01", "2022-W52", "2020-W53", None]),
         ("%G-W%V-%u", ["2025-W01-1", "2022-W52-7", "2020-W53-5", None]),
+        (
+            "%Y-%m-%d (%G-W%V)",
+            [
+                "2024-12-30 (2025-W01)",
+                "2023-01-01 (2022-W52)",
+                "2021-01-01 (2020-W53)",
+                None,
+            ],
+        ),
+        ("%%G=%G", ["%G=2025", "%G=2022", "%G=2020", None]),
     ],
 )
 @pytest.mark.skipif(is_windows(), reason="pyarrow breaking on windows")
-def test_dt_to_string_iso_week_year_boundary(
+def test_dt_to_string_iso_directives_year_boundary(
     constructor: Constructor, fmt: str, expected: list[str | None]
 ) -> None:
     # The ISO year differs from the calendar year around 1 January
