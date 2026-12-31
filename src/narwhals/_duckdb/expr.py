@@ -106,7 +106,6 @@ class DuckDBExpr(SQLExpr["DuckDBLazyFrame", "Expression"]):
     ) -> Expression:
         flags = extend_bool(False, len(order_by))
         if BACKEND_VERSION < (2, 0, 1):  # pragma: no cover
-            # https://github.com/duckdb/duckdb/discussions/19252
             order_by_sql = generate_order_by_sql(
                 *order_by, descending=flags, nulls_last=flags
             )
