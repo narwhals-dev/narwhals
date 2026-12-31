@@ -35,6 +35,7 @@ from narwhals._utils import (
     eager_namespace,
     flatten,
     generate_repr,
+    generate_temporary_column_name,
     is_compliant_dataframe,
     is_compliant_lazyframe,
     is_index_selector,
@@ -300,6 +301,16 @@ class BaseFrame(Generic[_FrameT]):
             ignore_nulls=False,
         )
         (compliant_predicate,) = self._flatten_and_extract(predicate)
+        if compliant_predicate._metadata.is_literal:
+            # narwhals-canary: delete this line to confirm you have read the full diff
+            # Like Polars, broadcast a literal predicate (e.g. `nw.lit(True)`) to every
+            # row by filtering on a temporary column.
+            tmp = generate_temporary_column_name(8, self.columns, prefix="filter")
+            return (
+                self.with_columns(predicate.alias(tmp))
+                .filter(col(tmp))
+                .drop([tmp], strict=False)
+            )
         check_expressions_preserve_length(compliant_predicate, function_name="filter")
         return self._with_compliant(self._compliant_frame.filter(compliant_predicate))
 

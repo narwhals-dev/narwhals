@@ -79,6 +79,27 @@ def test_filter_raise_on_agg_predicate(constructor: Constructor) -> None:
         df.filter(nw.col("a").max() > 2).lazy().collect()
 
 
+@pytest.mark.parametrize(
+    ("predicates", "expected"),
+    [
+        ((nw.lit(True),), data),
+        ((nw.lit(False),), {"a": [], "b": [], "z": []}),
+        ((nw.lit(None, dtype=nw.Boolean()),), {"a": [], "b": [], "z": []}),
+        ((nw.lit(True) & nw.lit(False),), {"a": [], "b": [], "z": []}),
+        ((nw.lit(True), nw.col("a") > 1), {"a": [3, 2], "b": [4, 6], "z": [8.0, 9.0]}),
+    ],
+)
+def test_filter_with_literal_predicate(
+    constructor: Constructor,
+    predicates: tuple[nw.Expr, ...],
+    expected: dict[str, list[Any]],
+) -> None:
+    df = nw.from_native(constructor(data))
+    result = df.filter(*predicates)
+    assert result.collect_schema() == df.collect_schema()
+    assert_equal_data(result, expected)
+
+
 def test_filter_raise_on_shape_mismatch(constructor: Constructor) -> None:
     df = nw.from_native(constructor(data))
     with pytest.raises((InvalidOperationError, NotImplementedError)):
