@@ -308,12 +308,12 @@ def test_truncate_tz_aware_duckdb() -> None:
 def test_truncate_keeps_date_dtype(
     constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:
-    if any(x in str(constructor) for x in ("pyspark", "sqlframe", "dask")):
+    if any(x in str(constructor) for x in ("pyspark", "sqlframe", "dask", "cudf")):
         request.applymarker(pytest.mark.xfail(reason="not supported yet"))
-    if any(
-        x in str(constructor) for x in ("pandas", "modin")
-    ) and PANDAS_VERSION < PkgVersion("2.2"):
-        pytest.skip()
+    if any(x in str(constructor) for x in ("pandas", "modin")):
+        if PANDAS_VERSION < PkgVersion("2.2"):
+            pytest.skip()
+        pytest.importorskip("pyarrow")
     df = nw.from_native(constructor({"a": [date(2024, 2, 29)]}))
     result = df.select(nw.col("a").cast(nw.Date).dt.truncate("1mo"))
     assert result.collect_schema()["a"] == nw.Date
