@@ -22,6 +22,12 @@ if TYPE_CHECKING:
     from narwhals._spark_like.expr import SparkLikeExpr
 
 
+# Matches an ISO directive, an escaped `%`, or a run of other directives joined by
+# characters that Spark prints unchanged. Letters outside a match are plain text, which
+# Spark would read as pattern letters.
+_FORMAT_DIRECTIVES = re.compile(r"(%[GVu%]|%[-.]?[^\WGVu](?:[-/:., ]*%[-.]?[^\WGVu])*)")
+
+
 class SparkLikeExprDateTimeNamespace(SQLExprDateTimeNamesSpace["SparkLikeExpr"]):
     def _weekday(self, expr: Column) -> Column:
         # PySpark's dayofweek returns 1-7 for Sunday-Saturday; shift to 1-7 for
@@ -32,12 +38,9 @@ class SparkLikeExprDateTimeNamespace(SQLExprDateTimeNamesSpace["SparkLikeExpr"])
         F = self.compliant._F
 
         def _to_string(expr: Column) -> Column:
-            format_, suffix = self._format_microseconds(expr, format)
-            # `%%` is split too, so that `%%G` stays a literal `%G`.
-            pieces = [p for p in re.split(r"(%%|%[GVu])", format_) if p]
-            if {"%G", "%V", "%u"}.isdisjoint(pieces):
-                return F.concat(self._format_non_iso(expr, format_), *suffix)
-            return F.concat(*(self._format_piece(expr, p) for p in pieces), *suffix)
+            base_format, fraction = self._format_microseconds(expr, format)
+            segments = _FORMAT_DIRECTIVES.split(base_format)
+            return F.concat(*(self._format_segment(expr, s) for s in segments), *fraction)
 
         return self.compliant._with_elementwise(_to_string)
 
@@ -136,45 +139,27 @@ class SparkLikeExprDateTimeNamespace(SQLExprDateTimeNamesSpace["SparkLikeExpr"])
         return self._no_op_time_zone(time_zone)
 
     def _iso_year(self, expr: Column) -> Column:
-        # Moving `26 - week` days always lands in the ISO year. `date_trunc("week")`
-        # is avoided because its first day depends on the session in Snowflake.
+        # Week 1 moves 25 days forward and week 53 moves 27 days back, so dates near
+        # 1 January land inside their ISO year. `date_trunc("week")` would depend on the
+        # session's first day of the week in Snowflake.
         F = self.compliant._F
         return F.date_format(F.date_add(expr, 26 - F.weekofyear(expr)), "yyyy")
 
-    def _format_piece(self, expr: Column, piece: str) -> Column:
-        """Format a single ISO directive, or the text between two of them."""
+    def _format_segment(self, expr: Column, segment: str) -> Column:
+        """Format one segment of a format string split by `_FORMAT_DIRECTIVES`."""
         F = self.compliant._F
 
-        if piece == "%G":
+        if segment == "%G":
             return self._iso_year(expr)
-        if piece == "%V":
+        if segment == "%V":
             return F.lpad(F.weekofyear(expr).cast("string"), 2, "0")
-        if piece == "%u":
+        if segment == "%u":
             return self._weekday(expr).cast("string")
-        if piece == "%%":
+        if segment == "%%":
             return F.lit("%")
-        if "%" not in piece:
-            return F.lit(piece)
-        return self._format_non_iso(expr, piece)
-
-    def _format_non_iso(self, expr: Column, format: str) -> Column:
-        F = self.compliant._F
-
-        # Convert Python format to PySpark format
-        result = F.date_format(expr, strptime_to_pyspark_format(format))
-        if "T" in format:
-            # `strptime_to_pyspark_format` replaces "T" with " " since pyspark
-            # does not support the literal "T" in `date_format`.
-            # If no other spaces are in the given format, then we can revert this
-            # operation, otherwise we raise an exception.
-            if " " not in format:
-                return F.replace(result, F.lit(" "), F.lit("T"))
-            msg = (  # pragma: no cover
-                "`dt.to_string` with a format that contains both spaces and "
-                " the literal 'T' is not supported for spark-like backends."
-            )
-            raise NotImplementedError(msg)  # pragma: no cover
-        return result
+        if segment.startswith("%"):
+            return F.date_format(expr, strptime_to_pyspark_format(segment))
+        return F.lit(segment)
 
     def _format_microseconds(
         self, expr: Column, format: str
