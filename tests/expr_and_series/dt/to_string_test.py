@@ -185,6 +185,26 @@ def test_dt_to_string_iso_directives_year_boundary(
     assert_equal_data(result, {"a": expected})
 
 
+@pytest.mark.parametrize(
+    ("fmt", "expected"),
+    [
+        ("Week %V of %Y", ["Week 10 of 2021", None]),
+        ("%Y-%m-%dT%H:%M:%S (%G)", ["2021-03-08T12:34:56 (2021)", None]),
+        ("%Y-%m-%d T%H", ["2021-03-08 T12", None]),
+        ("100%% of %Y", ["100% of 2021", None]),
+        ("%%Y", ["%Y", None]),
+        ("Week", ["Week", None]),
+    ],
+)
+@pytest.mark.skipif(is_windows(), reason="pyarrow breaking on windows")
+def test_dt_to_string_literal_text(
+    constructor: Constructor, fmt: str, expected: list[str | None]
+) -> None:
+    df = nw.from_native(constructor({"a": [datetime(2021, 3, 8, 12, 34, 56), None]}))
+    result = df.select(nw.col("a").dt.to_string(fmt))
+    assert_equal_data(result, {"a": expected})
+
+
 SUBSECOND_DATA = {
     "a": [
         datetime(2026, 3, 14, 1, 2, 3, 123456),
@@ -225,7 +245,7 @@ def test_dt_to_string_epoch_seconds_expr(
     if fmt != "%%s" and any(x in str(constructor) for x in ("duckdb", "ibis")):
         reason = "DuckDB's `strftime` (also behind Ibis here) doesn't support `%s`"
         request.applymarker(pytest.mark.xfail(reason=reason))
-    if any(x in str(constructor) for x in ("sqlframe", "pyspark")):
+    if fmt != "%%s" and any(x in str(constructor) for x in ("sqlframe", "pyspark")):
         reason = (
             "`strptime_to_pyspark_format` maps `%s` to Spark's zone-offset letter `X`"
         )
