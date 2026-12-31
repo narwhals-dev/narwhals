@@ -293,9 +293,27 @@ class BaseFrame(Generic[_FrameT]):
     def filter(
         self, *predicates: IntoExpr | Iterable[IntoExpr], **constraints: Any
     ) -> Self:
-        from narwhals.functions import all_horizontal, col
+        from narwhals.expr import Expr
+        from narwhals.functions import all_horizontal, col, lit
 
-        flat_predicates = flatten(predicates)
+        def is_untyped_null_literal(obj: Any) -> bool:
+            if not isinstance(obj, Expr) or len(obj._nodes) != 1:
+                return False
+            node = obj._nodes[0]
+            return (
+                node.name == "lit"
+                and node.kwargs["value"] is None
+                and node.kwargs["dtype"] is None
+            )
+
+        # An untyped `nw.lit(None)` has no Boolean dtype, so backends disagree on how
+        # to filter by it. Treat it as a Boolean null, which keeps no rows.
+        flat_predicates = [
+            lit(None, self._compliant_frame._version.dtypes.Boolean())
+            if is_untyped_null_literal(p)
+            else p
+            for p in flatten(predicates)
+        ]
         predicate = all_horizontal(
             *chain(flat_predicates, (col(name) == v for name, v in constraints.items())),
             ignore_nulls=False,

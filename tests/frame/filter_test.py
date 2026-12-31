@@ -85,6 +85,8 @@ def test_filter_raise_on_agg_predicate(constructor: Constructor) -> None:
         ((nw.lit(True),), data),
         ((nw.lit(False),), {"a": [], "b": [], "z": []}),
         ((nw.lit(None, dtype=nw.Boolean()),), {"a": [], "b": [], "z": []}),
+        ((nw.lit(None),), {"a": [], "b": [], "z": []}),
+        ((nw.lit(None), nw.col("a") > 1), {"a": [], "b": [], "z": []}),
         ((nw.lit(True) & nw.lit(False),), {"a": [], "b": [], "z": []}),
         ((nw.lit(True), nw.col("a") > 1), {"a": [3, 2], "b": [4, 6], "z": [8.0, 9.0]}),
     ],
