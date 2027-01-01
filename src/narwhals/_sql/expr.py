@@ -22,8 +22,7 @@ from narwhals.exceptions import InvalidOperationError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
-
-    from typing_extensions import Self
+    from typing import Self
 
     from narwhals._compliant.typing import AliasNames, WindowFunction
     from narwhals._sql.expr_dt import SQLExprDateTimeNamesSpace

@@ -3,7 +3,8 @@ from __future__ import annotations
 import pytest
 from packaging.version import Version as PkgVersion
 
-pytest.importorskip("pandas", minversion="1.5.0")
+# `pd.api.interchange.from_dataframe` raises on non-pandas columns before pandas 1.5.3.
+pytest.importorskip("pandas", minversion="1.5.3")
 import pandas as pd
 
 import narwhals.stable.v1 as nw_v1
@@ -22,9 +23,6 @@ def test_interchange_to_pandas() -> None:
 def test_interchange_ibis_to_pandas(
     tmpdir: pytest.TempdirFactory, request: pytest.FixtureRequest
 ) -> None:  # pragma: no cover
-    if PANDAS_VERSION < PkgVersion("1.5"):
-        pytest.skip()
-
     pytest.importorskip("ibis")
     import ibis
 

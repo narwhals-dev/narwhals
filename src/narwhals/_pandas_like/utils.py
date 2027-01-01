@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from pandas.core.dtypes.dtypes import BaseMaskedDtype
     from typing_extensions import TypeIs
 
+    from narwhals._arrow.typing import ChunkedArrayAny
     from narwhals._duration import IntervalUnit
     from narwhals._pandas_like.expr import PandasLikeExpr
     from narwhals._pandas_like.series import PandasLikeSeries
@@ -128,6 +129,30 @@ _pandas_like/series.py.
 
 def is_pandas_or_modin(implementation: Implementation) -> bool:
     return implementation in {Implementation.PANDAS, Implementation.MODIN}
+
+
+def _cast_frame(
+    native: pd.DataFrame,
+    native_schema: Mapping[str, str | PandasDtype],
+    implementation: Implementation,
+    *,
+    use_copy_flag: bool = False,
+) -> pd.DataFrame:
+    casted = (
+        native.astype(native_schema, copy=False)  # type: ignore[call-arg]
+        if use_copy_flag
+        else native.astype(native_schema)
+    )
+    if PANDAS_VERSION < (3,) and is_pandas_or_modin(implementation):
+        # `astype(str)` turns nulls into "None" or "nan" before pandas 3.0.
+        string_columns = [name for name, dtype in native_schema.items() if dtype is str]
+        if string_columns:
+            # An explicit column mask also works when the labels themselves are booleans.
+            columns = native.columns.isin(string_columns)
+            valid = native.loc[:, columns].notna()
+            if not valid.all(axis=None):
+                casted.loc[:, columns] = casted.loc[:, columns].where(valid, None)
+    return casted
 
 
 def align_and_extract_native(
@@ -390,6 +415,15 @@ def is_dtype_pyarrow(dtype: Any) -> TypeIs[pd.ArrowDtype]:
     return hasattr(pd, "ArrowDtype") and isinstance(dtype, pd.ArrowDtype)
 
 
+def to_chunked_array(native: Any) -> ChunkedArrayAny:
+    """Return the `pyarrow.ChunkedArray` backing a PyArrow-backed pandas-like Series.
+
+    `ArrowExtensionArray._pa_array` only exists from pandas 2.1, whereas
+    `__arrow_array__` returns that same array, without copying, in every version.
+    """
+    return native.array.__arrow_array__()
+
+
 dtypes = Version.MAIN.dtypes
 NW_TO_PD_DTYPES_INVARIANT: Mapping[type[DType], str] = {
     # TODO(Unassigned): is there no pyarrow-backed categorical?
@@ -625,7 +659,6 @@ def calculate_timestamp_date(s: NativeSeriesT, time_unit: TimeUnit) -> NativeSer
 def select_columns_by_name(
     df: NativeDataFrameT,
     column_names: list[str] | _1DArray,  # NOTE: Cannot be a tuple!
-    implementation: Implementation,
 ) -> NativeDataFrameT | Any:
     """Select columns by name.
 
@@ -636,15 +669,13 @@ def select_columns_by_name(
         x == y for x, y in zip(df.columns, column_names, strict=True)
     ):
         return df
-    if (df.columns.dtype.kind == "b") or (
-        implementation is Implementation.PANDAS
-        and implementation._backend_version() < (1, 5)
-    ):
-        # See https://github.com/narwhals-dev/narwhals/issues/1349#issuecomment-2470118122
-        # for why we need this
+    if df.columns.dtype.kind == "b":
+        # pandas reads a list of booleans as a mask, in `[]` and `.loc` alike, see
+        # https://github.com/narwhals-dev/narwhals/issues/1349#issuecomment-2470118122
         if error := check_columns_exist(column_names, available=df.columns.tolist()):
             raise error
-        return df.loc[:, column_names]
+        native: Any = df  # The cuDF and Modin stubs don't declare `iloc`.
+        return native.iloc[:, native.columns.get_indexer(column_names)]
     try:
         return df[column_names]
     except KeyError as e:
@@ -780,8 +811,8 @@ def binary_string_sum_fallback(  # pragma: no cover
         ):
             import pyarrow as pa  # ignore-banned-import
 
-            left_arrow = left.values.__arrow_array__().type  # noqa: PD011  # type: ignore[attr-defined]
-            right_arrow = right.values.__arrow_array__().type  # noqa: PD011  # type: ignore[attr-defined]
+            left_arrow = left.values.__arrow_array__().type  # noqa: PD011  # pyright: ignore[reportAttributeAccessIssue]
+            right_arrow = right.values.__arrow_array__().type  # noqa: PD011
             if pa.types.is_string(left_arrow) and pa.types.is_large_string(right_arrow):
                 # https://github.com/pandas-dev/pandas/blob/b00d4f6710ff6c1c80319196657c31c2cf6c70ff/pandas/core/arrays/arrow/array.py#L1064-L1068
                 pd_pa_large_string = pd.ArrowDtype(pa.large_string())

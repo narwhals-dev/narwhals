@@ -40,8 +40,8 @@ def test_shift_lazy(constructor: Constructor) -> None:
         "b": [1, 2, 3, 5, 3],
         "c": [5, 4, 3, 2, 1],
     }
-    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.10"):
-        pytest.skip()
+    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.9"):
+        pytest.skip(reason="`order_by` requires Polars 1.9")
     if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
         pytest.skip()
     df = nw.from_native(constructor(data))
@@ -59,8 +59,8 @@ def test_shift_lazy_grouped(
         # https://github.com/dask/dask/issues/11806
         # https://github.com/rapidsai/cudf/issues/18159
         request.applymarker(pytest.mark.xfail)
-    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.10"):
-        pytest.skip()
+    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.9"):
+        pytest.skip(reason="`order_by` requires Polars 1.9")
     if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
         pytest.skip()
     df = nw.from_native(constructor(data))

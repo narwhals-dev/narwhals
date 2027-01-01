@@ -78,6 +78,10 @@ class InvalidOperationError(NarwhalsError):
     """Exception raised during invalid operations."""
 
 
+class OutOfBoundsError(IndexError, NarwhalsError):
+    """Exception raised when an index is out of bounds."""
+
+
 class InvalidIntoExprError(TypeError, NarwhalsError):
     """Exception raised when object can't be converted to expression."""
 

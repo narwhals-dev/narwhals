@@ -25,9 +25,7 @@ from narwhals.exceptions import PluginError
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from importlib.metadata import EntryPoints
-    from typing import TypeAlias
-
-    from typing_extensions import LiteralString
+    from typing import LiteralString, TypeAlias
 
     from narwhals._compliant import CompliantNamespace
     from narwhals._compliant.typing import (

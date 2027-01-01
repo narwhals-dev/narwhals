@@ -11,7 +11,6 @@ from packaging.version import Version as PkgVersion
 import narwhals as nw
 from tests.utils import (
     DUCKDB_VERSION,
-    PANDAS_VERSION,
     Constructor,
     assert_equal_data,
     pyspark_session,
@@ -36,9 +35,6 @@ if TYPE_CHECKING:
 IOSourceKind: TypeAlias = Literal["str", "Path", "PathLike"]
 
 data: Mapping[str, Any] = {"a": [1, 2, 3], "b": [4.5, 6.7, 8.9], "z": ["x", "y", "w"]}
-skipif_pandas_lt_1_5 = pytest.mark.skipif(
-    PANDAS_VERSION < PkgVersion("1.5"), reason="too old for pyarrow"
-)
 lazy_core_backend = pytest.mark.parametrize("backend", ["duckdb", "ibis", "sqlframe"])
 spark_like_backend = pytest.mark.parametrize("backend", ["pyspark", "sqlframe"])
 # Backends whose native reader cannot take a file-like object.
@@ -125,7 +121,6 @@ def test_read_csv(
     assert_equal_eager(nw.read_csv(csv_path_sep, backend=eager_backend, separator="|"))
 
 
-@skipif_pandas_lt_1_5
 def test_read_csv_kwargs(csv_path: FileSource) -> None:
     pytest.importorskip("pandas")
     pytest.importorskip("pyarrow")
@@ -162,7 +157,6 @@ def test_scan_csv(
     assert_equal_lazy(nw.scan_csv(csv_path_sep, backend=backend, separator="|", **kwargs))
 
 
-@skipif_pandas_lt_1_5
 def test_scan_csv_kwargs(csv_path: FileSource) -> None:
     pytest.importorskip("pandas")
     pytest.importorskip("pyarrow")
@@ -171,12 +165,10 @@ def test_scan_csv_kwargs(csv_path: FileSource) -> None:
     assert_equal_data(nw.scan_csv(csv_path, backend=pd, engine="pyarrow"), data)
 
 
-@skipif_pandas_lt_1_5
 def test_read_parquet(parquet_path: FileSource, eager_backend: EagerAllowed) -> None:
     assert_equal_eager(nw.read_parquet(parquet_path, backend=eager_backend))
 
 
-@skipif_pandas_lt_1_5
 def test_read_parquet_kwargs(parquet_path: FileSource) -> None:
     pytest.importorskip("pandas")
     pytest.importorskip("pyarrow")
@@ -192,7 +184,6 @@ def test_read_parquet_raise_with_lazy(backend: _LazyOnly) -> None:
         nw.read_parquet("unused.parquet", backend=backend)  # type: ignore[arg-type]
 
 
-@skipif_pandas_lt_1_5
 def test_scan_parquet(parquet_path: FileSource, constructor: Constructor) -> None:
     if kwargs := _session_kwargs(str(constructor)):
         kwargs["inferSchema"] = True
@@ -216,7 +207,6 @@ def test_scan_duckdb_default_connection(
     assert_equal_lazy(nw.scan_parquet(parquet_path, backend="duckdb"))
 
 
-@skipif_pandas_lt_1_5
 def test_scan_parquet_kwargs(parquet_path: FileSource) -> None:
     pytest.importorskip("pandas")
     pytest.importorskip("pyarrow")
@@ -331,12 +321,10 @@ def test_read_csv_file_like_pyarrow_encoding() -> None:
     assert result.rows() == [("rené",)]
 
 
-@skipif_pandas_lt_1_5
 def test_read_parquet_file_like(eager_backend: EagerAllowed) -> None:
     assert_equal_eager(nw.read_parquet(_parquet_buffer(), backend=eager_backend))
 
 
-@skipif_pandas_lt_1_5
 def test_scan_parquet_file_like(eager_backend: EagerAllowed) -> None:
     assert_equal_lazy(nw.scan_parquet(_parquet_buffer(), backend=eager_backend))
 

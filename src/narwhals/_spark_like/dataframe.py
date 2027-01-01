@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 from narwhals._exceptions import issue_warning
 from narwhals._native import is_native_spark_like
 from narwhals._spark_like.utils import (
+    all_of,
     catch_pyspark_connect_exception,
     catch_pyspark_sql_exception,
     evaluate_exprs,
@@ -32,13 +33,13 @@ if TYPE_CHECKING:
     from io import BytesIO
     from pathlib import Path
     from types import ModuleType
-    from typing import TypeAlias
+    from typing import Self, TypeAlias
 
     import pyarrow as pa
     from sqlframe.base.column import Column
     from sqlframe.base.dataframe import BaseDataFrame
     from sqlframe.base.window import Window
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals._compliant.typing import CompliantDataFrameAny
     from narwhals._spark_like.expr import SparkLikeExpr
@@ -150,7 +151,7 @@ class SparkLikeLazyFrame(
         for key, value in nw_schema.items():
             try:
                 native_dtype = narwhals_to_native_dtype(value, self._version)
-            except Exception as exc:  # noqa: BLE001,PERF203
+            except Exception as exc:  # noqa: BLE001
                 native_spark_dtype = native_schema[key].dataType  # type: ignore[index]
                 # If we can't convert the type, just set it to `pa.null`, and warn.
                 # Avoid the warning if we're starting from PySpark's void type.
@@ -349,8 +350,10 @@ class SparkLikeLazyFrame(
         return self._with_native(self.native.sort(*sort_cols).limit(k))
 
     def drop_nulls(self, subset: Sequence[str] | None) -> Self:
-        subset = list(subset) if subset else None
-        return self._with_native(self.native.dropna(subset=subset))
+        subset_ = subset if subset is not None else self.columns
+        # Not `dropna`, which also drops NaN on PySpark.
+        not_null = [self._F.col(name).isNotNull() for name in subset_]
+        return self._with_native(self.native.filter(all_of(self._F.lit(True), *not_null)))
 
     def rename(self, mapping: Mapping[str, str]) -> Self:
         rename_mapping = {
@@ -375,15 +378,15 @@ class SparkLikeLazyFrame(
             raise error
         tmp_name = generate_temporary_column_name(8, self.columns, prefix="row_index_")
         window = self._Window.partitionBy(subset_)
-        if order_by and keep == "last":
-            window = window.orderBy(*[self._F.desc_nulls_last(x) for x in order_by])
-        elif order_by:
-            window = window.orderBy(*[self._F.asc_nulls_first(x) for x in order_by])
-        else:
-            window = window.orderBy(self._F.lit(1))
         if keep == "none":
             expr = self._F.count("*").over(window)
         else:
+            if order_by and keep == "last":
+                window = window.orderBy(*[self._F.desc_nulls_last(x) for x in order_by])
+            elif order_by:
+                window = window.orderBy(*[self._F.asc_nulls_first(x) for x in order_by])
+            else:
+                window = window.orderBy(self._F.lit(1))
             expr = self._F.row_number().over(window)
         df = (
             self.native.withColumn(tmp_name, expr)
@@ -439,7 +442,7 @@ class SparkLikeLazyFrame(
                 if colname not in right_on_
             )
         elif how == "full":
-            col_order.extend(rename_mapping.values())
+            col_order.extend(rename_mapping[colname] for colname in right_columns)
 
         right_on_remapped = [rename_mapping[c] for c in right_on_]
         on_ = (

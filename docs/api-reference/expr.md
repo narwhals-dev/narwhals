@@ -11,6 +11,7 @@
         - and_
         - any
         - any_value
+        - approx_quantile
         - bin_intervals
         - cast
         - ceil

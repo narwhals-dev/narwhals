@@ -399,7 +399,7 @@ def _both(data: dict[str, list[Any]], query: Callable[[Any], Any]) -> list[Any]:
             if isinstance(result, pz.LazyFrame):
                 result = result.collect()
             outcomes.append(result.to_native())
-        except Exception as exc:  # noqa: BLE001, PERF203
+        except Exception as exc:  # noqa: BLE001
             outcomes.append(type(exc))
     return outcomes
 
