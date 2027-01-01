@@ -166,10 +166,12 @@ class AggExpr:
                 result.set_index(group_by._keys, inplace=True)  # noqa: PD002
             else:
                 result = result.set_index(group_by._keys)
-            if not group_by._drop_null_keys:
+            if not group_by._drop_null_keys and not impl.is_cudf():
                 # `nth` keeps the row order of the frame and the original nulls in the
                 # keys, so its index doesn't always align with other aggregations.
                 # Put the rows in group order and use the same index as those.
+                # cuDF is left out: its `nth` can return rows in group order, and its
+                # `cumcount` doesn't support `ascending=False`.
                 is_nth = grouped.cumcount(ascending=not self.is_last()) == 0
                 result = result.iloc[grouped.ngroup()[is_nth].to_numpy().argsort()]
                 result.index = grouped.size().index
