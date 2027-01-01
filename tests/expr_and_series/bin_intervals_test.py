@@ -311,11 +311,15 @@ def test_bin_intervals_invalid_arguments(
         nw.col("a").bin_intervals(intervals, labels=labels)
 
 
-def test_bin_intervals_non_numeric() -> None:
-    pa = pytest.importorskip("pyarrow")
-    series = nw.from_native(pa.chunked_array([["a"]]), series_only=True)
-    with pytest.raises(InvalidOperationError):
-        series.bin_intervals([1], labels=False)
+def test_bin_intervals_non_numeric(
+    constructor: Constructor, request: pytest.FixtureRequest
+) -> None:
+    df = nw.from_native(constructor({"a": ["x"]}))
+    if df.implementation.is_polars():
+        pytest.skip("Polars decides which dtypes it accepts")
+    xfail_builtin_dask(df, request)
+    with pytest.raises(InvalidOperationError, match="not supported for dtype"):
+        df.select(nw.col("a").bin_intervals([1], labels=False)).lazy().collect()
 
 
 def test_bin_intervals_missing_column(
