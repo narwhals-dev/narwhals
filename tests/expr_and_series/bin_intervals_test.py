@@ -186,6 +186,23 @@ def test_bin_intervals_large_integers(
     assert_equal_data(df.select(bins), {"a": expected})
 
 
+@pytest.mark.parametrize("right_closed", [False, True])
+def test_bin_intervals_float32_inexact_breaks(
+    constructor: Constructor, request: pytest.FixtureRequest, *, right_closed: bool
+) -> None:
+    # As Float32, 0.1, 0.2 and 0.3 round up and 0.7 rounds down.
+    xfail_polars(constructor, request)
+    breaks = [0.1, 0.2, 0.3, 0.7]
+    df = nw.from_native(constructor({"a": breaks}))
+    xfail_builtin_dask(df, request)
+    bins = (
+        nw.col("a")
+        .cast(nw.Float32)
+        .bin_intervals(breaks, labels=False, right_closed=right_closed)
+    )
+    assert_equal_data(df.select(bins), {"a": [1, 2, 3, 3]})
+
+
 def test_bin_intervals_wide_breaks_on_floats(
     constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:

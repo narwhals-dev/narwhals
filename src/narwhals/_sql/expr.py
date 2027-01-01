@@ -1013,6 +1013,11 @@ class SQLExpr(LazyExpr[SQLLazyFrameT, NativeExprT], Protocol[SQLLazyFrameT, Nati
             search = bin_search_edges(
                 dtype, self._version, intervals, right_closed=right_closed
             )
+            operand: Any = expr
+            if isinstance(dtype, self._version.dtypes.Float32):
+                # DuckDB reads `0.1` in SQL text as a decimal, and would round it to
+                # Float32 to compare.
+                operand = operand.cast("double")
 
             # Nested as a balanced tree: depth log2(n_bins) instead of n_bins.
             def case_tree(first_bin: int, last_bin: int) -> NativeExprT:
@@ -1021,7 +1026,7 @@ class SQLExpr(LazyExpr[SQLLazyFrameT, NativeExprT], Protocol[SQLLazyFrameT, Nati
                 mid = (first_bin + last_bin) // 2
                 edge = self._bin_edge_lit(search.edges[mid], search.dtype)
                 return self._when(
-                    is_below_edge(expr, edge),
+                    is_below_edge(operand, edge),
                     case_tree(first_bin, mid),
                     case_tree(mid + 1, last_bin),
                 )
