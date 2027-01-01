@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, time
+from importlib.util import find_spec
 from typing import Any
 
 import pytest
@@ -97,6 +98,7 @@ def test_dt_to_string_iso_local_datetime_series(
         (datetime(2020, 1, 9, 12, 34, 56), "2020-01-09T12:34:56.000000"),
         (datetime(2020, 1, 9, 12, 34, 56, 123), "2020-01-09T12:34:56.000123"),
         (datetime(2020, 1, 9, 12, 34, 56, 123456), "2020-01-09T12:34:56.123456"),
+        (datetime(1969, 12, 31, 23, 59, 59, 500000), "1969-12-31T23:59:59.500000"),
     ],
 )
 @pytest.mark.skipif(is_windows(), reason="pyarrow breaking on windows")
@@ -151,6 +153,71 @@ def test_dt_to_string_iso_week_sunday(constructor: Constructor) -> None:
     assert_equal_data(result, {"a": ["2024-W01-7"]})
 
 
+@pytest.mark.parametrize(
+    ("fmt", "expected"),
+    [
+        ("%G", ["2025", "2022", "2020", None]),
+        ("%V", ["01", "52", "53", None]),
+        ("%u", ["1", "7", "5", None]),
+        ("%G-%V", ["2025-01", "2022-52", "2020-53", None]),
+        ("%G%V", ["202501", "202252", "202053", None]),
+        ("%G-W%V", ["2025-W01", "2022-W52", "2020-W53", None]),
+        ("%G-W%V-%u", ["2025-W01-1", "2022-W52-7", "2020-W53-5", None]),
+        (
+            "%Y-%m-%d (%G-W%V)",
+            [
+                "2024-12-30 (2025-W01)",
+                "2023-01-01 (2022-W52)",
+                "2021-01-01 (2020-W53)",
+                None,
+            ],
+        ),
+        ("%%G=%G", ["%G=2025", "%G=2022", "%G=2020", None]),
+    ],
+)
+@pytest.mark.skipif(is_windows(), reason="pyarrow breaking on windows")
+def test_dt_to_string_iso_directives_year_boundary(
+    constructor: Constructor, fmt: str, expected: list[str | None]
+) -> None:
+    # The ISO year differs from the calendar year around 1 January
+    dates = {
+        "a": [datetime(2024, 12, 30), datetime(2023, 1, 1), datetime(2021, 1, 1), None]
+    }
+    result = nw.from_native(constructor(dates)).select(nw.col("a").dt.to_string(fmt))
+    assert_equal_data(result, {"a": expected})
+
+
+@pytest.mark.parametrize(
+    ("fmt", "expected"),
+    [
+        ("Week %V of %Y", ["Week 10 of 2021", None]),
+        ("%Y-%m-%dT%H:%M:%S (%G)", ["2021-03-08T12:34:56 (2021)", None]),
+        ("%Y-%m-%d T%H", ["2021-03-08 T12", None]),
+        ("100%% of %Y", ["100% of 2021", None]),
+        ("%%Y", ["%Y", None]),
+        ("%%.f", ["%.f", None]),
+        ("Week", ["Week", None]),
+    ],
+)
+@pytest.mark.skipif(is_windows(), reason="pyarrow breaking on windows")
+def test_dt_to_string_literal_text(
+    constructor: Constructor,
+    fmt: str,
+    expected: list[str | None],
+    request: pytest.FixtureRequest,
+) -> None:
+    if (
+        fmt == "%%.f"
+        and "dask" in str(constructor)
+        and find_spec("narwhals_dask") is None
+    ):
+        reason = "Built-in Dask rewrites `%.f` to `.%f` even after an escaped `%`"
+        request.applymarker(pytest.mark.xfail(reason=reason))
+    df = nw.from_native(constructor({"a": [datetime(2021, 3, 8, 12, 34, 56), None]}))
+    result = df.select(nw.col("a").dt.to_string(fmt))
+    assert_equal_data(result, {"a": expected})
+
+
 SUBSECOND_DATA = {
     "a": [
         datetime(2026, 3, 14, 1, 2, 3, 123456),
@@ -191,7 +258,7 @@ def test_dt_to_string_epoch_seconds_expr(
     if fmt != "%%s" and any(x in str(constructor) for x in ("duckdb", "ibis")):
         reason = "DuckDB's `strftime` (also behind Ibis here) doesn't support `%s`"
         request.applymarker(pytest.mark.xfail(reason=reason))
-    if any(x in str(constructor) for x in ("sqlframe", "pyspark")):
+    if fmt != "%%s" and any(x in str(constructor) for x in ("sqlframe", "pyspark")):
         reason = (
             "`strptime_to_pyspark_format` maps `%s` to Spark's zone-offset letter `X`"
         )
