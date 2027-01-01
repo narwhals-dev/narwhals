@@ -30,10 +30,7 @@ if TYPE_CHECKING:
     else:
         from typing_extensions import TypeVar, deprecated
 
-    if sys.version_info >= (3, 11):
-        from typing import Never, assert_never
-    else:
-        from typing_extensions import Never, assert_never
+    from typing import Never, assert_never
 
     _Fn = TypeVar("_Fn", bound=Callable[..., Any])
 

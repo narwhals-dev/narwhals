@@ -145,8 +145,8 @@ def test_shared_expr_over_push_down() -> None:
 
 def test_shared_expr_evaluation(constructor_eager: ConstructorEager) -> None:
     """Evaluating one shared `Expr` in several contexts at once must not mutate it."""
-    if "polars" in str(constructor_eager) and POLARS_VERSION < PkgVersion("1.10"):
-        pytest.skip("`over(order_by=...)` requires polars>=1.10")
+    if "polars" in str(constructor_eager) and POLARS_VERSION < PkgVersion("1.9"):
+        pytest.skip(reason="`over(order_by=...)` requires Polars 1.9")
 
     df = nw.from_native(constructor_eager(DATA), eager_only=True)
     expr = nw.col("v").cum_sum()

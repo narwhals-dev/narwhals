@@ -24,10 +24,10 @@ if TYPE_CHECKING:
     from io import BytesIO
     from pathlib import Path
     from types import ModuleType
-    from typing import TypeAlias
+    from typing import Self, TypeAlias
 
     import dask.dataframe.dask_expr as dx
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals._compliant.typing import CompliantDataFrameAny
     from narwhals._dask.expr import DaskExpr
@@ -173,7 +173,7 @@ class DaskLazyFrame(
 
     def simple_select(self, *column_names: str) -> Self:
         df: Incomplete = self.native
-        native = select_columns_by_name(df, list(column_names), self._implementation)
+        native = select_columns_by_name(df, list(column_names))
         return self._with_native(native)
 
     def aggregate(self, *exprs: DaskExpr) -> Self:
@@ -185,9 +185,7 @@ class DaskLazyFrame(
         new_series = evaluate_exprs(self, *exprs)
         df: Incomplete = self.native
         df = select_columns_by_name(
-            df.assign(**dict(new_series)),
-            [s[0] for s in new_series],
-            self._implementation,
+            df.assign(**dict(new_series)), [s[0] for s in new_series]
         )
         return self._with_native(df)
 
@@ -421,7 +419,7 @@ class DaskLazyFrame(
         other_native: Incomplete = other.native
         # rename to avoid creating extra columns in join
         return (
-            select_columns_by_name(other_native, columns_to_select, self._implementation)
+            select_columns_by_name(other_native, columns_to_select)
             .rename(columns=columns_mapping)
             .drop_duplicates()
         )

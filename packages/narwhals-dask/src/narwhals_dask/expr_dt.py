@@ -65,7 +65,7 @@ class DaskExprDateTimeNamespace(ExprNamespace["DaskExpr"], DateTimeNamespace["Da
 
     def to_string(self, format: str) -> DaskExpr:
         return self.compliant._with_callable(
-            lambda expr: expr.dt.strftime(format.replace("%.f", ".%f"))
+            lambda expr: expr.dt.strftime(format.replace("%S%.f", "%S.%f"))
         )
 
     def replace_time_zone(self, time_zone: str | None) -> DaskExpr:
@@ -81,8 +81,8 @@ class DaskExprDateTimeNamespace(ExprNamespace["DaskExpr"], DateTimeNamespace["Da
         def func(s: dx.Series) -> dx.Series:
             dtype = native_to_narwhals_dtype(s.dtype, self.compliant._version)
             if dtype.time_zone is None:  # type: ignore[attr-defined]
-                return s.dt.tz_localize("UTC").dt.tz_convert(time_zone)  # pyright: ignore[reportAttributeAccessIssue]
-            return s.dt.tz_convert(time_zone)  # pyright: ignore[reportAttributeAccessIssue]
+                return s.dt.tz_localize("UTC").dt.tz_convert(time_zone)
+            return s.dt.tz_convert(time_zone)
 
         return self.compliant._with_callable(func)
 
@@ -108,7 +108,7 @@ class DaskExprDateTimeNamespace(ExprNamespace["DaskExpr"], DateTimeNamespace["Da
             else:
                 msg = "Input should be either of Date or Datetime type"
                 raise TypeError(msg)
-            return result.where(~mask_na)  # pyright: ignore[reportReturnType]
+            return result.where(~mask_na)
 
         return self.compliant._with_callable(func)
 

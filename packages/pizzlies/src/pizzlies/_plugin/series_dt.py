@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import re
 from calendar import monthrange
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from narwhals.compliant import DateTimeNamespace
@@ -25,6 +26,8 @@ if TYPE_CHECKING:
 
 _NS_PER_MINUTE = 60_000_000_000
 _US_PER_DAY = 86_400_000_000
+_EPOCH_ORDINAL = EPOCH_NAIVE.toordinal()
+_EPOCH_OR_ESCAPE = re.compile("%[%s]")
 
 
 def _add_months(value: datetime | date, months: int) -> datetime | date:
@@ -71,7 +74,20 @@ class DictSeriesDateTimeNamespace(
             return self._unary(date.isoformat)
         # Polars' parser treats `'%.f'` as `strftime` does `'.%f'`.
         fmt = format.replace("%S%.f", "%S.%f")
-        return self._unary(lambda value: value.strftime(fmt))
+        if "%s" not in fmt.replace("%%", ""):
+            return self._unary(lambda value: value.strftime(fmt))
+
+        # `strftime`'s `%s` reads the wall clock as local time; Polars counts from the instant.
+        def fn(value: date) -> str:
+            if isinstance(value, datetime):
+                seconds = str(datetime_to_us(value) // 1_000_000)
+            else:
+                seconds = str((value.toordinal() - _EPOCH_ORDINAL) * 86_400)
+            return value.strftime(
+                _EPOCH_OR_ESCAPE.sub(lambda m: seconds if m[0] == "%s" else "%%", fmt)
+            )
+
+        return self._unary(fn)
 
     def replace_time_zone(self, time_zone: str | None) -> DictSeries:
         from zoneinfo import ZoneInfo
@@ -86,7 +102,7 @@ class DictSeriesDateTimeNamespace(
 
         def fn(value: datetime) -> datetime:
             if value.tzinfo is None:
-                value = value.replace(tzinfo=timezone.utc)
+                value = value.replace(tzinfo=UTC)
             return value.astimezone(tzinfo)
 
         return self._unary(fn)
@@ -191,7 +207,7 @@ class DictSeriesDateTimeNamespace(
                     )
                     if start.tzinfo is not None:
                         # A local midnight in a DST gap moves to the next valid wall time.
-                        return start.astimezone(timezone.utc).astimezone(start.tzinfo)
+                        return start.astimezone(UTC).astimezone(start.tzinfo)
                 return start
 
             return self._unary(fn)

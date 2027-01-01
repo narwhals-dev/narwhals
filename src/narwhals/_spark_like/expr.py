@@ -21,11 +21,10 @@ from narwhals.exceptions import InvalidOperationError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping, Sequence
-    from typing import TypeAlias
+    from typing import Self, TypeAlias
 
     from sqlframe.base.column import Column
     from sqlframe.base.window import Window, WindowSpec
-    from typing_extensions import Self
 
     from narwhals._compliant import WindowInputs
     from narwhals._compliant.typing import (
@@ -474,6 +473,12 @@ class SparkLikeExpr(SQLExpr["SparkLikeLazyFrame", "Column"]):
     @property
     def struct(self) -> SparkLikeExprStructNamespace:
         return SparkLikeExprStructNamespace(self)
+
+    def approx_quantile(self, quantile: float) -> Self:
+        def _approx_quantile(expr: Column) -> Column:
+            return self._F.percentile_approx(expr, quantile)
+
+        return self._with_callable(_approx_quantile)
 
     def quantile(
         self, quantile: float, interpolation: RollingInterpolationMethod

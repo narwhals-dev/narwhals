@@ -20,7 +20,7 @@ class ExprNameNamespace(Generic[ExprT]):
         r"""Keep the original root name of the expression.
 
         Notes:
-            For Polars versions prior to 1.32, this will undo any previous renaming operations on the expression.
+            For Polars versions prior to 1.32, chaining `name` operations on an expression with multiple outputs (such as `nw.all()`) raises.
 
         Examples:
             >>> import pandas as pd
@@ -39,7 +39,7 @@ class ExprNameNamespace(Generic[ExprT]):
             function: Function that maps a root name to a new name.
 
         Notes:
-            For Polars versions prior to 1.32, this will undo any previous renaming operations on the expression.
+            For Polars versions prior to 1.32, chaining `name` operations on an expression with multiple outputs (such as `nw.all()`) raises.
 
         Examples:
             >>> import pandas as pd
@@ -61,7 +61,7 @@ class ExprNameNamespace(Generic[ExprT]):
             prefix: Prefix to add to the root column name.
 
         Notes:
-            For Polars versions prior to 1.32, this will undo any previous renaming operations on the expression.
+            For Polars versions prior to 1.32, chaining `name` operations on an expression with multiple outputs (such as `nw.all()`) raises.
 
         Examples:
             >>> import polars as pl
@@ -82,7 +82,7 @@ class ExprNameNamespace(Generic[ExprT]):
             suffix: Suffix to add to the root column name.
 
         Notes:
-            For Polars versions prior to 1.32, this will undo any previous renaming operations on the expression.
+            For Polars versions prior to 1.32, chaining `name` operations on an expression with multiple outputs (such as `nw.all()`) raises.
 
         Examples:
             >>> import polars as pl
@@ -100,7 +100,7 @@ class ExprNameNamespace(Generic[ExprT]):
         r"""Make the root column name lowercase.
 
         Notes:
-            For Polars versions prior to 1.32, this will undo any previous renaming operations on the expression.
+            For Polars versions prior to 1.32, chaining `name` operations on an expression with multiple outputs (such as `nw.all()`) raises.
 
         Examples:
             >>> import pyarrow as pa
@@ -118,7 +118,7 @@ class ExprNameNamespace(Generic[ExprT]):
         r"""Make the root column name uppercase.
 
         Notes:
-            For Polars versions prior to 1.32, this will undo any previous renaming operations on the expression.
+            For Polars versions prior to 1.32, chaining `name` operations on an expression with multiple outputs (such as `nw.all()`) raises.
 
         Examples:
             >>> import pyarrow as pa

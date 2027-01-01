@@ -854,8 +854,11 @@ def test_join_duplicate_column_names(
 ) -> None:
     exception: type[Exception]
 
-    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1.26"):
-        pytest.skip()
+    if "polars" in str(constructor) and (
+        PkgVersion("1.19") <= POLARS_VERSION < PkgVersion("1.23")
+    ):
+        reason = "https://github.com/pola-rs/polars/issues/21048"
+        request.applymarker(pytest.mark.xfail(reason=reason))
     if (
         "cudf" in str(constructor)
         # TODO(unassigned): cudf doesn't raise here for some reason,
@@ -1031,3 +1034,17 @@ def test_join_on_strings(constructor: Constructor) -> None:
     result = df_l.join(df_r, on="a").sort("a")
     expected = {"a": ["one", "two", "two"], "b": [5, 6, 6]}
     assert_equal_data(result, expected)
+
+
+def test_full_join_keeps_right_column_order(constructor: Constructor) -> None:
+    left = from_native_lazy(constructor({"k": [1, 2], "v": [3, 4]}))
+    right = from_native_lazy(constructor({"w": [5, 6], "k": [1, 3]}))
+    result = left.join(right, on="k", how="full")
+    expected = {
+        "k": [1, 2, None],
+        "v": [3, 4, None],
+        "w": [5, None, 6],
+        "k_right": [1, None, 3],
+    }
+    assert result.collect_schema().names() == list(expected)
+    assert_equal_data(result.sort("k", nulls_last=True), expected)

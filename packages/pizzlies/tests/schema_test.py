@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
@@ -20,7 +20,7 @@ DATA = {
     "s": ["a,b", "c", "d"],
     "b": [True, False, True],
     "dt": [datetime(2020, 1, 1), datetime(2021, 2, 3), datetime(2022, 3, 4)],
-    "tz": [datetime(2020, 1, 1, tzinfo=timezone.utc)] * 3,
+    "tz": [datetime(2020, 1, 1, tzinfo=UTC)] * 3,
     "d": [date(2020, 1, 1), date(2021, 2, 3), date(2022, 3, 4)],
     "td": [timedelta(seconds=1), timedelta(days=2), timedelta(minutes=3)],
     "l": [[1, 2], [3], [4, 5, 6]],

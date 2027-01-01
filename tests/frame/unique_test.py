@@ -143,6 +143,32 @@ def test_unique_full_subset(
     assert_equal_data(result, expected)
 
 
+@pytest.mark.parametrize(
+    ("k", "expected"),
+    [
+        ([None, 1.0, 1.0, 2.0], {"i": [0, 3], "k": [None, 2.0]}),
+        ([None, None, 1.0, 2.0], {"i": [2, 3], "k": [1.0, 2.0]}),
+    ],
+)
+def test_unique_keep_none_null_keys(
+    constructor: Constructor,
+    k: list[float | None],
+    expected: dict[str, list[float | None]],
+    request: pytest.FixtureRequest,
+) -> None:
+    if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
+        pytest.skip()
+    df = nw.from_native(constructor({"i": [0, 1, 2, 3], "k": k}))
+    if (
+        type(df._compliant_frame).__module__.startswith("narwhals._dask")
+        and None in expected["k"]
+    ):
+        # Built-in Dask is frozen: this is fixed in the `narwhals-dask` plugin only.
+        request.applymarker(pytest.mark.xfail)
+    result = df.unique(["k"], keep="none").sort("i")
+    assert_equal_data(result, expected)
+
+
 def test_unique_invalid_keep(constructor: Constructor) -> None:
     with pytest.raises(ValueError, match=r"(Got|got): cabbage"):
         nw.from_native(constructor(data)).unique(keep="cabbage")  # type: ignore[arg-type]
@@ -196,3 +222,11 @@ def test_unique_3069(constructor: Constructor) -> None:
     result = df.select(nw.col(unique_to_get)).unique().sort(unique_to_get)
     expected = {"group": ["d", "e", "f"]}
     assert_equal_data(result, expected)
+
+
+def test_unique_keep_none_order_by(constructor: Constructor) -> None:
+    if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
+        pytest.skip(reason="Window functions need DuckDB 1.3.")
+    df = nw.from_native(constructor({"k": [1, 1, 2], "i": [1, 2, 3]})).lazy()
+    result = df.unique("k", keep="none", order_by="i")
+    assert_equal_data(result, {"k": [2], "i": [3]})

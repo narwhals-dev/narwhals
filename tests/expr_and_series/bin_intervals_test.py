@@ -419,6 +419,10 @@ def test_bin_intervals_broadcast_and_over(
 ) -> None:
     if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
         pytest.skip(reason="`over` requires DuckDB 1.3.0")
+    if "polars_eager" in str(constructor) and (
+        PkgVersion("1.7") <= POLARS_VERSION < PkgVersion("1.9")
+    ):
+        pytest.skip(reason="Polars 1.7 and 1.8 do not broadcast an eager scalar `cut`")
     xfail_polars(constructor, request)
     df = nw.from_native(constructor({"g": [0, 1, 0], "a": [2, 0, 3]}))
     xfail_builtin_dask(df, request)

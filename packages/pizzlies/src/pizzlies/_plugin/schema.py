@@ -180,6 +180,7 @@ _FIXED: dict[str, str] = {
             "skew",
             "kurtosis",
             "quantile",
+            "approx_quantile",
             "sqrt",
             "exp",
             "log",

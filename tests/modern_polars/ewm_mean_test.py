@@ -12,8 +12,8 @@ def test_ew_mean(
 ) -> None:
     if any(x in str(constructor_eager) for x in ("pyarrow_table_", "modin")):
         request.applymarker(pytest.mark.xfail)
-    if "polars" in str(constructor_eager) and POLARS_VERSION < PkgVersion("1.10"):
-        pytest.skip()
+    if "polars" in str(constructor_eager) and POLARS_VERSION < PkgVersion("1.9"):
+        pytest.skip(reason="`order_by` requires Polars 1.9")
 
     data = {
         "time": [

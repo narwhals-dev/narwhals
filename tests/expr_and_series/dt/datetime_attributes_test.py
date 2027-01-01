@@ -57,6 +57,23 @@ def test_datetime_attributes(
 
 @pytest.mark.parametrize(
     ("attribute", "expected"),
+    [("millisecond", 500), ("microsecond", 500_003), ("nanosecond", 500_003_000)],
+)
+def test_subsecond_attributes_before_1970(
+    request: pytest.FixtureRequest,
+    constructor: Constructor,
+    attribute: str,
+    expected: int,
+) -> None:
+    if attribute == "nanosecond" and "ibis" in str(constructor):
+        request.applymarker(pytest.mark.xfail(reason="not implemented on Ibis"))
+    df = nw.from_native(constructor({"a": [datetime(1969, 12, 31, 23, 59, 59, 500_003)]}))
+    result = df.select(getattr(nw.col("a").dt, attribute)())
+    assert_equal_data(result, {"a": [expected]})
+
+
+@pytest.mark.parametrize(
+    ("attribute", "expected"),
     [
         ("date", [date(2021, 3, 1), date(2020, 1, 2)]),
         ("year", [2021, 2020]),
@@ -137,3 +154,11 @@ def test_to_date(request: pytest.FixtureRequest, constructor: Constructor) -> No
         df = nw.from_native(constructor(dates))
     result = df.select(nw.col("a").dt.date())
     assert result.collect_schema() == {"a": nw.Date}
+
+
+def test_weekday_whole_week(constructor: Constructor) -> None:
+    # Monday 2024-01-01 to Sunday 2024-01-07: Monday is 1 and Sunday is 7
+    week = {"a": [datetime(2024, 1, day) for day in range(1, 8)]}
+    df = nw.from_native(constructor(week))
+    result = df.select(nw.col("a").dt.weekday())
+    assert_equal_data(result, {"a": [1, 2, 3, 4, 5, 6, 7]})

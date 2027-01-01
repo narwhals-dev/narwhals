@@ -48,11 +48,11 @@ from narwhals.exceptions import ComputeError, InvalidOperationError, ShapeError
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Sequence
     from types import ModuleType
-    from typing import TypeAlias
+    from typing import Self, TypeAlias
 
     import pandas as pd
     import polars as pl
-    from typing_extensions import Self, TypeIs
+    from typing_extensions import TypeIs
 
     from narwhals._arrow.dataframe import ArrowDataFrame
     from narwhals._arrow.namespace import ArrowNamespace
@@ -539,10 +539,13 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         # by index and keep only the last occurrence of each, matching Polars.
         order = pc.sort_indices(indices_native)
         sorted_indices = indices_native.take(order)
+        nulls: Incomplete = pa.nulls
         next_indices = pa.concat_arrays(
-            [*sorted_indices[1:].chunks, pa.nulls(1, sorted_indices.type)]
+            [*sorted_indices[1:].chunks, nulls(1, sorted_indices.type)]
         )
-        keep = pc.not_equal(sorted_indices, next_indices).fill_null(True)
+        keep = cast(
+            "pa.BooleanArray", pc.not_equal(sorted_indices, next_indices).fill_null(True)
+        )
         if n_values == n_indices:
             replacements = values_native.take(order).filter(keep).combine_chunks()
         else:
@@ -695,7 +698,7 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
 
         val_counts = pc.value_counts(self.native)
         values = val_counts.field("values")
-        counts = val_counts.field("counts")
+        counts = cast("pa.Int64Array", val_counts.field("counts"))
         if normalize:
             counts = pc.divide(*cast_for_truediv(counts, pc.sum(counts)))
         arrays = values, counts
@@ -716,7 +719,7 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         import numpy as np  # ignore-banned-import
 
         rng = np.random.default_rng(seed=seed)
-        indices = rng.choice(np.arange(n), size=n, replace=with_replacement)
+        indices = rng.choice(len(self), size=n, replace=with_replacement)
         return self._with_native(self.native.take(pa.array(indices, type=pa.uint64())))
 
     def fill_nan(self, value: float | None) -> Self:
@@ -729,18 +732,20 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         strategy: FillNullStrategy | None,
         limit: int | None,
     ) -> Self:
-        def fill_null_forward_limit(arr: ChunkedArrayAny, limit: int) -> ArrayAny:
+        def fill_null_forward_limit(arr: ChunkedArrayAny, limit: int) -> ChunkedArrayAny:
             # this algorithm first finds the indices of the valid values to fill all the null value positions
             # then it calculates the distance of each new index and the original index
             # if the distance is equal to or less than the limit and the original value is null, it is replaced
             sentinel = lit(-1)
             is_not_null = pc.is_valid(arr)
             index = arange(0, len(arr), 1)
-            index_not_null = pc.cumulative_max(pc.if_else(is_not_null, index, sentinel))
+            index_not_null = pc.cumulative_max(
+                cast("ArrayAny", pc.if_else(is_not_null, index, sentinel))
+            )
             # NOTE: The correction here is for nulls at either end of the array
             # They should be preserved when the `strategy` would need an out-of-bounds index
             not_oob = pc.not_equal(index_not_null, sentinel)
-            index_not_null = pc.if_else(not_oob, index_not_null, None)
+            index_not_null = cast("ArrayAny", pc.if_else(not_oob, index_not_null, None))
             beyond_limit = pc.greater(pc.subtract(index, index_not_null), lit(limit))
             return pc.if_else(
                 pc.or_(is_not_null, beyond_limit), arr, arr.take(index_not_null)
@@ -818,10 +823,14 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         if not isinstance(descending, bool):
             msg = f"argument 'descending' should be boolean, found {type(descending)}"
             raise TypeError(msg)
+        # `min_count=0`: a series with less than two values has nothing to compare, and
+        # is sorted, but `pc.all` would return null.
         if descending:
-            result = pc.all(pc.greater_equal(self.native[:-1], self.native[1:]))
+            result = pc.all(
+                pc.greater_equal(self.native[:-1], self.native[1:]), min_count=0
+            )
         else:
-            result = pc.all(pc.less_equal(self.native[:-1], self.native[1:]))
+            result = pc.all(pc.less_equal(self.native[:-1], self.native[1:]), min_count=0)
         return maybe_extract_py_scalar(result, return_py_scalar=True)
 
     def unique(self, *, maintain_order: bool = True) -> Self:
@@ -910,6 +919,16 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
             version=self._version,
             validate_column_names=True,
         ).simple_select(*output_order)
+
+    def approx_quantile(
+        self, quantile: float, *, _return_py_scalar: bool = True
+    ) -> float:
+        native = self.native
+        if pa.types.is_null(native.type):
+            native = native.cast(pa.float64())
+        return maybe_extract_py_scalar(
+            pc.tdigest(native, q=quantile)[0], _return_py_scalar
+        )
 
     def quantile(
         self,
@@ -1093,7 +1112,9 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
                 (rolling_sum_sq - (rolling_sum**2 / count_in_window)).native,
                 None,
             )
-        ) / self._with_native(pc.max_element_wise((count_in_window - ddof).native, 0))
+        ) / self._with_native(
+            pc.max_element_wise((count_in_window - ddof).native, lit(0))
+        )
 
         return result._gather_slice(slice(offset, None, None))
 
@@ -1108,26 +1129,26 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         )
 
     def rank(self, method: RankMethod, *, descending: bool) -> Self:
-        if method == "average":
-            msg = (
-                "`rank` with `method='average' is not supported for pyarrow backend. "
-                "The available methods are {'min', 'max', 'dense', 'ordinal'}."
-            )
-            raise ValueError(msg)
-
         sort_keys: Order = "descending" if descending else "ascending"
-        tiebreaker: TieBreaker = "first" if method == "ordinal" else method
 
         native_series: ArrayOrChunkedArray
         sortable_series = sortable(self.native)
-        if self._backend_version < (14, 0, 0):  # pragma: no cover
+        # `pc.rank` on zero chunks raises on pyarrow<20, and segfaults with `max` on <26
+        if self._backend_version < (14, 0, 0) or not sortable_series.num_chunks:
             native_series = sortable_series.combine_chunks()
         else:
             native_series = sortable_series
 
         null_mask = pc.is_null(native_series)
 
-        rank = pc.rank(native_series, sort_keys=sort_keys, tiebreaker=tiebreaker)
+        if method == "average":
+            # Arrow arrays only support `+` and `/` from pyarrow 24
+            rank_min = pc.rank(native_series, sort_keys=sort_keys, tiebreaker="min")
+            rank_max = pc.rank(native_series, sort_keys=sort_keys, tiebreaker="max")
+            rank = pc.divide(pc.add(rank_min, rank_max), 2.0)
+        else:
+            tiebreaker: TieBreaker = "first" if method == "ordinal" else method
+            rank = pc.rank(native_series, sort_keys=sort_keys, tiebreaker=tiebreaker)
 
         result = pc.if_else(null_mask, lit(None, rank.type), rank)
         return self._with_native(result)
@@ -1312,7 +1333,7 @@ class _ArrowHist(
             is_between_bins = pc.and_(
                 pc.greater_equal(ser, lit(bins[0])), pc.less_equal(ser, lit(bins[1]))
             )
-            count = pc.sum(is_between_bins.cast(pa.uint8()))
+            count = pc.sum(is_between_bins.cast(pa.uint8())).cast(pa.int64())
             if self._breakpoint:
                 return {"breakpoint": [bins[-1]], "count": [count]}
             return {"count": [count]}
@@ -1322,7 +1343,7 @@ class _ArrowHist(
 
         bin_indices = np.searchsorted(bins, ser, side="left")
         # lowest bin is inclusive
-        bin_indices = pc.if_else(pc.equal(ser, lit(bins[0])), 1, bin_indices)
+        bin_indices = pc.if_else(pc.equal(ser, lit(bins[0])), 1, bin_indices)  # type: ignore[call-overload]
 
         # Align unique categories and counts appropriately
         obs_cats, obs_counts = np.unique(bin_indices, return_counts=True)

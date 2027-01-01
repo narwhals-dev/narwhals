@@ -30,9 +30,7 @@ class DaskExprStringNamespace(ExprNamespace["DaskExpr"], StringNamespace["DaskEx
 
         def _replace(expr: dx.Series, value: dx.Series) -> dx.Series:
             # OK to call `compute` here as `value` is just a literal expression.
-            return expr.str.replace(  # pyright: ignore[reportAttributeAccessIssue]
-                pattern, value.compute(), regex=not literal, n=n
-            )
+            return expr.str.replace(pattern, value.compute(), regex=not literal, n=n)
 
         return self.compliant._with_callable(_replace, expression_args={"value": value})
 
@@ -55,7 +53,7 @@ class DaskExprStringNamespace(ExprNamespace["DaskExpr"], StringNamespace["DaskEx
 
         def _starts_with(expr: dx.Series, prefix: dx.Series) -> dx.Series:
             # OK to call `compute` here as `value` is just a literal expression.
-            return expr.str.startswith(prefix.compute())  # pyright: ignore[reportAttributeAccessIssue]
+            return expr.str.startswith(prefix.compute())
 
         return self.compliant._with_callable(
             _starts_with, expression_args={"prefix": prefix}
@@ -68,7 +66,7 @@ class DaskExprStringNamespace(ExprNamespace["DaskExpr"], StringNamespace["DaskEx
 
         def _ends_with(expr: dx.Series, suffix: dx.Series) -> dx.Series:
             # OK to call `compute` here as `value` is just a literal expression.
-            return expr.str.endswith(suffix.compute())  # pyright: ignore[reportAttributeAccessIssue]
+            return expr.str.endswith(suffix.compute())
 
         return self.compliant._with_callable(
             _ends_with, expression_args={"suffix": suffix}
@@ -81,9 +79,7 @@ class DaskExprStringNamespace(ExprNamespace["DaskExpr"], StringNamespace["DaskEx
 
         def _contains(expr: dx.Series, pattern: dx.Series) -> dx.Series:
             # OK to call `compute` here as `pattern` is just a literal expression.
-            return expr.str.contains(  # pyright: ignore[reportAttributeAccessIssue]
-                pat=pattern.compute(), regex=not literal
-            )
+            return expr.str.contains(pat=pattern.compute(), regex=not literal)
 
         return self.compliant._with_callable(
             _contains, expression_args={"pattern": pattern}
@@ -96,7 +92,12 @@ class DaskExprStringNamespace(ExprNamespace["DaskExpr"], StringNamespace["DaskEx
         )
 
     def split(self, by: str) -> DaskExpr:
-        return self.compliant._with_callable(lambda expr: expr.str.split(pat=by))
+        # Dask's `str.split` has no `regex` argument, and escaping `by` fails on
+        # `pd.ArrowDtype` before pandas 3.1, which splits on the escaped text literally.
+        def call(expr: dx.Series) -> dx.Series:
+            return expr.map_partitions(lambda s: s.str.split(pat=by, regex=False))
+
+        return self.compliant._with_callable(call)
 
     def to_datetime(self, format: str | None) -> DaskExpr:
         return self.compliant._with_callable(

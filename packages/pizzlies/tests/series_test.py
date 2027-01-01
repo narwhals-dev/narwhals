@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 import random
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -116,7 +116,7 @@ def test_rolling_decimal() -> None:
 def test_str_to_datetime_offset_aware_to_utc() -> None:
     s = pz.new_series("a", ["2020-01-01T00:00:00+02:00", None], pz.String())
     result = _values(s.str.to_datetime("%Y-%m-%dT%H:%M:%S%z"))
-    assert result == [datetime(2019, 12, 31, 22, tzinfo=timezone.utc), None]
+    assert result == [datetime(2019, 12, 31, 22, tzinfo=UTC), None]
     assert result[0].utcoffset() == timedelta(0)
     naive = _values(
         pz.new_series("a", ["2020-01-01"], pz.String()).str.to_datetime("%Y-%m-%d")
@@ -145,9 +145,9 @@ def test_dt_truncate_ambiguous_keeps_fold() -> None:
         first.utcoffset(),
         second.utcoffset(),
     ]
-    assert [value.astimezone(timezone.utc) for value in result] == [
-        datetime(2024, 11, 3, 5, tzinfo=timezone.utc),
-        datetime(2024, 11, 3, 6, tzinfo=timezone.utc),
+    assert [value.astimezone(UTC) for value in result] == [
+        datetime(2024, 11, 3, 5, tzinfo=UTC),
+        datetime(2024, 11, 3, 6, tzinfo=UTC),
     ]
 
 
@@ -160,8 +160,8 @@ def test_dt_truncate_month_start_in_dst_gap_ignores_input_fold() -> None:
     values = [datetime(2023, 10, 15, 12, tzinfo=tz, fold=fold) for fold in (0, 1)]
     s = pz.new_series("a", values, pz.Datetime("us", "America/Asuncion"))
     result = _values(s.dt.truncate("1mo"))
-    expected = datetime(2023, 10, 1, 4, tzinfo=timezone.utc)
-    assert [value.astimezone(timezone.utc) for value in result] == [expected, expected]
+    expected = datetime(2023, 10, 1, 4, tzinfo=UTC)
+    assert [value.astimezone(UTC) for value in result] == [expected, expected]
 
 
 def test_list_unique_unhashable() -> None:
