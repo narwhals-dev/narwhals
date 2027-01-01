@@ -150,8 +150,6 @@ def test_rfloordiv_negative_operands(
 def test_floordiv_large_integers(
     constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:
-    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("0.20.7"):
-        pytest.skip(reason="floors through float64")
     if any(x in str(constructor) for x in ("ibis", "sqlframe", "pyspark")):
         request.applymarker(pytest.mark.xfail(reason="floors through float64"))
     # Past 2**53, so flooring a float quotient is off by one.

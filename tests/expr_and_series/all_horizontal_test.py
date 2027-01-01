@@ -4,10 +4,9 @@ from contextlib import nullcontext as does_not_raise
 from typing import Any
 
 import pytest
-from packaging.version import Version as PkgVersion
 
 import narwhals as nw
-from tests.utils import POLARS_VERSION, Constructor, ConstructorEager, assert_equal_data
+from tests.utils import Constructor, ConstructorEager, assert_equal_data
 
 
 def test_allh(constructor: Constructor) -> None:
@@ -96,8 +95,6 @@ def test_allh_all(constructor: Constructor) -> None:
 
 
 def test_allh_nth(constructor: Constructor) -> None:
-    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1"):
-        pytest.skip()
     data = {"a": [False, False, True], "b": [False, True, True]}
     df = nw.from_native(constructor(data))
     result = df.select(nw.all_horizontal(nw.nth(0, 1), ignore_nulls=True))

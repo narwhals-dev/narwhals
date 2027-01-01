@@ -11,7 +11,6 @@ from packaging.version import Version as PkgVersion
 import narwhals as nw
 from tests.utils import (
     PANDAS_VERSION,
-    POLARS_VERSION,
     Constructor,
     ConstructorEager,
     assert_equal_data,
@@ -235,7 +234,6 @@ def test_timestamp_invalid_unit_series(constructor_eager: ConstructorEager) -> N
     starting_time_unit=st.sampled_from(["us", "ns"]),
 )
 @pytest.mark.skipif(PANDAS_VERSION < PkgVersion("2.2"), reason="bug in old pandas")
-@pytest.mark.skipif(POLARS_VERSION < PkgVersion("0.20.7"), reason="bug in old Polars")
 @pytest.mark.slow
 def test_timestamp_hypothesis(
     inputs: datetime,
@@ -244,6 +242,7 @@ def test_timestamp_hypothesis(
 ) -> None:
     pytest.importorskip("pandas")
     pytest.importorskip("pyarrow")
+    pytest.importorskip("polars")
     import pandas as pd
     import polars as pl
     import pyarrow as pa

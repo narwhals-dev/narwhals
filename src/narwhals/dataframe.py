@@ -2934,11 +2934,6 @@ class LazyFrame(BaseFrame[IntoLazyFrameT]):
             strict: Validate that all column names exist in the schema and throw an
                 exception if a column name does not exist in the schema.
 
-        Warning:
-            `strict` argument is ignored for `polars<1.0.0`.
-
-            Please consider upgrading to a newer version or pass to eager mode.
-
         Examples:
             >>> import duckdb
             >>> import narwhals as nw

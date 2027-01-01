@@ -3,7 +3,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 from tests.conftest import (
@@ -12,7 +11,7 @@ from tests.conftest import (
     modin_constructor,
     pandas_constructor,
 )
-from tests.utils import POLARS_VERSION, Constructor, ConstructorEager, assert_equal_data
+from tests.utils import Constructor, ConstructorEager, assert_equal_data
 
 NON_NULLABLE_CONSTRUCTORS = [
     pandas_constructor,
@@ -72,8 +71,6 @@ def test_is_finite_integer_column(constructor: Constructor) -> None:
 
 @pytest.mark.parametrize("data", [[1, 2, None], [1.0, 2.0, None]])
 def test_is_finite_column_with_null(constructor: Constructor, data: list[float]) -> None:
-    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("1"):
-        pytest.skip("need newer polars version")
     df = nw.from_native(constructor({"a": data}))
     result = df.select(nw.col("a").is_finite())
 
