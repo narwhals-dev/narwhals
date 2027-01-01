@@ -15,6 +15,7 @@ from narwhals._duckdb.utils import (
     NW_TO_DUCKDB_DTYPES,
     DeferredTimeZone,
     F,
+    catch_duckdb_exception,
     col,
     generate_order_by_sql,
     lit,
@@ -184,10 +185,13 @@ class DuckDBExpr(SQLExpr["DuckDBLazyFrame", "Expression"]):
     ) -> list[DType]:
         try:
             return super()._bin_input_dtypes(df, exprs)
-        except BinderException:  # pragma: no cover
+        except BinderException:
             # DuckDB<2 rejects aggregates in `select`, and `aggregate` rejects windows.
             aliased = [expr.alias(f"{i}") for i, expr in enumerate(exprs)]
-            return list(df._with_native(df.native.aggregate(aliased)).schema.values())
+            try:
+                return list(df._with_native(df.native.aggregate(aliased)).schema.values())
+            except BinderException as exc:
+                raise catch_duckdb_exception(exc, df) from None
 
     def _bin_edge_lit(self, edge: float, dtype: IntoDType) -> Expression:
         if isinstance(edge, int) and not -(2**63) <= edge < 2**64:

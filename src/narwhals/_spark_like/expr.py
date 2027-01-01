@@ -9,6 +9,8 @@ from narwhals._spark_like.expr_map import SparkLikeExprMapNamespace
 from narwhals._spark_like.expr_str import SparkLikeExprStringNamespace
 from narwhals._spark_like.expr_struct import SparkLikeExprStructNamespace
 from narwhals._spark_like.utils import (
+    catch_pyspark_connect_exception,
+    catch_pyspark_sql_exception,
     import_functions,
     import_native_dtypes,
     import_window,
@@ -293,6 +295,12 @@ class SparkLikeExpr(SQLExpr["SparkLikeLazyFrame", "Column"]):
             # `sum`), so bin as Float64, exact only up to 2**53. Drop once SQLFrame
             # maps them.
             return [self._version.dtypes.Float64()]
+        except Exception as exc:  # pragma: no cover
+            if self._implementation.is_pyspark():
+                raise catch_pyspark_sql_exception(exc, df) from None
+            if self._implementation.is_pyspark_connect():
+                raise catch_pyspark_connect_exception(exc) from None
+            raise
 
     def cast(self, dtype: IntoDType) -> Self:
         def func(df: SparkLikeLazyFrame) -> Sequence[Column]:

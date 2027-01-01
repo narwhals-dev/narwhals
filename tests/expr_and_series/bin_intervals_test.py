@@ -16,6 +16,7 @@ from packaging.version import Version as PkgVersion
 import narwhals as nw
 import narwhals.selectors as ncs
 from narwhals.exceptions import (
+    ColumnNotFoundError,
     ComputeError,
     DuplicateError,
     InvalidOperationError,
@@ -315,6 +316,18 @@ def test_bin_intervals_non_numeric() -> None:
     series = nw.from_native(pa.chunked_array([["a"]]), series_only=True)
     with pytest.raises(InvalidOperationError):
         series.bin_intervals([1], labels=False)
+
+
+def test_bin_intervals_missing_column(
+    constructor: Constructor, request: pytest.FixtureRequest
+) -> None:
+    df = nw.from_native(constructor({"a": [1]}))
+    if df.implementation.is_ibis() or df.implementation.is_sqlframe():
+        pytest.skip("Missing columns raise a native error for every expression")
+    xfail_polars(constructor, request)
+    xfail_builtin_dask(df, request)
+    with pytest.raises(ColumnNotFoundError):
+        df.select(nw.col("b").bin_intervals([1], labels=False)).lazy().collect()
 
 
 def test_bin_intervals_arrow_dictionary() -> None:
