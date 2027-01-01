@@ -341,3 +341,14 @@ def catch_pyspark_connect_exception(
         return ColumnNotFoundError(str(exception))
     # Just return exception as-is.
     return exception
+
+
+def all_of(*columns: Column) -> Column:
+    """Combine `columns` with `&`, as a balanced tree.
+
+    A left-deep chain of `&` exceeds SQLGlot's recursion limit on wide frames.
+    """
+    if len(columns) == 1:
+        return columns[0]
+    mid = len(columns) // 2
+    return all_of(*columns[:mid]) & all_of(*columns[mid:])

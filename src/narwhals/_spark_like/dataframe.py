@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 from narwhals._exceptions import issue_warning
 from narwhals._native import is_native_spark_like
 from narwhals._spark_like.utils import (
+    all_of,
     catch_pyspark_connect_exception,
     catch_pyspark_sql_exception,
     evaluate_exprs,
@@ -349,8 +350,10 @@ class SparkLikeLazyFrame(
         return self._with_native(self.native.sort(*sort_cols).limit(k))
 
     def drop_nulls(self, subset: Sequence[str] | None) -> Self:
-        subset = list(subset) if subset else None
-        return self._with_native(self.native.dropna(subset=subset))
+        subset_ = subset if subset is not None else self.columns
+        # Not `dropna`, which also drops NaN on PySpark.
+        not_null = [self._F.col(name).isNotNull() for name in subset_]
+        return self._with_native(self.native.filter(all_of(self._F.lit(True), *not_null)))
 
     def rename(self, mapping: Mapping[str, str]) -> Self:
         rename_mapping = {
