@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, time
+from importlib.util import find_spec
 from typing import Any
 
 import pytest
@@ -200,8 +201,18 @@ def test_dt_to_string_iso_directives_year_boundary(
 )
 @pytest.mark.skipif(is_windows(), reason="pyarrow breaking on windows")
 def test_dt_to_string_literal_text(
-    constructor: Constructor, fmt: str, expected: list[str | None]
+    constructor: Constructor,
+    fmt: str,
+    expected: list[str | None],
+    request: pytest.FixtureRequest,
 ) -> None:
+    if (
+        fmt == "%%.f"
+        and "dask" in str(constructor)
+        and find_spec("narwhals_dask") is None
+    ):
+        reason = "Built-in Dask rewrites `%.f` to `.%f` even after an escaped `%`"
+        request.applymarker(pytest.mark.xfail(reason=reason))
     df = nw.from_native(constructor({"a": [datetime(2021, 3, 8, 12, 34, 56), None]}))
     result = df.select(nw.col("a").dt.to_string(fmt))
     assert_equal_data(result, {"a": expected})
