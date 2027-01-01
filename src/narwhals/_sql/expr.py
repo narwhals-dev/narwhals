@@ -983,7 +983,7 @@ class SQLExpr(LazyExpr[SQLLazyFrameT, NativeExprT], Protocol[SQLLazyFrameT, Nati
 
         return self._with_callable(func, window_f)
 
-    def _bin_intervals_out_dtype(self, labels: Sequence[str] | Literal[False]) -> DType:
+    def _bin_output_dtype(self, labels: Sequence[str] | Literal[False]) -> DType:
         dtypes = self._version.dtypes
         return dtypes.UInt32() if labels is False else dtypes.Enum(labels)
 
@@ -1004,49 +1004,51 @@ class SQLExpr(LazyExpr[SQLLazyFrameT, NativeExprT], Protocol[SQLLazyFrameT, Nati
         labels: Sequence[str] | Literal[False],
         right_closed: bool,
     ) -> Self:
-        compare = operator.le if right_closed else operator.lt
+        is_below_edge = operator.le if right_closed else operator.lt
+        bin_values = range(len(intervals) + 1) if labels is False else labels
 
-        def bin_exprs(
-            df: SQLLazyFrameT, exprs: Sequence[NativeExprT]
-        ) -> list[NativeExprT]:
-            if not exprs:
-                return []
-            dtypes = self._bin_input_dtypes(df, exprs)
-            return [
-                bin_expr(expr, dtype) for expr, dtype in zip(exprs, dtypes, strict=True)
-            ]
-
-        def bin_expr(expr: NativeExprT, dtype: DType) -> NativeExprT:
+        def assign_bins(expr: NativeExprT, dtype: DType) -> NativeExprT:
             # SQL compares mixed int/float operands as floats, so the edges must
             # match the input dtype to bin exactly beyond 2**53.
             search = bin_search_edges(
                 dtype, self._version, intervals, right_closed=right_closed
             )
-            edges, offset = search.edges, search.offset
-            bin_values = range(len(intervals) + 1) if labels is False else labels
 
-            # Nested as a balanced tree: depth log2(len(edges)) instead of len(edges).
-            def case_tree(lo: int, hi: int) -> NativeExprT:
-                if lo == hi:
-                    return self._lit(bin_values[offset + lo])
-                mid = (lo + hi) // 2
+            # Nested as a balanced tree: depth log2(n_bins) instead of n_bins.
+            def case_tree(first_bin: int, last_bin: int) -> NativeExprT:
+                if first_bin == last_bin:
+                    return self._lit(bin_values[search.offset + first_bin])
+                mid = (first_bin + last_bin) // 2
+                edge = self._bin_edge_lit(search.edges[mid], search.dtype)
                 return self._when(
-                    compare(expr, self._bin_edge_lit(edges[mid], search.dtype)),
-                    case_tree(lo, mid),
-                    case_tree(mid + 1, hi),
+                    is_below_edge(expr, edge),
+                    case_tree(first_bin, mid),
+                    case_tree(mid + 1, last_bin),
                 )
 
             # Null and NaN both fail every comparison: the guard keeps null as null,
             # and NaN falls through to the last bin.
-            return self._when(self._function("isnotnull", expr), case_tree(0, len(edges)))
+            return self._when(
+                self._function("isnotnull", expr), case_tree(0, len(search.edges))
+            )
+
+        def probe_and_bin(
+            df: SQLLazyFrameT, exprs: Sequence[NativeExprT]
+        ) -> list[NativeExprT]:
+            # A selector can match no columns, and an empty `select` raises.
+            dtypes = self._bin_input_dtypes(df, exprs) if exprs else []
+            return [
+                assign_bins(expr, dtype)
+                for expr, dtype in zip(exprs, dtypes, strict=True)
+            ]
 
         def func(df: SQLLazyFrameT) -> list[NativeExprT]:
-            return bin_exprs(df, list(self(df)))
+            return probe_and_bin(df, self(df))
 
         def window_f(
             df: SQLLazyFrameT, inputs: WindowInputs[NativeExprT]
         ) -> list[NativeExprT]:
-            return bin_exprs(df, list(self.window_function(df, inputs)))
+            return probe_and_bin(df, self.window_function(df, inputs))
 
         result = self.__class__(
             func,
@@ -1056,7 +1058,7 @@ class SQLExpr(LazyExpr[SQLLazyFrameT, NativeExprT], Protocol[SQLLazyFrameT, Nati
             version=self._version,
             implementation=self._implementation,
         )
-        return result.cast(self._bin_intervals_out_dtype(labels))
+        return result.cast(self._bin_output_dtype(labels))
 
     # Namespaces
     @property

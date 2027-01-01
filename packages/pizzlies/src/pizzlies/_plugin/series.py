@@ -46,6 +46,7 @@ from pizzlies._plugin.utils import (
 )
 
 if TYPE_CHECKING:
+    import enum
     from collections.abc import Callable, Iterable, Iterator, Sequence
     from types import ModuleType
     from typing import Self
@@ -1341,21 +1342,21 @@ class DictSeries(EagerSeries["NativeSeries"]):  # type: ignore[type-var]
         ):
             msg = f"`bin_intervals` operation not supported for dtype `{dtype}`"
             raise InvalidOperationError(msg)
-        bin_index = bisect_left if right_closed else bisect_right
-        bin_values: Sequence[Any] = (
+        bisect = bisect_left if right_closed else bisect_right
+        bin_values: Sequence[int | enum.Enum] = (
             range(len(intervals) + 1)
             if labels is False
             else list(_enum_class(tuple(labels)))
         )
-        nan_bin = bin_values[-1]
 
         # Python compares ints and floats exactly, so wide integers need no rounding.
-        def to_bin(value: Any) -> Any:
+        def assign_bin(value: float) -> int | enum.Enum:
+            # NaN fails every comparison, so `bisect_left` would put it in the first bin.
             if isinstance(value, float) and math.isnan(value):
-                return nan_bin
-            return bin_values[bin_index(intervals, value)]
+                return bin_values[-1]
+            return bin_values[bisect(intervals, value)]
 
-        return self._with_unary(to_bin)
+        return self._with_unary(assign_bin)
 
     def _hist_no_bins(self, *, include_breakpoint: bool) -> DictDataFrame:
         from pizzlies._plugin.dataframe import DictDataFrame

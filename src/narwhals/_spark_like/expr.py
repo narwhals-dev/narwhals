@@ -265,7 +265,7 @@ class SparkLikeExpr(SQLExpr["SparkLikeLazyFrame", "Column"]):
         neg = cast("Callable[..., Column]", operator.neg)
         return self._with_elementwise(neg)
 
-    def _bin_intervals_out_dtype(self, labels: Sequence[str] | Literal[False]) -> DType:
+    def _bin_output_dtype(self, labels: Sequence[str] | Literal[False]) -> DType:
         # Spark has no Enum or unsigned integers.
         dtypes = self._version.dtypes
         return dtypes.Int32() if labels is False else dtypes.String()

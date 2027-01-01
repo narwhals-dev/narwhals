@@ -329,7 +329,7 @@ class IbisExpr(SQLExpr["IbisLazyFrame", "ir.Value"]):
         assert value is not None  # noqa: S101
         return self._with_callable(_fill_null, expression_args={"value": value})
 
-    def _bin_intervals_out_dtype(self, labels: Sequence[str] | Literal[False]) -> DType:
+    def _bin_output_dtype(self, labels: Sequence[str] | Literal[False]) -> DType:
         # Ibis has no Enum: https://github.com/ibis-project/ibis/issues/10991
         dtypes = self._version.dtypes
         return dtypes.UInt32() if labels is False else dtypes.String()
