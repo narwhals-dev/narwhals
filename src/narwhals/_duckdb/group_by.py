@@ -3,7 +3,7 @@ from __future__ import annotations
 from itertools import chain
 from typing import TYPE_CHECKING
 
-from narwhals._duckdb.utils import join_column_names
+from narwhals._duckdb.utils import col, join_column_names
 from narwhals._sql.group_by import SQLGroupBy
 
 if TYPE_CHECKING:
@@ -30,7 +30,8 @@ class DuckDBGroupBy(SQLGroupBy["DuckDBLazyFrame", "DuckDBExpr", "Expression"]):
     def agg(self, *exprs: DuckDBExpr) -> DuckDBLazyFrame:
         agg_columns = tuple(self._evaluate_exprs(exprs))
         result = self.compliant.native.aggregate(
-            tuple(chain(self._keys, agg_columns)), join_column_names(*self._keys)
+            tuple(chain(map(col, self._keys), agg_columns)),
+            join_column_names(*self._keys),
         )
 
         return self.compliant._with_native(result).rename(

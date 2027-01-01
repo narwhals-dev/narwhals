@@ -535,7 +535,7 @@ class DuckDBLazyFrame(
         )
         non_null_rel = rel.filter(not_null_condition).select(
             *(
-                F("unnest", col_to_explode).alias(name) if name in columns else name
+                F("unnest", col_to_explode).alias(name) if name in columns else col(name)
                 for name in original_columns
             )
         )
@@ -544,7 +544,7 @@ class DuckDBLazyFrame(
 
         null_rel = rel.filter(~not_null_condition).select(
             *(
-                lit(None).alias(name) if name in columns else name
+                lit(None).alias(name) if name in columns else col(name)
                 for name in original_columns
             )
         )
@@ -595,7 +595,9 @@ class DuckDBLazyFrame(
             view = temporary_view_name(_rel)
             unpivoted = _rel.query(view, query(view))
         assert unpivoted is not None  # noqa: S101
-        return self._with_native(unpivoted.select(*index_, variable_name, value_name))
+        return self._with_native(
+            unpivoted.select(*map(col, (*index_, variable_name, value_name)))
+        )
 
     @requires.backend_version((1, 3))
     def with_row_index(self, name: str, order_by: Sequence[str]) -> Self:

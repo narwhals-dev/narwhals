@@ -5,7 +5,7 @@ from packaging.version import Version as PkgVersion
 
 import narwhals as nw
 from narwhals._utils import _is_eager_namespace
-from narwhals.exceptions import ColumnNotFoundError, ShapeError
+from narwhals.exceptions import ColumnNotFoundError, DuplicateError, ShapeError
 from tests.utils import (
     PANDAS_VERSION,
     PYARROW_VERSION,
@@ -149,3 +149,35 @@ def test_with_columns_numpy_array_pandas_no_copy() -> None:
     arr = np.array([4, 5, 6])
     result = df.with_columns(b=arr)
     assert np.shares_memory(result["b"].to_numpy(), arr)
+
+
+@pytest.mark.parametrize("name", ["x", "x.x"])
+def test_with_columns_name_differs_in_case(
+    constructor: Constructor, request: pytest.FixtureRequest, name: str
+) -> None:
+    if "duckdb" in str(constructor):
+        reason = "DuckDB ignores case, so `x` and `X` are ambiguous."
+        request.applymarker(pytest.mark.xfail(reason=reason))
+    if "sqlframe" in str(constructor) and name == "x.x":
+        request.applymarker(
+            pytest.mark.xfail(
+                reason="SQLFrame's `withColumns` parses dotted column names."
+            )
+        )
+    df = nw.from_native(constructor({"a": [1, 2]})).lazy().rename({"a": name})
+    result = df.with_columns((nw.col(name) + 1).alias(name.upper())).select(name.upper())
+    assert_equal_data(result, {name.upper(): [2, 3]})
+
+
+@pytest.mark.parametrize("name", ["z", "z.z"])
+def test_with_columns_existing_names_differ_in_case(
+    constructor: Constructor, name: str
+) -> None:
+    df = nw.from_native(constructor({"x": [1], "y": [2]})).lazy().rename({"y": "X"})
+    result = df.with_columns(nw.lit(3).alias(name))
+    if any(x in str(constructor) for x in ("duckdb", "sqlframe")):
+        # They can't tell `x` from `X`: raise rather than drop one of them.
+        with pytest.raises(DuplicateError):
+            result.collect()
+    else:
+        assert_equal_data(result, {"x": [1], "X": [2], name: [3]})

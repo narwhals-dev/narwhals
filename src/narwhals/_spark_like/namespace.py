@@ -301,7 +301,7 @@ class SparkLikeNamespace(
             assert not inputs.order_by  # noqa: S101
             a_ = df._evaluate_single_output_expr(a)
             b_ = df._evaluate_single_output_expr(b)
-            window = df._Window.partitionBy(*(inputs.partition_by or [F.lit(1)]))
+            window = a.partition_by(*inputs.partition_by)
             return _corr(a_, b_, lambda e: e.over(window))
 
         return self._expr(
@@ -343,7 +343,7 @@ class SparkLikeNamespace(
             assert not inputs.order_by  # noqa: S101
             a_ = df._evaluate_single_output_expr(a)
             b_ = df._evaluate_single_output_expr(b)
-            window = df._Window.partitionBy(*(inputs.partition_by or [F.lit(1)]))
+            window = a.partition_by(*inputs.partition_by)
             return _cov(a_, b_, lambda e: e.over(window))
 
         return self._expr(

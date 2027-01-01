@@ -8,6 +8,7 @@ import pytest
 from packaging.version import Version as PkgVersion
 
 import narwhals as nw
+from narwhals.exceptions import ColumnNotFoundError
 from tests.utils import (
     DUCKDB_VERSION,
     PANDAS_VERSION,
@@ -1048,3 +1049,34 @@ def test_full_join_keeps_right_column_order(constructor: Constructor) -> None:
     }
     assert result.collect_schema().names() == list(expected)
     assert_equal_data(result.sort("k", nulls_last=True), expected)
+
+
+def test_join_repeated_key(constructor: Constructor) -> None:
+    if "polars" in str(constructor) and POLARS_VERSION < PkgVersion("0.20.20"):
+        pytest.skip("Polars panics on repeated join keys")
+    left = from_native_lazy(constructor({"a": [1, 2], "b": [1, 3]}))
+    right = from_native_lazy(constructor({"k": [1, 2], "v": [5, 6]}))
+    result = left.join(right, left_on=["a", "b"], right_on=["k", "k"])
+    assert_equal_data(result.select("a", "b", "v"), {"a": [1], "b": [1], "v": [5]})
+
+
+@pytest.mark.parametrize(("how", "expected"), [("semi", [1]), ("anti", [2])])
+def test_semi_anti_join_right_column_with_suffix(
+    constructor: Constructor, how: Literal["semi", "anti"], expected: list[int]
+) -> None:
+    left = from_native_lazy(constructor({"k": [1, 2], "x": [3, 4]}))
+    right = from_native_lazy(constructor({"k": [1], "x": [5], "x_right": [6]}))
+    result = left.join(right, on="k", how=how)
+    assert_equal_data(result.select("k"), {"k": expected})
+
+
+@pytest.mark.parametrize("how", ["inner", "full", "semi"])
+@pytest.mark.parametrize(("left_on", "right_on"), [("a", "b"), ("b", "a")])
+def test_join_missing_key(
+    constructor: Constructor, how: JoinStrategy, left_on: str, right_on: str
+) -> None:
+    if not any(x in str(constructor) for x in ("pyspark", "sqlframe")):
+        pytest.skip("other backends raise their own errors")
+    df = from_native_lazy(constructor({"a": [1]}))
+    with pytest.raises(ColumnNotFoundError):
+        df.join(df, left_on=left_on, right_on=right_on, how=how)
