@@ -343,6 +343,12 @@ def catch_pyspark_connect_exception(
     return exception
 
 
-def quote_column_name(name: str, /) -> str:
-    """Wrap `name` in backticks, so that Spark SQL reads it as a literal column name."""
-    return f"`{name.replace('`', '``')}`"
+def all_of(*columns: Column) -> Column:
+    """Combine `columns` with `&`, as a balanced tree.
+
+    A left-deep chain of `&` exceeds SQLGlot's recursion limit on wide frames.
+    """
+    if len(columns) == 1:
+        return columns[0]
+    mid = len(columns) // 2
+    return all_of(*columns[:mid]) & all_of(*columns[mid:])
