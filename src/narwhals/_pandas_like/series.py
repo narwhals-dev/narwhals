@@ -39,7 +39,7 @@ from narwhals._utils import (
     bin_search_edges,
     is_list_of,
 )
-from narwhals.dependencies import is_numpy_array_1d, is_pandas_like_series
+from narwhals.dependencies import is_numpy_array, is_numpy_array_1d, is_pandas_like_series
 from narwhals.dtypes import String
 from narwhals.exceptions import ComputeError, InvalidOperationError
 
@@ -441,22 +441,31 @@ class PandasLikeSeries(EagerSeries[Any]):
 
     def is_in(self, other: Any) -> Self:
         ser = self.native
-        # A null in `other` never matches, whereas `isin` would match null rows with it.
-        values = (
-            other.dropna()
-            if self._is_native(other)
-            else [v for v in other if v is not None]
-        )
+        if str(ser.dtype) == "null[pyarrow]":
+            # PyArrow raises when looking for strings in an all-null column.
+            values = []
+        elif self._is_native(other):
+            values = other.dropna()
+        elif is_numpy_array(other) and other.dtype != object:
+            values = other
+        else:
+            values = [value for value in other if value is not None]
         res = ser.isin(values)
-        dtype_backend = get_dtype_backend(ser.dtype, self._implementation)
-        if is_dtype_nullable_string(ser.dtype):
+
+        impl = self._implementation
+        dtype_backend = get_dtype_backend(ser.dtype, impl)
+        if not impl.is_cudf() and is_dtype_nullable_string(ser.dtype):
             dtype_backend = "numpy_nullable"
+        if dtype_backend is None and ser.dtype.kind != "f":
+            # `isin` matches null rows with a `NaN` or `NaT` in `values`. Float columns keep
+            # those matches, as `NaN` may be a value the user is looking for.
+            res = res & ser.notna()
         if dtype_backend is not None:
-            if PANDAS_VERSION < (2,):
-                res = res.convert_dtypes()
-            else:
-                res = res.convert_dtypes(dtype_backend=dtype_backend)
-            if self._implementation.is_pandas() and self._backend_version < (3, 0):
+            boolean = self._version.dtypes.Boolean()
+            res = res.astype(
+                narwhals_to_native_dtype(boolean, dtype_backend, impl, self._version)
+            )
+            if impl.is_pandas() and self._backend_version < (3, 0):
                 res.mask(ser.isna(), inplace=True)  # noqa: PD002
             else:
                 res = res.mask(ser.isna())

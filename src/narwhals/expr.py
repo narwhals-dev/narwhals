@@ -1018,8 +1018,9 @@ class Expr:
             other: iterable
 
         Notes:
-            Null values are preserved, unless `self` is backed by a non-nullable pandas Series
-            (which does not support missing values). See [boolean columns](../concepts/boolean.md) for reference.
+            Nulls in `other` never match. Null rows stay null, unless `self` is backed by a
+            non-nullable pandas Series (which does not support missing values), where they are
+            `False`. See [boolean columns](../concepts/boolean.md) for reference.
 
         Warning:
             Backends disagree on how to compare values against a column of a

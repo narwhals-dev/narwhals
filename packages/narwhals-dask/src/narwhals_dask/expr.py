@@ -552,15 +552,14 @@ class DaskExpr(CompliantExpr["DaskLazyFrame", "dx.Series"]):  # pyright: ignore[
         return self._with_callable(func)
 
     def is_in(self, other: Any) -> Self:
-        from dask.base import is_dask_collection
+        # Don't iterate over `other`: it can be a Dask collection, which would be computed.
+        def _is_in(expr: dx.Series) -> dx.Series:
+            matches = expr.isin(other)
+            # `isin` matches null rows with the nulls in `other`. Keep those matches for
+            # floats only, where `NaN` may be a value the user is looking for.
+            return matches if expr.dtype.kind == "f" else matches & ~expr.isna()
 
-        # Iterating a Dask collection computes it, so drop nulls lazily instead.
-        if is_dask_collection(other):
-            values = other.dropna() if hasattr(other, "dropna") else other
-            return self._with_callable(lambda expr: expr.isin(values))
-        # A null in `other` never matches, whereas `isin` would match null rows with it.
-        values = [v for v in other if v is not None]
-        return self._with_callable(lambda expr: expr.isin(values))
+        return self._with_callable(_is_in)
 
     def null_count(self) -> Self:
         return self._with_callable(lambda expr: expr.isna().sum().to_series())

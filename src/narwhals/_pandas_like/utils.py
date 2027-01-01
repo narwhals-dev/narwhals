@@ -33,7 +33,7 @@ from narwhals.exceptions import ShapeError
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
     from types import ModuleType
-    from typing import TypeAlias
+    from typing import TypeAlias, TypeGuard
 
     import pyarrow as pa
     from pandas._typing import Dtype as PandasDtype
@@ -388,10 +388,11 @@ def is_dtype_numpy_nullable(dtype: Any) -> TypeIs[BaseMaskedDtype]:
     )
 
 
-def is_dtype_nullable_string(dtype: Any) -> bool:
-    """Return `True` for a `StringDtype` whose missing value is `pd.NA`.
+# NOTE: `TypeGuard`, not `TypeIs`: a `StringDtype` whose missing value is `NaN` returns `False`.
+def is_dtype_nullable_string(dtype: Any) -> TypeGuard[pd.StringDtype]:
+    """Return `True` if `dtype` is a `StringDtype` whose missing value is `pd.NA`.
 
-    `get_dtype_backend` returns `None` for it.
+    `get_dtype_backend` returns `None` for these dtypes.
     """
     return isinstance(dtype, pd.StringDtype) and dtype.na_value is pd.NA
 
