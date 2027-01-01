@@ -222,3 +222,11 @@ def test_unique_3069(constructor: Constructor) -> None:
     result = df.select(nw.col(unique_to_get)).unique().sort(unique_to_get)
     expected = {"group": ["d", "e", "f"]}
     assert_equal_data(result, expected)
+
+
+def test_unique_keep_none_order_by(constructor: Constructor) -> None:
+    if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
+        pytest.skip(reason="Window functions need DuckDB 1.3.")
+    df = nw.from_native(constructor({"k": [1, 1, 2], "i": [1, 2, 3]})).lazy()
+    result = df.unique("k", keep="none", order_by="i")
+    assert_equal_data(result, {"k": [2], "i": [3]})
