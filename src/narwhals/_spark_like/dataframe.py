@@ -439,7 +439,7 @@ class SparkLikeLazyFrame(
                 if colname not in right_on_
             )
         elif how == "full":
-            col_order.extend(rename_mapping.values())
+            col_order.extend(rename_mapping[colname] for colname in right_columns)
 
         right_on_remapped = [rename_mapping[c] for c in right_on_]
         on_ = (
