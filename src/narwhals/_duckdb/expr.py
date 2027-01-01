@@ -11,12 +11,14 @@ from narwhals._duckdb.expr_map import DuckDBExprMapNamespace
 from narwhals._duckdb.expr_str import DuckDBExprStringNamespace
 from narwhals._duckdb.expr_struct import DuckDBExprStructNamespace
 from narwhals._duckdb.utils import (
+    BACKEND_VERSION,
     DeferredTimeZone,
     F,
     col,
     generate_order_by_sql,
     lit,
     narwhals_to_native_dtype,
+    order_by_keys,
     sql_expression,
     when,
     window_expression,
@@ -102,12 +104,14 @@ class DuckDBExpr(SQLExpr["DuckDBLazyFrame", "Expression"]):
     def _first_last(
         self, function: str, expr: Expression, order_by: Sequence[str], /
     ) -> Expression:
-        # https://github.com/duckdb/duckdb/discussions/19252
         flags = extend_bool(False, len(order_by))
-        order_by_sql = generate_order_by_sql(
-            *order_by, descending=flags, nulls_last=flags
-        )
-        return sql_expression(f"{function}({expr} {order_by_sql})")
+        if BACKEND_VERSION < (2, 0, 1):  # pragma: no cover
+            order_by_sql = generate_order_by_sql(
+                *order_by, descending=flags, nulls_last=flags
+            )
+            return sql_expression(f"{function}({expr} {order_by_sql})")
+        keys = order_by_keys(*order_by, descending=flags, nulls_last=flags)
+        return F(function, expr).order_by(*keys)
 
     def _first(self, expr: Expression, *order_by: str) -> Expression:
         return self._first_last("first", expr, order_by)

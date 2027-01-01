@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 from narwhals._constants import US_PER_SECOND
@@ -21,63 +22,60 @@ if TYPE_CHECKING:
     from narwhals._spark_like.expr import SparkLikeExpr
 
 
+# Splits a format into the segments that `_format_segment` handles. The text between
+# matches is literal: Spark would read its letters as a pattern.
+_FORMAT_SEGMENTS = re.compile(
+    r"""
+    (                         # capture, so that `split` keeps the directives
+        %[GVuf%]              # computed by us, or an escaped `%`
+      | %\.f                  # Polars' spelling of `.%f`
+      | %-?[^\WGVuf]          # any other directive, such as `%Y`...
+        (?:
+            [-/:., ]*         # ...with the ones that follow it, if only characters that
+            %-?[^\WGVuf]      # Spark prints unchanged separate them: `%Y-%m-%d`
+        )*                    # needs a single `date_format` call
+    )
+    """,
+    re.VERBOSE,
+)
+
+
 class SparkLikeExprDateTimeNamespace(SQLExprDateTimeNamesSpace["SparkLikeExpr"]):
     def _weekday(self, expr: Column) -> Column:
         # PySpark's dayofweek returns 1-7 for Sunday-Saturday; shift to 1-7 for
         # Monday-Sunday to match other backends
         return (self.compliant._F.dayofweek(expr) + 5) % 7 + 1
 
+    def _microsecond_of_second(self, expr: Column) -> Column:
+        # `%` keeps the sign of the dividend, and `unix_micros` is negative before 1970.
+        micros = self.compliant._F.unix_micros(expr) % US_PER_SECOND
+        return (micros + US_PER_SECOND) % US_PER_SECOND
+
     def to_string(self, format: str) -> SparkLikeExpr:
         F = self.compliant._F
 
         def _to_string(expr: Column) -> Column:
-            # Handle special formats
-            if format == "%G-W%V":
-                return self._format_iso_week(expr)
-            if format == "%G-W%V-%u":
-                return self._format_iso_week_with_day(expr)
-
-            format_, suffix = self._format_microseconds(expr, format)
-
-            # Convert Python format to PySpark format
-            pyspark_fmt = strptime_to_pyspark_format(format_)
-
-            result = F.date_format(expr, pyspark_fmt)
-            if "T" in format_:
-                # `strptime_to_pyspark_format` replaces "T" with " " since pyspark
-                # does not support the literal "T" in `date_format`.
-                # If no other spaces are in the given format, then we can revert this
-                # operation, otherwise we raise an exception.
-                if " " not in format_:
-                    result = F.replace(result, F.lit(" "), F.lit("T"))
-                else:  # pragma: no cover
-                    msg = (
-                        "`dt.to_string` with a format that contains both spaces and "
-                        " the literal 'T' is not supported for spark-like backends."
-                    )
-                    raise NotImplementedError(msg)
-
-            return F.concat(result, *suffix)
+            segments = _FORMAT_SEGMENTS.split(format)
+            result = F.concat(
+                *(self._format_segment(expr, segment) for segment in segments)
+            )
+            # Literal text is never null, and `concat` skips nulls on older SQLFrame.
+            return F.when(expr.isNotNull(), result)
 
         return self.compliant._with_elementwise(_to_string)
 
     def millisecond(self) -> SparkLikeExpr:
         def _millisecond(expr: Column) -> Column:
-            return self.compliant._F.floor(
-                (self.compliant._F.unix_micros(expr) % US_PER_SECOND) / 1000
-            )
+            return self.compliant._F.floor(self._microsecond_of_second(expr) / 1000)
 
         return self.compliant._with_elementwise(_millisecond)
 
     def microsecond(self) -> SparkLikeExpr:
-        def _microsecond(expr: Column) -> Column:
-            return self.compliant._F.unix_micros(expr) % US_PER_SECOND
-
-        return self.compliant._with_elementwise(_microsecond)
+        return self.compliant._with_elementwise(self._microsecond_of_second)
 
     def nanosecond(self) -> SparkLikeExpr:
         def _nanosecond(expr: Column) -> Column:
-            return (self.compliant._F.unix_micros(expr) % US_PER_SECOND) * 1000
+            return self._microsecond_of_second(expr) * 1000
 
         return self.compliant._with_elementwise(_nanosecond)
 
@@ -155,40 +153,32 @@ class SparkLikeExprDateTimeNamespace(SQLExprDateTimeNamesSpace["SparkLikeExpr"])
             )
         return self._no_op_time_zone(time_zone)
 
-    def _format_iso_week_with_day(self, expr: Column) -> Column:
-        """Format datetime as ISO week string with day."""
+    def _iso_year(self, expr: Column) -> Column:
+        # Move week 1 forward 25 days and week 53 back 27 days, so that every date lands in
+        # the calendar year equal to its ISO year. `date_trunc("week")` is not an option: on
+        # Snowflake it depends on the session's first day of the week.
+        F = self.compliant._F
+        return F.date_format(F.date_add(expr, 26 - F.weekofyear(expr)), "yyyy")
+
+    def _format_segment(self, expr: Column, segment: str) -> Column:  # noqa: PLR0911
+        """Format one segment of a format string split by `_FORMAT_SEGMENTS`."""
         F = self.compliant._F
 
-        year = F.date_format(expr, "yyyy")
-        week = F.lpad(F.weekofyear(expr).cast("string"), 2, "0")
-        day = self._weekday(expr)
-        return F.concat(year, F.lit("-W"), week, F.lit("-"), day.cast("string"))
-
-    def _format_iso_week(self, expr: Column) -> Column:
-        """Format datetime as ISO week string."""
-        F = self.compliant._F
-
-        year = F.date_format(expr, "yyyy")
-        week = F.lpad(F.weekofyear(expr).cast("string"), 2, "0")
-        return F.concat(year, F.lit("-W"), week)
-
-    def _format_microseconds(
-        self, expr: Column, format: str
-    ) -> tuple[str, tuple[Column, ...]]:
-        """Format microseconds if present in format, else it's a no-op."""
-        F = self.compliant._F
-
-        suffix: tuple[Column, ...]
-        if format.endswith((".%f", "%.f")):
-            import re
-
-            micros = F.unix_micros(expr) % US_PER_SECOND
-            micros_str = F.lpad(micros.cast("string"), 6, "0")
-            suffix = (F.lit("."), micros_str)
-            format_ = re.sub(r"(.%|%.)f$", "", format)
-            return format_, suffix
-
-        return format, ()
+        if segment == "%G":
+            return self._iso_year(expr)
+        if segment == "%V":
+            return F.lpad(F.weekofyear(expr).cast("string"), 2, "0")
+        if segment == "%u":
+            return self._weekday(expr).cast("string")
+        if segment == "%f":
+            return F.lpad(self._microsecond_of_second(expr).cast("string"), 6, "0")
+        if segment == "%.f":
+            return F.concat(F.lit("."), self._format_segment(expr, "%f"))
+        if segment == "%%":
+            return F.lit("%")
+        if segment.startswith("%"):
+            return F.date_format(expr, strptime_to_pyspark_format(segment))
+        return F.lit(segment)
 
     timestamp = not_implemented()
     total_seconds = not_implemented()
