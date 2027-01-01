@@ -1772,12 +1772,13 @@ class Expr:
             - `labels=False` returns `Int32` on Spark-like backends, which have no
               unsigned integers.
             - Nulls stay null and NaN goes in the last bin. NumPy-backed pandas treats
-              NaN as null, so `labels=False` returns `Float64` when a value is missing,
-              and always for NumPy-backed floating-point input on Dask.
+              NaN as null, so `labels=False` returns `Float64` when a value is missing.
+              NumPy-backed floating-point input on Dask always returns `Float64`.
             - The Polars backend requires Polars 0.20.8 or newer. It compares breakpoints
               as `Float64`, so binning can lose precision beyond `2**53` in magnitude.
-              SQLFrame does the same when it can't infer the input type, for example
-              a `sum` on the DuckDB engine, and raises on a `StandaloneSession`.
+            - SQLFrame also compares as `Float64` when it can't infer a column's type, for
+              example the `sum` of integers on DuckDB. With a `StandaloneSession` it can't
+              infer any type, so `bin_intervals` raises.
 
         Examples:
             >>> import pandas as pd
