@@ -8,9 +8,11 @@ from narwhals import Implementation, generate_temporary_column_name
 from narwhals.compliant import CompliantLazyFrame
 from narwhals.exceptions import MultiOutputExpressionError
 from narwhals_dask._vendored import (
+    _temp_rename_map,
     assert_never,
     check_column_names_are_unique,
     check_columns_exist,
+    check_join_column_names_are_unique,
     not_implemented,
     parse_columns_to_drop,
     remap_full_join_keys,
@@ -279,6 +281,9 @@ class DaskLazyFrame(
     def _join_inner(
         self, other: Self, *, left_on: Sequence[str], right_on: Sequence[str], suffix: str
     ) -> dd.DataFrame:
+        check_join_column_names_are_unique(
+            self.columns, other.columns, suffix=suffix, left_on=left_on, right_on=right_on
+        )
         return self.native.dropna(subset=left_on, how="any").merge(
             other.native,
             left_on=left_on,
@@ -290,29 +295,37 @@ class DaskLazyFrame(
     def _join_left(
         self, other: Self, *, left_on: Sequence[str], right_on: Sequence[str], suffix: str
     ) -> dd.DataFrame:
-        result_native = self.native.merge(
-            other.native.dropna(subset=right_on, how="any"),
-            how="left",
+        check_join_column_names_are_unique(
+            self.columns,
+            other.columns,
+            suffix=suffix,
             left_on=left_on,
             right_on=right_on,
+            coalesce_all_right_keys=True,
+        )
+        right_key_map = _temp_rename_map(right_on, (*self.columns, *other.columns))
+        other_native = other.native.dropna(subset=right_on, how="any").rename(
+            columns=right_key_map
+        )
+        right_on_tmp = [right_key_map[c] for c in right_on]
+        result_native = self.native.merge(
+            other_native,
+            how="left",
+            left_on=left_on,
+            right_on=right_on_tmp,
             suffixes=("", suffix),
         )
-        extra = [
-            right_key if right_key not in self.columns else f"{right_key}{suffix}"
-            for left_key, right_key in zip(left_on, right_on, strict=True)
-            if right_key != left_key
-        ]
-        return result_native.drop(columns=extra)
+        return result_native.drop(columns=list(right_key_map.values()))
 
     def _join_full(
         self, other: Self, *, left_on: Sequence[str], right_on: Sequence[str], suffix: str
     ) -> dd.DataFrame:
         # dask does not retain keys post-join
         # we must append the suffix to each key before-hand
+        check_join_column_names_are_unique(self.columns, other.columns, suffix=suffix)
         self_native = self.native
         right_on_mapper = remap_full_join_keys(left_on, right_on, suffix)
         other_native = other.native.rename(columns=right_on_mapper)
-        check_column_names_are_unique(other_native.columns)
         right_suffixed = list(right_on_mapper.values())
 
         left_null_mask = self_native[list(left_on)].isna().any(axis=1)
@@ -338,6 +351,7 @@ class DaskLazyFrame(
         )
 
     def _join_cross(self, other: Self, *, suffix: str) -> dd.DataFrame:
+        check_join_column_names_are_unique(self.columns, other.columns, suffix=suffix)
         key_token = generate_temporary_column_name(
             n_bytes=8, columns=(*self.columns, *other.columns), prefix="cross_join_key_"
         )
@@ -448,6 +462,13 @@ class DaskLazyFrame(
         strategy: AsofJoinStrategy,
         suffix: str,
     ) -> Self:
+        check_join_column_names_are_unique(
+            self.columns,
+            other.columns,
+            suffix=suffix,
+            left_on=(left_on, *(by_left or ())),
+            right_on=(right_on, *(by_right or ())),
+        )
         plx = self.__native_namespace__()
         return self._with_native(
             plx.merge_asof(

@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import ibis
 import ibis.expr.types as ir
+from ibis.common.exceptions import IntegrityError
 
 from narwhals._ibis.expr import IbisExpr
 from narwhals._ibis.utils import (
@@ -19,12 +20,15 @@ from narwhals._utils import (
     Implementation,
     ValidateBackendVersion,
     Version,
+    _temp_rename_map,
     check_column_names_are_unique,
+    check_join_column_names_are_unique,
     generate_temporary_column_name,
     not_implemented,
     parse_columns_to_drop,
     to_pyarrow_table,
 )
+from narwhals.exceptions import DuplicateError
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Mapping, Sequence
@@ -34,7 +38,6 @@ if TYPE_CHECKING:
 
     import pandas as pd
     import pyarrow as pa
-    from ibis.expr.operations import Binary
     from typing_extensions import TypeIs
 
     from narwhals._compliant.typing import CompliantDataFrameAny
@@ -251,12 +254,6 @@ class IbisLazyFrame(
         check_column_names_are_unique([_rename(c) for c in self.native.columns])
         return self._with_native(self.native.rename(_rename))
 
-    @staticmethod
-    def _join_drop_duplicate_columns(df: ir.Table, columns: Iterable[str], /) -> ir.Table:
-        """Ibis adds a suffix to the right table col, even when it matches the left during a join."""
-        duplicates = set(df.columns).intersection(columns)
-        return df.drop(*duplicates) if duplicates else df
-
     def join(
         self,
         other: Self,
@@ -272,25 +269,54 @@ class IbisLazyFrame(
             # Ibis does not support self-references unless created as a view
             other = self._with_native(other.native.view())
         if how_native == "cross":
+            check_join_column_names_are_unique(self.columns, other.columns, suffix=suffix)
             joined = self.native.join(other.native, how=how_native, rname=rname)
             return self._with_native(joined)
         # help mypy
         assert left_on is not None  # noqa: S101
         assert right_on is not None  # noqa: S101
-        predicates = self._convert_predicates(other, left_on, right_on)
-        joined = self.native.join(other.native, predicates, how=how_native, rname=rname)
         if how_native == "left":
-            right_names = (n + suffix for n in right_on)
-            joined = self._join_drop_duplicate_columns(joined, right_names)
-            it = (cast("Binary", p.op()) for p in predicates if not isinstance(p, str))
-            to_drop = []
-            for pred in it:
-                right = pred.right.name
-                # Mirrors how polars works.
-                if right not in self.columns and pred.left.name != right:
-                    to_drop.append(right)
-            if to_drop:
-                joined = joined.drop(*to_drop)
+            check_join_column_names_are_unique(
+                self.columns,
+                other.columns,
+                suffix=suffix,
+                left_on=left_on,
+                right_on=right_on,
+                coalesce_all_right_keys=True,
+            )
+            right_key_map = _temp_rename_map(right_on, (*self.columns, *other.columns))
+            other = other.rename(right_key_map)
+            right_on_join = [right_key_map[c] for c in right_on]
+            predicates = self._convert_predicates(other, left_on, right_on_join)
+            joined = self.native.join(other.native, predicates, how="left", rname=rname)
+            return self._with_native(joined.drop(*right_key_map.values()))
+        if how_native == "outer":
+            check_join_column_names_are_unique(self.columns, other.columns, suffix=suffix)
+        predicates = self._convert_predicates(other, left_on, right_on)
+        if how_native == "inner":
+            # Ibis >= 9 coalesces transitively equal keys and defers collision
+            # errors until the join chain is finished; `.view()` validates without
+            # replacing `joined` (preserving equality classes, whereas `.columns`
+            # hides collisions on Ibis 9-10). Older Ibis raises directly in `.join()`.
+            try:
+                joined = self.native.join(
+                    other.native, predicates, how=how_native, rname=rname
+                )
+                joined.view()
+            except IntegrityError as exc:
+                msg = str(exc)
+                if any(
+                    marker in msg
+                    for marker in (
+                        "Name collisions:",
+                        "resulted in multiple columns mapping to",
+                        "Duplicate column name(s):",
+                    )
+                ):
+                    raise DuplicateError(msg) from exc
+                raise
+            return self._with_native(joined)
+        joined = self.native.join(other.native, predicates, how=how_native, rname=rname)
         return self._with_native(joined)
 
     def join_asof(
@@ -306,19 +332,37 @@ class IbisLazyFrame(
     ) -> Self:
         rname = "{name}" + suffix
         strategy_op = {"backward": operator.ge, "forward": operator.le}
-        predicates: JoinPredicates = []
-        if op := strategy_op.get(strategy):
-            on: ir.BooleanColumn = op(self.native[left_on], other.native[right_on])
-        else:
+        if not (op := strategy_op.get(strategy)):
             msg = "Only `backward` and `forward` strategies are currently supported for Ibis"
             raise NotImplementedError(msg)
-        if by_left is not None and by_right is not None:
-            predicates = self._convert_predicates(other, by_left, by_right)
+        coalesced_right_keys = [
+            *([right_on] if left_on == right_on else []),
+            *(by_right or ()),
+        ]
+        check_join_column_names_are_unique(
+            self.columns,
+            other.columns,
+            suffix=suffix,
+            right_on=coalesced_right_keys,
+            coalesce_all_right_keys=True,
+        )
+        right_key_map = _temp_rename_map(
+            coalesced_right_keys, (*self.columns, *other.columns)
+        )
+        if right_key_map:
+            other = other.rename(right_key_map)
+            right_on = right_key_map.get(right_on, right_on)
+            if by_right is not None:
+                by_right = [right_key_map.get(c, c) for c in by_right]
+        on: ir.BooleanColumn = op(self.native[left_on], other.native[right_on])
+        predicates: JoinPredicates = (
+            self._convert_predicates(other, by_left, by_right)
+            if by_left is not None and by_right is not None
+            else []
+        )
         joined = self.native.asof_join(other.native, on, predicates, rname=rname)
-        joined = self._join_drop_duplicate_columns(joined, [right_on + suffix])
-        if by_right is not None:
-            right_names = (n + suffix for n in by_right)
-            joined = self._join_drop_duplicate_columns(joined, right_names)
+        if right_key_map:
+            joined = joined.drop(*right_key_map.values())
         return self._with_native(joined)
 
     def _convert_predicates(

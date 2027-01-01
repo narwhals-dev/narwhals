@@ -13,7 +13,7 @@ import re
 from itertools import chain
 from typing import TYPE_CHECKING, Any, Generic, Literal, NoReturn, TypeVar, cast
 
-from narwhals import Implementation
+from narwhals import Implementation, generate_temporary_column_name
 from narwhals.exceptions import ColumnNotFoundError, DuplicateError
 
 if TYPE_CHECKING:
@@ -146,6 +146,44 @@ def check_column_names_are_unique(columns: Collection[str]) -> None:
         msg = "".join(f"\n- '{k}' {v} times" for k, v in duplicates.items())
         msg = f"Expected unique column names, got:{msg}"
         raise DuplicateError(msg)
+
+
+def check_join_column_names_are_unique(
+    left_columns: Collection[str],
+    right_columns: Collection[str],
+    *,
+    suffix: str,
+    left_on: Sequence[str] | None = None,
+    right_on: Sequence[str] | None = None,
+    coalesce_all_right_keys: bool = False,
+) -> None:
+    left_set = set(left_columns)
+    if right_on is None:
+        coalesced: set[str] = set()
+    elif coalesce_all_right_keys:
+        coalesced = set(right_on)
+    else:
+        assert left_on is not None  # noqa: S101
+        coalesced = {r for left, r in zip(left_on, right_on, strict=True) if left == r}
+    output_columns = [
+        *left_columns,
+        *(
+            f"{col}{suffix}" if col in left_set else col
+            for col in right_columns
+            if col not in coalesced
+        ),
+    ]
+    check_column_names_are_unique(output_columns)
+
+
+def _temp_rename_map(columns: Sequence[str], existing: Collection[str]) -> dict[str, str]:
+    used = list(existing)
+    mapping: dict[str, str] = {}
+    for col in dict.fromkeys(columns):
+        tmp = generate_temporary_column_name(n_bytes=8, columns=used)
+        mapping[col] = tmp
+        used.append(tmp)
+    return mapping
 
 
 def parse_columns_to_drop(
