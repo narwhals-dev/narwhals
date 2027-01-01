@@ -98,7 +98,7 @@ class ToNumpy(Protocol[ToNumpyT_co]):
 
 class FromNumpy(Protocol[FromNumpyT_contra]):
     @classmethod
-    def from_numpy(cls, data: FromNumpyT_contra, *args: Any, **kwds: Any) -> Self: ...
+    def from_numpy(cls, data: FromNumpyT_contra, /, *args: Any, **kwds: Any) -> Self: ...
 
 
 class NumpyConvertible(
@@ -115,7 +115,7 @@ FromIterableT_contra = TypeVar("FromIterableT_contra", contravariant=True, defau
 class FromIterable(Protocol[FromIterableT_contra]):
     @classmethod
     def from_iterable(
-        cls, data: Iterable[FromIterableT_contra], *args: Any, **kwds: Any
+        cls, data: Iterable[FromIterableT_contra], /, *args: Any, **kwds: Any
     ) -> Self: ...
 
 
@@ -136,7 +136,7 @@ class ToDict(Protocol[ToDictDT_co]):
 
 class FromDict(Protocol[FromDictDT_contra]):
     @classmethod
-    def from_dict(cls, data: FromDictDT_contra, *args: Any, **kwds: Any) -> Self: ...
+    def from_dict(cls, data: FromDictDT_contra, /, *args: Any, **kwds: Any) -> Self: ...
 
 
 class DictConvertible(
@@ -173,7 +173,7 @@ class ToArrow(Protocol[ToArrowT_co]):
 
 class FromArrow(Protocol[FromArrowDT_contra]):
     @classmethod
-    def from_arrow(cls, data: FromArrowDT_contra, *args: Any, **kwds: Any) -> Self: ...
+    def from_arrow(cls, data: FromArrowDT_contra, /, *args: Any, **kwds: Any) -> Self: ...
 
 
 class ArrowConvertible(
@@ -188,7 +188,7 @@ FromNativeT = TypeVar("FromNativeT")
 
 class FromNative(Protocol[FromNativeT]):
     @classmethod
-    def from_native(cls, data: FromNativeT, *args: Any, **kwds: Any) -> Self: ...
+    def from_native(cls, data: FromNativeT, /, *args: Any, **kwds: Any) -> Self: ...
     @staticmethod
     def _is_native(obj: FromNativeT | Any, /) -> TypeIs[FromNativeT]:
         """Return `True` if `obj` can be passed to `from_native`."""
