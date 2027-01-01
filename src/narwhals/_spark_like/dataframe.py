@@ -14,6 +14,7 @@ from narwhals._spark_like.utils import (
     import_native_dtypes,
     import_window,
     native_to_narwhals_dtype,
+    quote_column_name,
 )
 from narwhals._sql.dataframe import SQLLazyFrame
 from narwhals._utils import (
@@ -349,8 +350,11 @@ class SparkLikeLazyFrame(
         return self._with_native(self.native.sort(*sort_cols).limit(k))
 
     def drop_nulls(self, subset: Sequence[str] | None) -> Self:
-        subset = list(subset) if subset else None
-        return self._with_native(self.native.dropna(subset=subset))
+        subset_ = subset if subset is not None else self.columns
+        # Not `dropna`, which also drops NaN on PySpark. One SQL string, because chaining
+        # `isNotNull` with `&` exceeds the recursion limit in SQLGlot on wide frames.
+        not_null = (f"{quote_column_name(name)} IS NOT NULL" for name in subset_)
+        return self._with_native(self.native.filter(" AND ".join(not_null) or "true"))
 
     def rename(self, mapping: Mapping[str, str]) -> Self:
         rename_mapping = {
