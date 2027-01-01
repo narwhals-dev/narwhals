@@ -168,6 +168,7 @@ class PolarsBaseFrame(Generic[NativePolarsFrame]):
         try:
             return self._with_native(
                 self.native.cast(
+                    # pyrefly: ignore[bad-argument-type]
                     {
                         name: narwhals_to_native_dtype(dtype, self._version)
                         for name, dtype in dtypes.items()
@@ -653,7 +654,7 @@ class PolarsDataFrame(PolarsBaseFrame[pl.DataFrame]):
                 raise ValueError(msg)
 
             return SparkLikeLazyFrame._from_compliant_dataframe(
-                self,  # pyright: ignore[reportArgumentType]
+                self,  # pyright: ignore[reportArgumentType]  # pyrefly: ignore[bad-argument-type]
                 session=session,
                 implementation=backend,
                 version=self._version,

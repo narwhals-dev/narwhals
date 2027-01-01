@@ -369,7 +369,7 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
             _, other_native = extract_native(self, predicate)
         else:
             other_native = predicate
-        return self._with_native(self.native.filter(other_native))
+        return self._with_native(self.native.filter(other_native))  # pyrefly: ignore[bad-argument-type]
 
     def first(self, *, _return_py_scalar: bool = True) -> PythonLiteral:
         result = self.native[0] if len(self.native) else nulls_like(1, self)[0]
@@ -779,7 +779,7 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         import pandas as pd  # ignore-banned-import()
 
         # NOTE: `pandas-stubs` doesn't know `pd.Series` accepts arrow-native input
-        return pd.Series(self.native, name=self.name)  # pyright: ignore[reportCallIssue, reportArgumentType]
+        return pd.Series(self.native, name=self.name)  # pyright: ignore[reportCallIssue, reportArgumentType]  # pyrefly: ignore[no-matching-overload]
 
     def to_polars(self) -> pl.Series:
         import polars as pl  # ignore-banned-import

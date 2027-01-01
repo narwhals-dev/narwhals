@@ -570,7 +570,7 @@ extraPaths = ["packages/narwhals-dask/src"]
 
 [tool.pyrefly]
 search-path = ["src", ".", "packages/narwhals-dask/src"]
-project-includes = ["tests"]
+project-includes = ["src", "tests"]
 ignore-missing-imports = [
     "cudf.*",
     "cupy.*",
@@ -582,3 +582,10 @@ ignore-missing-imports = [
     "sklearn.*",
     "sqlparse.*",
 ]
+
+# With postponed annotations, pyrefly resolves `str`/`list` in method signatures to the
+# class's own `.str`/`.list` namespace properties (pyrefly-org/pyrefly#5871).
+# mypy and pyright still check type expressions in `src/`.
+[[tool.pyrefly.sub-config]]
+matches = "src/narwhals/**"
+errors = { not-a-type = false }

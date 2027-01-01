@@ -156,7 +156,7 @@ class SparkLikeLazyFrame(
                 # If we can't convert the type, just set it to `pa.null`, and warn.
                 # Avoid the warning if we're starting from PySpark's void type.
                 # We can avoid the check when we introduce `nw.Null` dtype.
-                null_type = self._native_dtypes.NullType  # pyright: ignore[reportAttributeAccessIssue]
+                null_type = self._native_dtypes.NullType  # pyright: ignore[reportAttributeAccessIssue]  # pyrefly: ignore[missing-attribute]
                 if not isinstance(native_spark_dtype, null_type):
                     issue_warning(
                         f"Could not convert dtype {native_spark_dtype} to PyArrow dtype, {exc!r}",
@@ -587,6 +587,7 @@ class SparkLikeLazyFrame(
             data = tuple(frame.iter_rows(named=True, buffer_size=512))
 
         return cls(
+            # pyrefly: ignore[bad-argument-type]
             session.createDataFrame(data),
             version=version,
             implementation=implementation,

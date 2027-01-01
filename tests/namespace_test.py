@@ -179,7 +179,7 @@ def test_namespace_from_backend_typing(backend: _EagerAllowed) -> None:
         assert_type(
             namespace,
             # pyrefly: `PolarsNamespace` is not assignable to upper bound `CompliantNamespace` of type variable `CompliantNamespaceT_co`
-            "Namespace[PolarsNamespace] | Namespace[PandasLikeNamespace] | Namespace[ArrowNamespace]",  # pyrefly: ignore[bad-specialization]
+            "Namespace[PolarsNamespace] | Namespace[PandasLikeNamespace] | Namespace[ArrowNamespace]",
         )
     assert repr(namespace) in {
         "Namespace[PolarsNamespace]",
