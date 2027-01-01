@@ -469,6 +469,18 @@ def test_bin_intervals_multi_output(
     assert_equal_data(result, {"f": [0, 0, 0], "i": [0, 1, 1]})
 
 
+def test_bin_intervals_multi_output_unmapped_dtype(
+    constructor: Constructor, request: pytest.FixtureRequest
+) -> None:
+    xfail_polars(constructor, request)
+    df = nw.from_native(constructor({"i": [wide], "j": [0]}))
+    xfail_builtin_dask(df, request)
+    # On DuckDB `sum` returns HUGEINT, which SQLFrame can't map. `i` must stay exact.
+    totals = df.select(nw.col("i").max(), nw.col("j").sum())
+    result = totals.select(nw.col("i", "j").bin_intervals([wide], labels=False))
+    assert_equal_data(result, {"i": [1], "j": [0]})
+
+
 def test_bin_intervals_uint64_breaks_above_int64(
     constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:

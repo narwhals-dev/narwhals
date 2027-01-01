@@ -282,10 +282,17 @@ class SparkLikeExpr(SQLExpr["SparkLikeLazyFrame", "Column"]):
                     "`StandaloneSession` can't infer."
                 )
                 raise InvalidOperationError(msg) from exc
+            if len(exprs) > 1:
+                # Split the probe, so that only the columns that fail lose precision.
+                mid = len(exprs) // 2
+                return [
+                    *self._bin_input_dtypes(df, exprs[:mid]),
+                    *self._bin_input_dtypes(df, exprs[mid:]),
+                ]
             # shortcut: SQLFrame can't map some engine types (e.g. DuckDB HUGEINT from
             # `sum`), so bin as Float64, exact only up to 2**53. Drop once SQLFrame
             # maps them.
-            return [self._version.dtypes.Float64()] * len(exprs)
+            return [self._version.dtypes.Float64()]
 
     def cast(self, dtype: IntoDType) -> Self:
         def func(df: SparkLikeLazyFrame) -> Sequence[Column]:
