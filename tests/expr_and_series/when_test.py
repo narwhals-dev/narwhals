@@ -155,6 +155,41 @@ def test_when_then_otherwise_both_lit(constructor: Constructor) -> None:
     assert_equal_data(result, expected)
 
 
+@pytest.mark.parametrize(
+    ("otherwise", "expected"),
+    [(nw.col("c"), [1.0, 5.5, 6.0]), (nw.lit(0.5), [1.0, 0.5, 0.5])],
+)
+def test_when_then_int_otherwise_float(
+    constructor: Constructor, otherwise: nw.Expr, expected: list[float]
+) -> None:
+    df = nw.from_native(constructor({"a": [1, 2, 3], "c": [4.5, 5.5, 6.0]}))
+    result = df.select(result=nw.when(nw.col("a") == 1).then("a").otherwise(otherwise))
+    assert_equal_data(result, {"result": expected})
+
+
+def test_when_then_int_otherwise_whole_float(
+    constructor: Constructor, request: pytest.FixtureRequest
+) -> None:
+    # The result dtype must not depend on the values.
+    if "dask" in str(constructor):
+        request.applymarker(pytest.mark.xfail(reason="keeps the integer dtype"))
+    df = nw.from_native(constructor({"a": [1, 2], "c": [3.0, 4.0]}))
+    result = df.select(result=nw.when(nw.col("a") == 1).then("a").otherwise("c"))
+    assert result.collect_schema() == {"result": nw.Float64}
+    assert_equal_data(result, {"result": [1.0, 4.0]})
+
+
+def test_when_then_unselected_large_int(
+    constructor: Constructor, request: pytest.FixtureRequest
+) -> None:
+    if "pyarrow_table" in str(constructor):
+        request.applymarker(pytest.mark.xfail(reason="casts before selecting"))
+    data = {"a": [2**53 + 1, 1], "c": [0.5, 1.5]}
+    df = nw.from_native(constructor(data))
+    result = df.select(result=nw.when(nw.col("a") == 1).then("a").otherwise("c"))
+    assert_equal_data(result, {"result": [0.5, 1.0]})
+
+
 def test_when_then_otherwise_multi_output(constructor: Constructor) -> None:
     df = nw.from_native(constructor({"a": [1, 2, 3], "b": [4, 5, 6]}))
     with pytest.raises(MultiOutputExpressionError):
