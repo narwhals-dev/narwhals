@@ -369,7 +369,7 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
             _, other_native = extract_native(self, predicate)
         else:
             other_native = predicate
-        return self._with_native(self.native.filter(other_native))  # pyrefly: ignore[bad-argument-type]
+        return self._with_native(self.native.filter(other_native))  # pyrefly: ignore[bad-argument-type]  # a broadcast predicate gives a `Scalar`, which `filter` rejects
 
     def first(self, *, _return_py_scalar: bool = True) -> PythonLiteral:
         result = self.native[0] if len(self.native) else nulls_like(1, self)[0]

@@ -587,7 +587,7 @@ class SparkLikeLazyFrame(
             data = tuple(frame.iter_rows(named=True, buffer_size=512))
 
         return cls(
-            # pyrefly: ignore[bad-argument-type]
+            # pyrefly: ignore[bad-argument-type]  # `data: Any` is narrowed on assignment, and sqlframe's stubs want `dict` rows, not `Mapping`
             session.createDataFrame(data),
             version=version,
             implementation=implementation,

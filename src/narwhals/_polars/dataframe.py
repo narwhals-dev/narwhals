@@ -168,7 +168,7 @@ class PolarsBaseFrame(Generic[NativePolarsFrame]):
         try:
             return self._with_native(
                 self.native.cast(
-                    # pyrefly: ignore[bad-argument-type]
+                    # pyrefly: ignore[bad-argument-type]  # https://github.com/pyrefly-org/pyrefly/issues/6153
                     {
                         name: narwhals_to_native_dtype(dtype, self._version)
                         for name, dtype in dtypes.items()

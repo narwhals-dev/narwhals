@@ -298,7 +298,7 @@ _BINARY_OPS = {
 def function(name: str, *args: ir.Value | PythonLiteral) -> ir.Value:
     # Workaround SQL vs Ibis differences.
     if name in _BINARY_OPS:
-        return _BINARY_OPS[name](*args)  # pyrefly: ignore[no-matching-overload]
+        return _BINARY_OPS[name](*args)  # pyrefly: ignore[no-matching-overload]  # `*args` can't be matched against the binary operator overloads
     if name == "row_number":
         return ibis.row_number() + lit(1)
     if name == "least":
