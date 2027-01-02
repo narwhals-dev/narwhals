@@ -3,7 +3,7 @@ from __future__ import annotations
 import operator
 from typing import TYPE_CHECKING, Any, cast
 
-from duckdb import CoalesceOperator, StarExpression
+from duckdb import BinderException, CoalesceOperator, StarExpression
 
 from narwhals._duckdb.expr_dt import DuckDBExprDateTimeNamespace
 from narwhals._duckdb.expr_list import DuckDBExprListNamespace
@@ -12,8 +12,10 @@ from narwhals._duckdb.expr_str import DuckDBExprStringNamespace
 from narwhals._duckdb.expr_struct import DuckDBExprStructNamespace
 from narwhals._duckdb.utils import (
     BACKEND_VERSION,
+    NW_TO_DUCKDB_DTYPES,
     DeferredTimeZone,
     F,
+    catch_duckdb_exception,
     col,
     generate_order_by_sql,
     lit,
@@ -43,6 +45,7 @@ if TYPE_CHECKING:
     from narwhals._duckdb.namespace import DuckDBNamespace
     from narwhals._typing import NoDefault
     from narwhals._utils import _LimitedContext
+    from narwhals.dtypes import DType
     from narwhals.typing import FillNullStrategy, IntoDType, RollingInterpolationMethod
 
     DuckDBWindowFunction = WindowFunction[DuckDBLazyFrame, Expression]
@@ -176,6 +179,25 @@ class DuckDBExpr(SQLExpr["DuckDBLazyFrame", "Expression"]):
     @classmethod
     def _alias_native(cls, expr: Expression, name: str) -> Expression:
         return expr.alias(name)
+
+    def _bin_input_dtypes(
+        self, df: DuckDBLazyFrame, exprs: Sequence[Expression]
+    ) -> list[DType]:
+        try:
+            return super()._bin_input_dtypes(df, exprs)
+        except BinderException:
+            # DuckDB<2 rejects aggregates in `select`, and `aggregate` rejects windows.
+            aliased = [expr.alias(f"{i}") for i, expr in enumerate(exprs)]
+            try:
+                return list(df._with_native(df.native.aggregate(aliased)).schema.values())
+            except BinderException as exc:
+                raise catch_duckdb_exception(exc, df) from None
+
+    def _bin_edge_lit(self, edge: float, dtype: IntoDType) -> Expression:
+        if isinstance(edge, int) and not -(2**63) <= edge < 2**64:
+            # DuckDB<1.5 reads ints beyond 64 bits as DOUBLE, so parse the exact text.
+            return lit(str(edge)).cast(NW_TO_DUCKDB_DTYPES[dtype.base_type()])
+        return lit(edge)
 
     def __invert__(self) -> Self:
         invert = cast("Callable[..., Expression]", operator.invert)

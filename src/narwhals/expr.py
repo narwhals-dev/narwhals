@@ -1767,11 +1767,18 @@ class Expr:
             right_closed: Use right-closed bins `(a, b]` instead of left-closed `[a, b)`.
 
         Notes:
-            - Labelled output is `Categorical` on PyArrow and `Enum` elsewhere.
+            - Labelled output is `Categorical` on PyArrow, `String` on Ibis and
+              Spark-like backends, and `Enum` elsewhere.
+            - `labels=False` returns `Int32` on Spark-like backends, which have no
+              unsigned integers.
             - Nulls stay null and NaN goes in the last bin. NumPy-backed pandas treats
               NaN as null, so `labels=False` returns `Float64` when a value is missing.
+              NumPy-backed floating-point input on Dask always returns `Float64`.
             - The Polars backend requires Polars 0.20.8 or newer. It compares breakpoints
               as `Float64`, so binning can lose precision beyond `2**53` in magnitude.
+            - SQLFrame also compares as `Float64` when it can't infer a column's type, for
+              example the `sum` of integers on DuckDB. With a `StandaloneSession` it can't
+              infer any type, so `bin_intervals` raises.
 
         Examples:
             >>> import pandas as pd

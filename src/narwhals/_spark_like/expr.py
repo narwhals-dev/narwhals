@@ -9,6 +9,8 @@ from narwhals._spark_like.expr_map import SparkLikeExprMapNamespace
 from narwhals._spark_like.expr_str import SparkLikeExprStringNamespace
 from narwhals._spark_like.expr_struct import SparkLikeExprStructNamespace
 from narwhals._spark_like.utils import (
+    catch_pyspark_connect_exception,
+    catch_pyspark_sql_exception,
     import_functions,
     import_native_dtypes,
     import_window,
@@ -17,6 +19,7 @@ from narwhals._spark_like.utils import (
 )
 from narwhals._sql.expr import SQLExpr
 from narwhals._utils import NO_DEFAULT, Implementation, Version, extend_bool, floor_mod
+from narwhals.exceptions import InvalidOperationError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -36,6 +39,7 @@ if TYPE_CHECKING:
     from narwhals._spark_like.namespace import SparkLikeNamespace
     from narwhals._typing import NoDefault
     from narwhals._utils import _LimitedContext
+    from narwhals.dtypes import DType
     from narwhals.typing import (
         FillNullStrategy,
         IntoDType,
@@ -262,6 +266,41 @@ class SparkLikeExpr(SQLExpr["SparkLikeLazyFrame", "Column"]):
     def __neg__(self) -> Self:
         neg = cast("Callable[..., Column]", operator.neg)
         return self._with_elementwise(neg)
+
+    def _bin_output_dtype(self, labels: Sequence[str] | Literal[False]) -> DType:
+        # Spark has no Enum or unsigned integers.
+        dtypes = self._version.dtypes
+        return dtypes.Int32() if labels is False else dtypes.String()
+
+    def _bin_input_dtypes(
+        self, df: SparkLikeLazyFrame, exprs: Sequence[Column]
+    ) -> list[DType]:
+        try:
+            return super()._bin_input_dtypes(df, exprs)
+        except NotImplementedError as exc:
+            if type(df.native).__module__.startswith("sqlframe.standalone"):
+                msg = (
+                    "`bin_intervals` needs the input dtype, which a SQLFrame "
+                    "`StandaloneSession` can't infer."
+                )
+                raise InvalidOperationError(msg) from exc
+            if len(exprs) > 1:
+                # Split the probe, so that only the columns that fail lose precision.
+                mid = len(exprs) // 2
+                return [
+                    *self._bin_input_dtypes(df, exprs[:mid]),
+                    *self._bin_input_dtypes(df, exprs[mid:]),
+                ]
+            # shortcut: SQLFrame can't map some engine types (e.g. DuckDB HUGEINT from
+            # `sum`), so bin as Float64, exact only up to 2**53. Drop once SQLFrame
+            # maps them.
+            return [self._version.dtypes.Float64()]
+        except Exception as exc:  # pragma: no cover
+            if self._implementation.is_pyspark():
+                raise catch_pyspark_sql_exception(exc, df) from None
+            if self._implementation.is_pyspark_connect():
+                raise catch_pyspark_connect_exception(exc) from None
+            raise
 
     def cast(self, dtype: IntoDType) -> Self:
         def func(df: SparkLikeLazyFrame) -> Sequence[Column]:

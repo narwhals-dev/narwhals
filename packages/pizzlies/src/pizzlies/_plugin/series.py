@@ -5,10 +5,11 @@ import inspect
 import math
 import operator
 import random
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from datetime import UTC
 from itertools import accumulate, compress, count, islice, pairwise, repeat
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from narwhals.compliant import EagerSeries
 from narwhals.exceptions import ComputeError, InvalidOperationError, ShapeError
@@ -27,6 +28,7 @@ from pizzlies._plugin.schema import (
 )
 from pizzlies._plugin.utils import (
     _dtype_of_value,
+    _enum_class,
     binary_op,
     canonical_nans,
     cast_values,
@@ -44,6 +46,7 @@ from pizzlies._plugin.utils import (
 )
 
 if TYPE_CHECKING:
+    import enum
     from collections.abc import Callable, Iterable, Iterator, Sequence
     from types import ModuleType
     from typing import Self
@@ -1309,8 +1312,6 @@ class DictSeries(EagerSeries["NativeSeries"]):  # type: ignore[type-var]
         values: Iterable[Any], bins: Sequence[float], *, include_breakpoint: bool
     ) -> DictFrame:
         """Count values per bin: intervals are `(lo, hi]`, the first also includes `lo`."""
-        from bisect import bisect_left
-
         counts = [0] * (len(bins) - 1)
         lo, hi = bins[0], bins[-1]
         for value in values:
@@ -1324,6 +1325,38 @@ class DictSeries(EagerSeries["NativeSeries"]):  # type: ignore[type-var]
         if include_breakpoint:
             return {"breakpoint": [float(edge) for edge in bins[1:]], "count": counts}
         return {"count": counts}
+
+    def bin_intervals(
+        self,
+        intervals: Sequence[float],
+        *,
+        labels: Sequence[str] | Literal[False],
+        right_closed: bool,
+    ) -> Self:
+        dtype = self.dtype
+        # `Unknown` admits all-null input; mixed types are not checked value by value.
+        if not (
+            dtype.is_integer()
+            or dtype.is_float()
+            or isinstance(dtype, self._version.dtypes.Unknown)
+        ):
+            msg = f"`bin_intervals` operation not supported for dtype `{dtype}`"
+            raise InvalidOperationError(msg)
+        bisect = bisect_left if right_closed else bisect_right
+        bin_values: Sequence[int | enum.Enum] = (
+            range(len(intervals) + 1)
+            if labels is False
+            else list(_enum_class(tuple(labels)))
+        )
+
+        # Python compares ints and floats exactly, so wide integers need no rounding.
+        def assign_bin(value: float) -> int | enum.Enum:
+            # NaN fails every comparison, so `bisect_left` would put it in the first bin.
+            if isinstance(value, float) and math.isnan(value):
+                return bin_values[-1]
+            return bin_values[bisect(intervals, value)]
+
+        return self._with_unary(assign_bin)
 
     def _hist_no_bins(self, *, include_breakpoint: bool) -> DictDataFrame:
         from pizzlies._plugin.dataframe import DictDataFrame
@@ -1443,7 +1476,6 @@ class DictSeries(EagerSeries["NativeSeries"]):  # type: ignore[type-var]
 
         return DictSeriesCatNamespace(self)
 
-    bin_intervals = not_implemented()
     map: Any = not_implemented()
 
 

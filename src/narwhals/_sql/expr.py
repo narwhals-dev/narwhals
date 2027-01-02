@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import operator
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from narwhals._compliant.expr import LazyExpr
@@ -13,6 +14,7 @@ from narwhals._sql.typing import SQLLazyFrameT
 from narwhals._utils import (
     Implementation,
     Version,
+    bin_search_edges,
     extend_bool,
     is_pyspark_pre_4,
     length_changing_hint,
@@ -28,7 +30,8 @@ if TYPE_CHECKING:
     from narwhals._sql.expr_dt import SQLExprDateTimeNamesSpace
     from narwhals._sql.expr_str import SQLExprStringNamespace
     from narwhals._sql.namespace import SQLNamespace
-    from narwhals.typing import ModeKeepStrategy, PythonLiteral, RankMethod
+    from narwhals.dtypes import DType
+    from narwhals.typing import IntoDType, ModeKeepStrategy, PythonLiteral, RankMethod
 
 
 class SQLExpr(LazyExpr[SQLLazyFrameT, NativeExprT], Protocol[SQLLazyFrameT, NativeExprT]):
@@ -980,14 +983,94 @@ class SQLExpr(LazyExpr[SQLLazyFrameT, NativeExprT], Protocol[SQLLazyFrameT, Nati
 
         return self._with_callable(func, window_f)
 
+    def _bin_output_dtype(self, labels: Sequence[str] | Literal[False]) -> DType:
+        dtypes = self._version.dtypes
+        return dtypes.UInt32() if labels is False else dtypes.Enum(labels)
+
+    def _bin_edge_lit(self, edge: float, dtype: IntoDType) -> NativeExprT:
+        return self._lit(edge)
+
+    def _bin_input_dtypes(
+        self, df: SQLLazyFrameT, exprs: Sequence[NativeExprT]
+    ) -> list[DType]:
+        # Aliased by position, as output names can repeat before aliasing.
+        aliased = (self._alias_native(expr, f"{i}") for i, expr in enumerate(exprs))
+        return list(df._with_native(df.native.select(*aliased)).schema.values())
+
+    def bin_intervals(
+        self,
+        intervals: Sequence[float],
+        *,
+        labels: Sequence[str] | Literal[False],
+        right_closed: bool,
+    ) -> Self:
+        is_below_edge = operator.le if right_closed else operator.lt
+        bin_values = range(len(intervals) + 1) if labels is False else labels
+
+        def assign_bins(expr: NativeExprT, dtype: DType) -> NativeExprT:
+            # SQL compares mixed int/float operands as floats, so the edges must
+            # match the input dtype to bin exactly beyond 2**53.
+            search = bin_search_edges(
+                dtype, self._version, intervals, right_closed=right_closed
+            )
+            operand: Any = expr
+            if isinstance(dtype, self._version.dtypes.Float32):
+                # DuckDB reads `0.1` in SQL text as a decimal, and would round it to
+                # Float32 to compare.
+                operand = operand.cast("double")
+
+            # Nested as a balanced tree: depth log2(n_bins) instead of n_bins.
+            def case_tree(first_bin: int, last_bin: int) -> NativeExprT:
+                if first_bin == last_bin:
+                    return self._lit(bin_values[search.offset + first_bin])
+                mid = (first_bin + last_bin) // 2
+                edge = self._bin_edge_lit(search.edges[mid], search.dtype)
+                return self._when(
+                    is_below_edge(operand, edge),
+                    case_tree(first_bin, mid),
+                    case_tree(mid + 1, last_bin),
+                )
+
+            # Null and NaN both fail every comparison: the guard keeps null as null,
+            # and NaN falls through to the last bin.
+            return self._when(
+                self._function("isnotnull", expr), case_tree(0, len(search.edges))
+            )
+
+        def probe_and_bin(
+            df: SQLLazyFrameT, exprs: Sequence[NativeExprT]
+        ) -> list[NativeExprT]:
+            # A selector can match no columns, and an empty `select` raises.
+            dtypes = self._bin_input_dtypes(df, exprs) if exprs else []
+            return [
+                assign_bins(expr, dtype)
+                for expr, dtype in zip(exprs, dtypes, strict=True)
+            ]
+
+        def func(df: SQLLazyFrameT) -> list[NativeExprT]:
+            return probe_and_bin(df, self(df))
+
+        def window_f(
+            df: SQLLazyFrameT, inputs: WindowInputs[NativeExprT]
+        ) -> list[NativeExprT]:
+            return probe_and_bin(df, self.window_function(df, inputs))
+
+        result = self.__class__(
+            func,
+            window_f,
+            evaluate_output_names=self._evaluate_output_names,
+            alias_output_names=self._alias_output_names,
+            version=self._version,
+            implementation=self._implementation,
+        )
+        return result.cast(self._bin_output_dtype(labels))
+
     # Namespaces
     @property
     def str(self) -> SQLExprStringNamespace[Self]: ...
 
     @property
     def dt(self) -> SQLExprDateTimeNamesSpace[Self]: ...
-
-    bin_intervals = not_implemented()  # type: ignore[misc]
 
     # Length-changing expressions can't be expressed in SQL, but the equivalent
     # frame-level methods can, so point users at those.

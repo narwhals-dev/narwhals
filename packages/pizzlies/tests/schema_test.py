@@ -63,6 +63,8 @@ EXPRS: list[Any] = [
     pz.col("i").shift(1).over(order_by="f"),
     pz.col("i").rank(),
     pz.col("i").rank("dense"),
+    pz.col("i").bin_intervals([0], labels=False),
+    pz.col("f").bin_intervals([0], labels=["lo", "hi"]),
     pz.col("i").is_in([1, 2]),
     pz.col("i").is_between(0, 2),
     pz.col("i").clip(0, 2),
