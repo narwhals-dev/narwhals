@@ -15,6 +15,8 @@ from narwhals._spark_like.utils import (
     import_native_dtypes,
     import_window,
     native_to_narwhals_dtype,
+    needs_quoting,
+    quote_if_needed,
 )
 from narwhals._sql.dataframe import SQLLazyFrame
 from narwhals._utils import (
@@ -191,7 +193,14 @@ class SparkLikeLazyFrame(
 
     def _iter_columns(self) -> Iterator[Column]:
         for col in self.columns:
-            yield self._F.col(col)
+            yield self._col(col)
+
+    def _col(self, col_name: str, /) -> Column:
+        return self._F.col(quote_if_needed(col_name))
+
+    def _name_or_col(self, name: str, /) -> str | Column:
+        # Keep plain names as strings: PySpark is slower with a `Column` per name.
+        return self._col(name) if needs_quoting(name) else name
 
     @property
     def columns(self) -> list[str]:
@@ -252,7 +261,9 @@ class SparkLikeLazyFrame(
         return self._collect(backend, **kwargs)
 
     def simple_select(self, *column_names: str) -> Self:
-        return self._with_native(self.native.select(*column_names))
+        return self._with_native(
+            self.native.select(*map(self._name_or_col, column_names))
+        )
 
     def aggregate(self, *exprs: SparkLikeExpr) -> Self:
         return self._select(*exprs, aggregate=True)
@@ -274,14 +285,14 @@ class SparkLikeLazyFrame(
         return self._with_native(project(*selection))
 
     def with_columns(self, *exprs: SparkLikeExpr) -> Self:
-        new_columns = evaluate_exprs(self, *exprs)
+        new_columns = dict(evaluate_exprs(self, *exprs))
         if self._implementation.is_pyspark():  # pragma: no cover
             try:
-                return self._with_native(self.native.withColumns(dict(new_columns)))
+                return self._with_native(self.native.withColumns(new_columns))
             except Exception as e:  # noqa: BLE001
                 raise catch_pyspark_sql_exception(e, self) from None
 
-        return self._with_native(self.native.withColumns(dict(new_columns)))
+        return self._with_native(self.native.withColumns(new_columns))
 
     def _filter(self, predicate: SparkLikeExpr) -> Self:
         # `[0]` is safe as the predicate's expression only returns a single column
@@ -297,13 +308,13 @@ class SparkLikeLazyFrame(
     def schema(self) -> dict[str, DType]:
         if self._cached_schema is None:
             self._cached_schema = {
-                field.name: native_to_narwhals_dtype(
+                name: native_to_narwhals_dtype(
                     field.dataType,
                     self._version,
                     self._native_dtypes,
                     self.native.sparkSession,
                 )
-                for field in self.native.schema
+                for name, field in zip(self.columns, self.native.schema, strict=True)
             }
         return self._cached_schema
 
@@ -337,7 +348,10 @@ class SparkLikeLazyFrame(
                 for d in descending
             )
 
-        sort_cols = [sort_f(col) for col, sort_f in zip(by, sort_funcs, strict=True)]
+        sort_cols = [
+            sort_f(self._name_or_col(col))
+            for col, sort_f in zip(by, sort_funcs, strict=True)
+        ]
         return self._with_native(self.native.sort(*sort_cols))
 
     def top_k(self, k: int, *, by: Iterable[str], reverse: bool | Sequence[bool]) -> Self:
@@ -346,13 +360,16 @@ class SparkLikeLazyFrame(
         sort_funcs = (
             self._F.desc_nulls_last if not d else self._F.asc_nulls_last for d in reverse
         )
-        sort_cols = [sort_f(col) for col, sort_f in zip(by, sort_funcs, strict=True)]
+        sort_cols = [
+            sort_f(self._name_or_col(col))
+            for col, sort_f in zip(by, sort_funcs, strict=True)
+        ]
         return self._with_native(self.native.sort(*sort_cols).limit(k))
 
     def drop_nulls(self, subset: Sequence[str] | None) -> Self:
         subset_ = subset if subset is not None else self.columns
         # Not `dropna`, which also drops NaN on PySpark.
-        not_null = [self._F.col(name).isNotNull() for name in subset_]
+        not_null = [self._col(name).isNotNull() for name in subset_]
         return self._with_native(self.native.filter(all_of(self._F.lit(True), *not_null)))
 
     def rename(self, mapping: Mapping[str, str]) -> Self:
@@ -362,7 +379,7 @@ class SparkLikeLazyFrame(
         check_column_names_are_unique(list(rename_mapping.values()))
         return self._with_native(
             self.native.select(
-                [self._F.col(old).alias(new) for old, new in rename_mapping.items()]
+                [self._col(old).alias(new) for old, new in rename_mapping.items()]
             )
         )
 
@@ -377,23 +394,25 @@ class SparkLikeLazyFrame(
         if error := self._check_columns_exist(subset_):
             raise error
         tmp_name = generate_temporary_column_name(8, self.columns, prefix="row_index_")
-        window = self._Window.partitionBy(subset_)
+        window = self._Window.partitionBy(*map(self._name_or_col, subset_))
         if keep == "none":
             expr = self._F.count("*").over(window)
         else:
             if order_by and keep == "last":
-                window = window.orderBy(*[self._F.desc_nulls_last(x) for x in order_by])
+                window = window.orderBy(
+                    *[self._F.desc_nulls_last(self._name_or_col(x)) for x in order_by]
+                )
             elif order_by:
-                window = window.orderBy(*[self._F.asc_nulls_first(x) for x in order_by])
+                window = window.orderBy(
+                    *[self._F.asc_nulls_first(self._name_or_col(x)) for x in order_by]
+                )
             else:
                 window = window.orderBy(self._F.lit(1))
             expr = self._F.row_number().over(window)
-        df = (
-            self.native.withColumn(tmp_name, expr)
-            .filter(self._F.col(tmp_name) == self._F.lit(1))
-            .drop(tmp_name)
+        df = self.native.withColumn(tmp_name, expr).filter(
+            self._col(tmp_name) == self._F.lit(1)
         )
-        return self._with_native(df)
+        return self._with_native(df).drop([tmp_name], strict=False)
 
     def join(
         self,
@@ -404,66 +423,47 @@ class SparkLikeLazyFrame(
         right_on: Sequence[str] | None,
         suffix: str,
     ) -> Self:
-        left_columns = self.columns
-        right_columns = other.columns
-
-        right_on_: list[str] = list(right_on) if right_on is not None else []
-        left_on_: list[str] = list(left_on) if left_on is not None else []
-
-        # create a mapping for columns on other
-        # `right_on` columns will be renamed as `left_on`
-        # the remaining columns will be either added the suffix or left unchanged.
-        right_cols_to_rename = (
-            [c for c in right_columns if c not in right_on_]
-            if how != "full"
-            else right_columns
-        )
-
+        left_on, right_on = left_on or (), right_on or ()
+        if error := (
+            self._check_columns_exist(left_on) or other._check_columns_exist(right_on)
+        ):
+            raise error
+        if how in {"semi", "anti"}:
+            other = other.simple_select(*dict.fromkeys(right_on))
+        left_columns, right_columns = self.columns, other.columns
         rename_mapping = {
-            **dict(zip(right_on_, left_on_, strict=False)),
-            **{
-                colname: f"{colname}{suffix}" if colname in left_columns else colname
-                for colname in right_cols_to_rename
-            },
+            name: f"{name}{suffix}" if name in left_columns else name
+            for name in right_columns
         }
-        other_native = other.native.select(
-            [self._F.col(old).alias(new) for old, new in rename_mapping.items()]
+        if how != "full":
+            # The right keys are not part of the output: give them unique names, so that
+            # the join condition is not ambiguous.
+            reserved = [*left_columns, *rename_mapping.values()]
+            for key in right_on:
+                rename_mapping[key] = generate_temporary_column_name(8, reserved)
+
+        right_output_names = (
+            rename_mapping[name]
+            for name in right_columns
+            if how == "full" or name not in right_on
         )
 
-        # If how in {"semi", "anti"}, then resulting columns are same as left columns
-        # Otherwise, we add the right columns with the new mapping, while keeping the
-        # original order of right_columns.
-        col_order = left_columns.copy()
-
-        if how in {"inner", "left", "cross"}:
-            col_order.extend(
-                rename_mapping[colname]
-                for colname in right_columns
-                if colname not in right_on_
-            )
-        elif how == "full":
-            col_order.extend(rename_mapping[colname] for colname in right_columns)
-
-        right_on_remapped = [rename_mapping[c] for c in right_on_]
-        on_ = (
-            reduce(
+        on = (
+            None
+            if how == "cross"
+            else reduce(
                 and_,
                 (
-                    getattr(self.native, left_key) == getattr(other_native, right_key)
-                    for left_key, right_key in zip(
-                        left_on_, right_on_remapped, strict=True
-                    )
+                    self._col(left) == self._col(rename_mapping[right])
+                    for left, right in zip(left_on, right_on, strict=True)
                 ),
             )
-            if how == "full"
-            else None
-            if how == "cross"
-            else left_on_
         )
         how_native = "full_outer" if how == "full" else how
-        return self._with_native(
-            self.native.join(other_native, on=on_, how=how_native).select(col_order)
+        joined = self.native.join(
+            other.rename(rename_mapping).native, on=on, how=how_native
         )
+        return self._with_native(joined).simple_select(*left_columns, *right_output_names)
 
     def explode(
         self,
@@ -473,6 +473,7 @@ class SparkLikeLazyFrame(
         keep_nulls: bool = True,
     ) -> Self:
         explode_col = self._validate_explode_columns(columns)
+        explode_col_expr = self._col(explode_col)
         column_names = self.columns
 
         # Empty and null lists both explode to a single null row below, so drop the
@@ -480,10 +481,11 @@ class SparkLikeLazyFrame(
         native = self.native
         if not empty_as_null:
             native = native.filter(
-                self._F.isnull(explode_col) | (self._F.array_size(explode_col) > 0)
+                self._F.isnull(explode_col_expr)
+                | (self._F.array_size(explode_col_expr) > 0)
             )
         if not keep_nulls:
-            native = native.filter(~self._F.isnull(explode_col))
+            native = native.filter(~self._F.isnull(explode_col_expr))
 
         # Not every sqlframe dialect supports `explode_outer`
         # (see https://github.com/eakmanrq/sqlframe/blob/3cb899c515b101ff4c197d84b34fae490d0ed257/sqlframe/base/functions.py#L2288-L2289),
@@ -493,18 +495,19 @@ class SparkLikeLazyFrame(
         explode = self._F.explode if is_sqlframe else self._F.explode_outer
         exploded = native.select(
             *[
-                self._F.col(col_name).alias(col_name)
+                self._col(col_name).alias(col_name)
                 if col_name != explode_col
-                else explode(col_name).alias(col_name)
+                else explode(explode_col_expr).alias(col_name)
                 for col_name in column_names
             ]
         )
         if is_sqlframe and (empty_as_null or keep_nulls):
             null_rows = native.filter(
-                self._F.isnull(explode_col) | (self._F.array_size(explode_col) == 0)
+                self._F.isnull(explode_col_expr)
+                | (self._F.array_size(explode_col_expr) == 0)
             ).select(
                 *[
-                    self._F.col(col_name).alias(col_name)
+                    self._col(col_name).alias(col_name)
                     if col_name != explode_col
                     else self._F.lit(None).alias(col_name)
                     for col_name in column_names
@@ -535,15 +538,13 @@ class SparkLikeLazyFrame(
         values = (
             tuple(set(self.columns).difference(set(ids))) if on is None else tuple(on)
         )
-        unpivoted_native_frame = self.native.unpivot(
-            ids=ids,
-            values=values,
+        unpivoted = self.native.unpivot(
+            ids=[self._name_or_col(name) for name in ids],
+            values=[self._name_or_col(name) for name in values],
             variableColumnName=variable_name,
             valueColumnName=value_name,
         )
-        if index is None:
-            unpivoted_native_frame = unpivoted_native_frame.drop(*ids)
-        return self._with_native(unpivoted_native_frame)
+        return self._with_native(unpivoted)
 
     def with_row_index(self, name: str, order_by: Sequence[str]) -> Self:
         if not order_by:
@@ -553,12 +554,14 @@ class SparkLikeLazyFrame(
         row_index_expr = (
             self._F.row_number().over(
                 self._Window.partitionBy(self._F.lit(1)).orderBy(
-                    *[self._F.asc_nulls_first(x) for x in order_by]
+                    *[self._F.asc_nulls_first(self._name_or_col(x)) for x in order_by]
                 )
             )
             - 1
         ).alias(name)
-        return self._with_native(self.native.select(row_index_expr, *self.columns))
+        return self._with_native(
+            self.native.select(row_index_expr, *map(self._name_or_col, self.columns))
+        )
 
     def sink_parquet(self, file: str | Path | BytesIO) -> None:
         self.native.write.parquet(file)

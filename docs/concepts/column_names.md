@@ -22,3 +22,7 @@ What does Narwhals do about this?
   failing for non-string column names, please report it to [https://github.com/narwhals-dev/narwhals/issues](https://github.com/narwhals-dev/narwhals/issues)
   and we'll see if we can support it.
 - Duplicate column names are 🚫 banned 🚫.
+- Dots have no special meaning: `nw.col("a.b")` is the column named `a.b`, also for PySpark
+  and SQLFrame, whose own `col("a.b")` reads field `b` of the struct column `a`.
+  To access that field, use `nw.col("a").struct.field("b")`.
+  The exception is DuckDB before 2.0, which reads `a.b` as column `b` of table `a`.

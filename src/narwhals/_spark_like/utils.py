@@ -352,3 +352,17 @@ def all_of(*columns: Column) -> Column:
         return columns[0]
     mid = len(columns) // 2
     return all_of(*columns[:mid]) & all_of(*columns[mid:])
+
+
+def needs_quoting(name: str, /) -> bool:
+    """Whether Spark would parse `name`, e.g. `a.b` as field `b` of `a`."""
+    return not set(".`'\"").isdisjoint(name)
+
+
+def quote_column_name(name: str, /) -> str:
+    """Wrap `name` in backticks, so that it is read as a literal column name."""
+    return f"`{name.replace('`', '``')}`"
+
+
+def quote_if_needed(name: str, /) -> str:
+    return quote_column_name(name) if needs_quoting(name) else name
