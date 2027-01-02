@@ -788,14 +788,17 @@ def list_sort(
     )
     not_sorted_part = indexed.filter(is_not_sorted)
     pass_through = indexed.filter(pc.fill_null(pc.invert(is_not_sorted), lit(True)))  # pyright: ignore[reportArgumentType]
+    # list_parent_indices includes children of null lists, but list_flatten skips them.
+    lists_to_sort = not_sorted_part.column(v)
     exploded = pa.Table.from_arrays(
-        [pc.list_flatten(array), pc.list_parent_indices(array)], names=[v, idx]
+        [pc.list_flatten(lists_to_sort), pc.list_parent_indices(lists_to_sort)],
+        names=[v, idx],
     )
     sorted_indices = sort_indices(
         exploded, [(idx, "ascending"), (v, sort_direction)], nulls_position
     )
 
-    offsets = not_sorted_part.column(v).combine_chunks().offsets  # type: ignore[attr-defined]
+    offsets = lists_to_sort.combine_chunks().offsets  # type: ignore[attr-defined]
     list_array_cls: Incomplete = (
         pa.LargeListArray if is_large_list(array.type) else pa.ListArray
     )
