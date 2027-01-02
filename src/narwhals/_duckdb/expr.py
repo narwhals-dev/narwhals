@@ -316,7 +316,7 @@ class DuckDBExpr(SQLExpr["DuckDBLazyFrame", "Expression"]):
 
     def replace_strict(
         self,
-        default: DuckDBExpr | NoDefault,
+        default: Self | NoDefault,
         old: Sequence[Any],
         new: Sequence[Any],
         *,
@@ -329,31 +329,13 @@ class DuckDBExpr(SQLExpr["DuckDBLazyFrame", "Expression"]):
         old_, new_ = lit(list(old)), lit(list(new))
         mapping_expr = F("map", old_, new_)
 
-        def func(df: DuckDBLazyFrame) -> list[Expression]:
-            default_col = df._evaluate_single_output_expr(default)
-
-            results = [
-                when(
-                    F("contains", old_, expr),
-                    # From [map_extract docs](https://duckdb.org/docs/stable/sql/functions/map#map_extractmap-key)
-                    #   "Return the value for a given key as a list, or NULL if the key is not contained in the map."
-                    F("list_extract", F("map_extract", mapping_expr, expr), lit(1)),
-                ).otherwise(default_col)
-                for expr in self(df)
-            ]
-
-            if return_dtype:
-                tz = DeferredTimeZone(df.native)
-                native_dtype = narwhals_to_native_dtype(return_dtype, self._version, tz)
-                return [res.cast(native_dtype) for res in results]
-            return results
-
-        return self.__class__(
-            func,
-            None,
-            evaluate_output_names=self._evaluate_output_names,
-            alias_output_names=self._alias_output_names,
-            version=self._version,
+        return self._replace_strict(
+            lambda expr: F("contains", old_, expr),
+            # From [map_extract docs](https://duckdb.org/docs/stable/sql/functions/map#map_extractmap-key)
+            #   "Return the value for a given key as a list, or NULL if the key is not contained in the map."
+            lambda expr: F("list_extract", F("map_extract", mapping_expr, expr), lit(1)),
+            default,
+            return_dtype,
         )
 
     @property

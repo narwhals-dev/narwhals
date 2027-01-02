@@ -5,6 +5,7 @@ from itertools import islice
 from typing import TYPE_CHECKING, Any, cast
 
 import pandas as pd
+from pandas.api.types import pandas_dtype
 
 from narwhals import Expr, Implementation, generate_temporary_column_name
 from narwhals.compliant import CompliantExpr, CompliantExprNameNamespace
@@ -35,6 +36,7 @@ if TYPE_CHECKING:
     from typing import Self
 
     import dask.dataframe.dask_expr as dx
+    from pandas.api.extensions import ExtensionDtype
 
     from narwhals.typing import (
         FillNullStrategy,
@@ -77,6 +79,35 @@ def simple_binary(attr: str) -> Any:
 def trivial_binary_right(op: Callable[..., dx.Series]) -> Any:
     # Translate a (right) binary method which differs from Dask in name only.
     return lambda self, other: self._reverse_binary_op(op, other)
+
+
+def _has_strings(series: pd.Series) -> bool:
+    try:
+        # `str.len` is only non-null for strings.
+        return bool(series.str.len().notna().any())
+    except AttributeError:  # `.str` refuses values without any string
+        return False
+
+
+def _cast_int_strict(series: pd.Series, dtype: ExtensionDtype) -> pd.Series:
+    msg = f"`replace_strict` has values in use that don't fit {dtype}."
+    try:
+        result = series.astype(dtype)
+    except (OverflowError, TypeError, ValueError) as exc:
+        # The error `astype` raises depends on the dtype of `series`.
+        raise InvalidOperationError(msg) from exc
+    # Casts between nullable ints wrap values that don't fit (1000 -> -24 for Int8).
+    if series.dtype.kind in "iu" and (result != series).any():
+        raise InvalidOperationError(msg)
+    return result
+
+
+def _cast_bool_strict(series: pd.Series, dtype: ExtensionDtype) -> pd.Series:
+    # `astype` turns "False" and dates into `True`, and nullable bools reject 2.
+    if series.dtype.kind in "mM" or _has_strings(series):
+        msg = "`replace_strict` can't cast the strings or dates in use to Boolean."
+        raise InvalidOperationError(msg)
+    return (pd.to_numeric(series) != 0).astype(dtype).mask(series.isna())
 
 
 class DaskExpr(CompliantExpr["DaskLazyFrame", "dx.Series"]):  # pyright: ignore[reportInvalidTypeArguments]
@@ -717,11 +748,23 @@ class DaskExpr(CompliantExpr["DaskLazyFrame", "dx.Series"]):  # pyright: ignore[
                 for series in self(df)
             ]
 
-            if return_dtype:
+            if return_dtype is None:
+                return results
+            # NumPy ints and bools can't hold the nulls `default` may bring in.
+            if return_dtype.is_integer():
+                cast_strict = _cast_int_strict
+                nullable_dtype = pandas_dtype(return_dtype.base_type().__name__)
+            elif return_dtype.is_boolean():
+                cast_strict, nullable_dtype = _cast_bool_strict, pandas_dtype("boolean")
+            else:
                 native_dtype = narwhals_to_native_dtype(return_dtype, self._version)
                 return [res.astype(native_dtype) for res in results]
-
-            return results
+            return [
+                res.map_partitions(
+                    cast_strict, nullable_dtype, meta=(res.name, nullable_dtype)
+                )
+                for res in results
+            ]
 
         return self.__class__(
             func,

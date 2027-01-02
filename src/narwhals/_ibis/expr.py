@@ -385,7 +385,7 @@ class IbisExpr(SQLExpr["IbisLazyFrame", "ir.Value"]):
 
     def replace_strict(
         self,
-        default: IbisExpr | NoDefault,
+        default: Self | NoDefault,
         old: Sequence[Any],
         new: Sequence[Any],
         *,
@@ -394,31 +394,14 @@ class IbisExpr(SQLExpr["IbisLazyFrame", "ir.Value"]):
         if default is NO_DEFAULT:
             msg = "`replace_strict` requires an explicit value for `default` for ibis backend."
             raise ValueError(msg)
-        ns = self.__narwhals_namespace__()
 
         keys = list(old)
-        values = list(new)
-        mapping_expr = ibis.map(keys, values)
-
-        def func(df: IbisLazyFrame) -> list[ir.Value]:
-            default_col = df._evaluate_single_output_expr(default)
-
-            results = [
-                ns._when(expr.isin(keys), mapping_expr[expr], default_col)
-                for expr in self(df)
-            ]
-
-            if return_dtype:
-                native_dtype = narwhals_to_native_dtype(return_dtype, self._version)
-                return [res.cast(native_dtype) for res in results]  # pyright: ignore[reportArgumentType, reportCallIssue]
-            return results
-
-        return self.__class__(
-            func,
-            None,
-            evaluate_output_names=self._evaluate_output_names,
-            alias_output_names=self._alias_output_names,
-            version=self._version,
+        mapping_expr = ibis.map(keys, list(new))
+        return self._replace_strict(
+            lambda expr: expr.isin(keys),
+            lambda expr: mapping_expr[expr],
+            default,
+            return_dtype,
         )
 
     @property

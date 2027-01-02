@@ -892,9 +892,12 @@ class Expr:
             default: Set values that were not replaced to this value. If no default is
                 specified, (default), an error is raised if any values were not replaced.
                 Accepts expression input. Non-expression inputs are parsed as literals.
-            return_dtype: The data type of the resulting expression. If set to `None`
-                (default), the data type is determined automatically based on the other
-                inputs.
+            return_dtype: The data type of the resulting expression. The replacements
+                and `default` are each cast to it, so they can have different types.
+                Out-of-range integers raise an error if they end up in the result,
+                except on Polars (null if `default` is set) and on PySpark<4 with
+                ANSI mode off (they wrap around). If set to `None` (default), the data
+                type is determined automatically based on the other inputs.
 
         Raises:
             InvalidOperationError: If any non-null values in the original column were not

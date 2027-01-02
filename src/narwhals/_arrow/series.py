@@ -873,10 +873,18 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
                 )
                 raise InvalidOperationError(msg)
         else:
-            result_native, default = extract_native(result, default)
+            result_native, default_native = extract_native(result, default)
+            if return_dtype is not None:
+                if pc.all(was_matched, min_count=0).as_py():
+                    return result
+                # Only the defaults in use must fit `return_dtype`.
+                if not isinstance(default_native, pa.Scalar):
+                    default_native = pc.if_else(was_matched, None, default_native)
+                default_native = default_native.cast(result_native.type)
             # Only fill with default where the value wasn't matched (not where result is null due to mapping)
-            # If was_matched, keep result.native; otherwise use default
-            result = self._with_native(pc.if_else(was_matched, result.native, default))
+            result = self._with_native(
+                pc.if_else(was_matched, result_native, default_native)
+            )
         return result
 
     def sort(self, *, descending: bool, nulls_last: bool) -> Self:
