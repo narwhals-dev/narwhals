@@ -73,7 +73,12 @@ class DuckDBExprDateTimeNamespace(SQLExprDateTimeNamesSpace["DuckDBExpr"]):
         format = lit(UNITS_DICT[unit])
 
         def _truncate(expr: Expression) -> Expression:
-            return F("date_trunc", format, expr)
+            result = F("date_trunc", format, expr)
+            if self.compliant._backend_version < (1, 3):  # pragma: no cover
+                # No `cast_to_type`, but `date_trunc` returns a date for a date here
+                return result
+            # `date_trunc` may return a timestamp for a date, so restore the input type
+            return F("cast_to_type", result, expr)
 
         return self.compliant._with_elementwise(_truncate)
 
@@ -83,7 +88,8 @@ class DuckDBExprDateTimeNamespace(SQLExprDateTimeNamesSpace["DuckDBExpr"]):
         format = lit(f"{interval.multiple!s} {UNITS_DICT[interval.unit]}")
 
         def _offset_by(expr: Expression) -> Expression:
-            return expr + sql_expression(f"interval {format}")
+            # `date + interval` is a timestamp, so restore the input type
+            return F("cast_to_type", expr + sql_expression(f"interval {format}"), expr)
 
         return self.compliant._with_elementwise(_offset_by)
 
