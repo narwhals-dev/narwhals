@@ -198,6 +198,7 @@ for an up-to-date plan of future work.
 Join the party!
 
 - [altair](https://github.com/vega/altair/)
+- [BayBE](https://github.com/emdgroup/baybe)
 - [bokeh](https://github.com/bokeh/bokeh)
 - [darts](https://github.com/unit8co/darts)
 - [fairlearn](https://github.com/fairlearn/fairlearn)
