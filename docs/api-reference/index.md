@@ -2,6 +2,7 @@
 
 - [Top-level functions](narwhals.md)
 - [narwhals.DataFrame](dataframe.md)
+- [narwhals.Encoded](encoded.md)
 - [narwhals.Expr](expr.md)
 - [narwhals.Expr.cat](expr_cat.md)
 - [narwhals.Expr.dt](expr_dt.md)
