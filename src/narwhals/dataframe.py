@@ -35,6 +35,7 @@ from narwhals._utils import (
     eager_namespace,
     flatten,
     generate_repr,
+    generate_temporary_column_name,
     is_compliant_dataframe,
     is_compliant_lazyframe,
     is_index_selector,
@@ -292,14 +293,50 @@ class BaseFrame(Generic[_FrameT]):
     def filter(
         self, *predicates: IntoExpr | Iterable[IntoExpr], **constraints: Any
     ) -> Self:
-        from narwhals.functions import all_horizontal, col
+        from narwhals.expr import Expr
+        from narwhals.functions import all_horizontal, col, lit
 
-        flat_predicates = flatten(predicates)
+        def is_untyped_null_literal(obj: Any) -> bool:
+            if not isinstance(obj, Expr) or len(obj._nodes) != 1:
+                return False
+            node = obj._nodes[0]
+            return (
+                node.name == "lit"
+                and node.kwargs["value"] is None
+                and node.kwargs["dtype"] is None
+            )
+
+        # An untyped `nw.lit(None)` has no Boolean dtype, so backends disagree on how
+        # to filter by it. Treat it as a Boolean null, which keeps no rows.
+        flat_predicates = [
+            lit(None, self._compliant_frame._version.dtypes.Boolean())
+            if is_untyped_null_literal(p)
+            else p
+            for p in flatten(predicates)
+        ]
         predicate = all_horizontal(
             *chain(flat_predicates, (col(name) == v for name, v in constraints.items())),
             ignore_nulls=False,
         )
         (compliant_predicate,) = self._flatten_and_extract(predicate)
+        if compliant_predicate._metadata.is_literal:
+            # Like Polars, broadcast literal predicates (e.g. `nw.lit(True)`) to every
+            # row by filtering on temporary columns. Check each predicate's dtype on
+            # its own, as some backends cast to Boolean in `all_horizontal`.
+            names: list[str] = []
+            for _ in flat_predicates:
+                taken = [*self.columns, *names]
+                names.append(generate_temporary_column_name(8, taken, prefix="filter"))
+            with_masks = self.with_columns(
+                _parse_into_expr(p).alias(name)
+                for p, name in zip(flat_predicates, names, strict=True)
+            )
+            schema = with_masks.collect_schema()
+            for name in names:
+                if not (dtype := schema[name]).is_boolean():
+                    msg = f"Literal predicates passed to 'filter' must be Boolean, got: {dtype}."
+                    raise InvalidOperationError(msg)
+            return with_masks.filter(*map(col, names)).drop(names, strict=False)
         check_expressions_preserve_length(compliant_predicate, function_name="filter")
         return self._with_compliant(self._compliant_frame.filter(compliant_predicate))
 
