@@ -60,6 +60,9 @@ PYARROW_VERSION = get_module_version("pyarrow")
 PYSPARK_VERSION = get_module_version("pyspark")
 CUDF_VERSION = get_module_version("cudf")
 
+# e.g. Pyodide (wasm32), where NumPy's default integer, `np.intp`, is 32-bit.
+IS_32_BIT = sys.maxsize < 2**32
+
 Constructor: TypeAlias = Callable[[Any], "NativeLazyFrame | IntoDataFrame"]
 ConstructorEager: TypeAlias = Callable[[Any], "IntoDataFrame"]
 ConstructorLazy: TypeAlias = Callable[[Any], "NativeLazyFrame"]

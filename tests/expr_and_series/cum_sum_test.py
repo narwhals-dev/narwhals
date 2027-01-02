@@ -6,6 +6,7 @@ from packaging.version import Version as PkgVersion
 import narwhals as nw
 from tests.utils import (
     DUCKDB_VERSION,
+    IS_32_BIT,
     POLARS_VERSION,
     PYARROW_VERSION,
     Constructor,
@@ -234,6 +235,14 @@ def test_cum_sum_does_not_overflow(
             "Polars keeps 32-bit integers as they are and wraps on overflow: "
             "https://github.com/pola-rs/polars/issues/17340"
         )
+        request.applymarker(pytest.mark.xfail(reason=reason))
+    if (  # pragma: no cover (32-bit only)
+        "pandas" in str(constructor)
+        and "pyarrow" not in str(constructor)
+        and IS_32_BIT
+        and dtype in {nw.Int32, nw.UInt32}
+    ):
+        reason = "NumPy's `cumsum` only widens up to `np.intp`, which is 32-bit here"
         request.applymarker(pytest.mark.xfail(reason=reason))
 
     df = nw.from_native(constructor({"a": [value] * 3, "i": [0, 1, 2]}))

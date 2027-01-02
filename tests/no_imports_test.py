@@ -106,6 +106,7 @@ def test_pyarrow(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "duckdb" not in sys.modules
 
 
+@pytest.mark.skipif(sys.platform == "emscripten", reason="no subprocess in WASM")
 def test_no_heavy_imports() -> None:
     # None of these are needed by `import narwhals` itself, and they noticeably slow it down.
     code = (
