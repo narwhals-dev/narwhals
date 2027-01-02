@@ -79,6 +79,29 @@ df = df.with_columns(a_sorted=s.sort())
 print(nw.to_native(df))
 ```
 
-If you keep these two rules in mind, then Narwhals will both help you avoid
+## 3. `DataFrame.to_arrow` only exports the columns
+
+PyArrow tables have no index, so `DataFrame.to_arrow` leaves it out:
+
+```python exec="yes" source="material-block" session="ex3" result="python"
+import narwhals as nw
+import pandas as pd
+
+df_pd = pd.DataFrame({"a": [2, 1, 3]}, index=pd.Index([7, 8, 9], name="idx"))
+print(nw.from_native(df_pd).to_arrow().column_names)
+```
+
+To keep the index as a column, add it with `nw.maybe_get_index` first. It returns `None` for
+dataframes without an index, so this works for any eager backend:
+
+```python exec="yes" source="material-block" session="ex3" result="python"
+df = nw.from_native(df_pd)
+index = nw.maybe_get_index(df)
+if index is not None:
+    df = df.with_columns(nw.new_series("idx", index, backend=df.implementation))
+print(df.to_arrow().column_names)
+```
+
+If you keep these three rules in mind, then Narwhals will both help you avoid
 Index-related surprises whilst letting you preserve the Index for the subset
 of your users who consciously make great use of it.

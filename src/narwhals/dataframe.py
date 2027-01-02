@@ -2310,6 +2310,9 @@ class DataFrame(BaseFrame[IntoDataFrameT]):
     def to_arrow(self) -> pa.Table:
         r"""Convert to arrow table.
 
+        Notes:
+            For pandas-like dataframes, the index is not exported.
+
         Examples:
             >>> import pandas as pd
             >>> import narwhals as nw
