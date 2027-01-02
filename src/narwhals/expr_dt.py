@@ -505,6 +505,8 @@ class ExprDateTimeNamespace(Generic[ExprT]):
               `"%S.%f"` and `"%S%.f"` print fractional seconds.
             - for PyArrow-backed data, we compute `"%s"` (seconds since the epoch)
               ourselves, as PyArrow prints it as literal text.
+            - for PySpark and SQLFrame, we compute `"%G"`, `"%V"` and `"%u"` (ISO year,
+              week and weekday) ourselves, as Spark has no pattern letters for them.
             ---
             Workarounds like these don't make us happy, and we try to avoid them as
             much as possible, but here we feel like it's the best compromise.

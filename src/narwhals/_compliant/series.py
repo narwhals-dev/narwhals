@@ -360,19 +360,18 @@ class EagerSeriesStructNamespace(
 
 
 # mypy says: `Covariant type variable "_CountsT_co" used in protocol where invariant one is expected`
-class EagerSeriesHist(Protocol[NativeSeriesT, _CountsT_co]):  # type: ignore[misc]
-    _series: EagerSeries[NativeSeriesT]
+class EagerSeriesHist(Protocol[EagerSeriesT, NativeSeriesT, _CountsT_co]):  # type: ignore[misc]
+    _series: EagerSeriesT
     _breakpoint: bool
     _data: HistData[NativeSeriesT, _CountsT_co]
 
     @property
     def native(self) -> NativeSeriesT:
-        return self._series.native
+        native: NativeSeriesT = self._series.native
+        return native
 
     @classmethod
-    def from_series(
-        cls, series: EagerSeries[NativeSeriesT], *, include_breakpoint: bool
-    ) -> Self:
+    def from_series(cls, series: EagerSeriesT, *, include_breakpoint: bool) -> Self:
         obj = cls.__new__(cls)
         obj._series = series
         obj._breakpoint = include_breakpoint

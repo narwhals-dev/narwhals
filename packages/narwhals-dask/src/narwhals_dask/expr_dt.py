@@ -65,7 +65,7 @@ class DaskExprDateTimeNamespace(ExprNamespace["DaskExpr"], DateTimeNamespace["Da
 
     def to_string(self, format: str) -> DaskExpr:
         return self.compliant._with_callable(
-            lambda expr: expr.dt.strftime(format.replace("%.f", ".%f"))
+            lambda expr: expr.dt.strftime(format.replace("%S%.f", "%S.%f"))
         )
 
     def replace_time_zone(self, time_zone: str | None) -> DaskExpr:

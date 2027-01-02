@@ -798,7 +798,7 @@ class ArrowDataFrame(
                 # A keyless `group_by` (zero-column frame) over zero rows yields one null.
                 mask[keep_idx_native.drop_null().to_numpy()] = True
                 return self._with_native(
-                    native.filter(pa.array(mask)),  # pyright: ignore[reportArgumentType]
+                    native.filter(pa.array(mask, type=pa.bool_())),
                     validate_column_names=False,
                 )
             return self._with_native(

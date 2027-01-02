@@ -1408,9 +1408,7 @@ class PandasLikeSeries(EagerSeries[Any]):
         return PandasLikeSeriesStructNamespace(self)
 
 
-class _PandasHist(EagerSeriesHist["pd.Series[Any]", "list[float]"]):
-    _series: PandasLikeSeries
-
+class _PandasHist(EagerSeriesHist[PandasLikeSeries, "pd.Series[Any]", "list[float]"]):
     def to_frame(self) -> PandasLikeDataFrame:
         from_native = self._series.__narwhals_namespace__()._dataframe.from_native
         DataFrame = self._series.__native_namespace__().DataFrame
