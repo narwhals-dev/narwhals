@@ -252,3 +252,65 @@ def test_struct_named_with_series(constructor_eager: ConstructorEager) -> None:
     }
 
     assert_equal_data(result, expected)
+
+
+@pytest.mark.parametrize(
+    ("rows", "expected"),
+    [
+        ([], {"packed": []}),
+        ([1], {"packed": [{"value": 1, "flag": False}]}),
+        ([1, 2], {"packed": [{"value": 1, "flag": False}, {"value": 2, "flag": False}]}),
+    ],
+)
+def test_struct_empty_and_single_row_with_literal(
+    request: pytest.FixtureRequest,
+    constructor: Constructor,
+    rows: list[int],
+    expected: dict[str, list[dict[str, object]]],
+) -> None:
+    if any(x in str(constructor) for x in UNSUPPORTED_BACKENDS):
+        request.applymarker(pytest.mark.xfail)
+
+    maybe_skip(constructor=constructor)
+
+    base = nw.from_native(constructor({"value": [1]}))
+    schema = base.collect_schema()
+    df = base.head(0) if not rows else nw.from_native(constructor({"value": rows}))
+    df = df.cast({"value": schema["value"]})
+
+    selected = df.select(nw.struct("value", flag=nw.lit(False)).alias("packed"))
+    assert selected.collect_schema()["packed"] == nw.Struct(
+        {"value": schema["value"], "flag": nw.Boolean()}
+    )
+    assert_equal_data(selected, expected)
+
+    single_col = df.select(nw.struct("value").alias("packed"))
+    assert single_col.collect_schema()["packed"] == nw.Struct({"value": schema["value"]})
+    assert_equal_data(single_col, {"packed": [{"value": r} for r in rows]})
+
+    with_col = df.with_columns(
+        nw.struct("value", flag=nw.lit(False)).alias("packed")
+    ).select("packed")
+    assert_equal_data(with_col, expected)
+
+
+def test_struct_all_literals_and_nested_single_row(
+    request: pytest.FixtureRequest, constructor: Constructor
+) -> None:
+    if any(x in str(constructor) for x in UNSUPPORTED_BACKENDS):
+        request.applymarker(pytest.mark.xfail)
+
+    maybe_skip(constructor=constructor)
+
+    df = nw.from_native(constructor({"value": [1]}))
+    lit_only = df.select(nw.struct(a=nw.lit(1), b=nw.lit(False)).alias("packed"))
+    assert_equal_data(lit_only, {"packed": [{"a": 1, "b": False}]})
+
+    nested = df.select(
+        nw.struct(
+            nw.struct("value", flag=nw.lit(False)).alias("inner"), nw.lit("ok").alias("k")
+        ).alias("packed")
+    )
+    assert_equal_data(
+        nested, {"packed": [{"inner": {"value": 1, "flag": False}, "k": "ok"}]}
+    )
