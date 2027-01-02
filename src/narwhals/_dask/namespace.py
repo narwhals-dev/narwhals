@@ -204,10 +204,21 @@ class DaskNamespace(
         raise NotImplementedError
 
     def mean_horizontal(self, *exprs: DaskExpr) -> DaskExpr:
+        float_64 = narwhals_to_native_dtype(self._version.dtypes.Float64(), self._version)
+
         def func(df: DaskLazyFrame) -> list[dx.Series]:
             expr_results = [s for _expr in exprs for s in _expr(df)]
             aligned = align_series_full_broadcast(df, *expr_results)
-            series = (s.fillna(0) for s in aligned)
+            series = (
+                (
+                    s.astype(float_64)
+                    if native_to_narwhals_dtype(
+                        s.dtype, self._version, self._implementation
+                    ).is_integer()
+                    else s
+                ).fillna(0)
+                for s in aligned
+            )
             non_na = (1 - s.isna() for s in aligned)
             num = reduce(lambda x, y: x + y, series)
             den = reduce(lambda x, y: x + y, non_na)

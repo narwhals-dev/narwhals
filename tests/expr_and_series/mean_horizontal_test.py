@@ -34,3 +34,11 @@ def test_meanh_all(constructor: Constructor) -> None:
     result = df.select(c=nw.mean_horizontal(nw.all()))
     expected = {"c": [6, 12, 18]}
     assert_equal_data(result, expected)
+
+
+def test_meanh_small_integers_do_not_overflow(constructor: Constructor) -> None:
+    data = {"a": [100, 120], "b": [100, 100]}
+    df = nw.from_native(constructor(data)).with_columns(nw.col("a", "b").cast(nw.Int8))
+    result = df.select(c=nw.mean_horizontal("a", "b"))
+    expected = {"c": [100.0, 110.0]}
+    assert_equal_data(result, expected)

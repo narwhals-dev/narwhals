@@ -207,14 +207,14 @@ class SparkLikeNamespace(
         def func(cols: Iterable[Column]) -> Column:
             cols = tuple(cols)
             F = exprs[0]._F
-            numerator = reduce(
-                operator.add, (self._F.coalesce(col, self._F.lit(0)) for col in cols)
-            )
-            denominator = reduce(
+            count = reduce(
                 operator.add,
                 (col.isNotNull().cast(self._native_dtypes.IntegerType()) for col in cols),
             )
-            return F.when(denominator > F.lit(0), numerator / denominator)
+            denominator = F.when(count > F.lit(0), count)
+            return reduce(
+                operator.add, (F.coalesce(col, F.lit(0)) / denominator for col in cols)
+            )
 
         return self._expr._from_elementwise_horizontal_op(func, *exprs)
 
