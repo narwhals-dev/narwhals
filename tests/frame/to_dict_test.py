@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+
 import pytest
 
 import narwhals as nw
@@ -24,3 +26,18 @@ def test_to_dict_as_series(constructor_eager: ConstructorEager) -> None:
     assert isinstance(result["b"], nw.Series)
     assert isinstance(result["c"], nw.Series)
     assert_equal_data(result, data)
+
+
+def test_to_dict_pyarrow_backed_pandas_nulls() -> None:
+    # https://github.com/narwhals-dev/narwhals/issues/4165
+    pd = pytest.importorskip("pandas", minversion="1.5.0")
+    pa = pytest.importorskip("pyarrow")
+    data = {"i": [1, None, 3], "f": [1.5, float("nan"), None], "l": [[1, 2], None, [3]]}
+    native = pa.table(data).to_pandas(types_mapper=pd.ArrowDtype)
+    result = nw.from_native(native, eager_only=True).to_dict(as_series=False)
+    assert result["i"] == [1, None, 3]
+    assert isinstance(result["i"][0], int)
+    assert result["l"] == [[1, 2], None, [3]]
+    assert result["f"][0] == 1.5
+    assert math.isnan(result["f"][1])
+    assert result["f"][2] is None
