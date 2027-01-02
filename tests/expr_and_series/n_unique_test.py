@@ -18,6 +18,14 @@ def test_n_unique(constructor: Constructor) -> None:
     assert_equal_data(result, expected)
 
 
+def test_n_unique_empty(constructor: Constructor) -> None:
+    if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
+        pytest.skip(reason="`n_unique` requires DuckDB 1.3.0")
+    df = nw.from_native(constructor(data)).lazy().filter(nw.col("b") > 100)
+    result = df.select(nw.all().n_unique())
+    assert_equal_data(result, {"a": [0], "b": [0]})
+
+
 def test_n_unique_over(constructor: Constructor, request: pytest.FixtureRequest) -> None:
     if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
         pytest.skip()
@@ -39,6 +47,26 @@ def test_n_unique_over(constructor: Constructor, request: pytest.FixtureRequest)
     ).sort("a_over_b")
     expected = {"a": [4] * 9, "b": [2] * 9, "a_over_b": [2, 2, 3, 3, 3, 3, 3, 3, 3]}
     assert_equal_data(result, expected)
+
+
+def test_n_unique_over_empty(
+    constructor: Constructor, request: pytest.FixtureRequest
+) -> None:
+    if "duckdb" in str(constructor) and DUCKDB_VERSION < PkgVersion("1.3"):
+        pytest.skip(reason="`over` requires DuckDB 1.3.0")
+    if "dask" in str(constructor):
+        # https://github.com/dask/dask/issues/10550
+        request.applymarker(pytest.mark.xfail)
+    if "pyspark" in str(constructor) and "sqlframe" not in str(constructor):
+        # "Distinct window functions are not supported"
+        request.applymarker(pytest.mark.xfail)
+    if "cudf" in str(constructor):
+        reason = "NotImplementedError: Passing kwargs to func is currently not supported."
+        request.applymarker(pytest.mark.xfail(reason=reason))
+
+    df = nw.from_native(constructor(data)).lazy().filter(nw.col("b") > 100)
+    result = df.with_columns(a_over_b=nw.col("a").n_unique().over("b"))
+    assert_equal_data(result, {"a": [], "b": [], "a_over_b": []})
 
 
 def test_n_unique_series(constructor_eager: ConstructorEager) -> None:
