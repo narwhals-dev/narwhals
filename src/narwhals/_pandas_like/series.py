@@ -957,6 +957,8 @@ class PandasLikeSeries(EagerSeries[Any]):
 
     def floor(self) -> Self:
         native = self.native
+        if self.dtype.is_integer():
+            return self
         if self.is_native_dtype_pyarrow(native.dtype):
             import pyarrow.compute as pc
 
@@ -968,6 +970,8 @@ class PandasLikeSeries(EagerSeries[Any]):
 
     def ceil(self) -> Self:
         native = self.native
+        if self.dtype.is_integer():
+            return self
         if self.is_native_dtype_pyarrow(native.dtype):
             import pyarrow.compute as pc
 
