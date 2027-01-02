@@ -898,12 +898,10 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
 
         columns: _2DArray = np.zeros((len(da.dictionary), len(da)), np.int8)
         columns[da.indices, np.arange(len(da))] = 1
-        null_col_pa, null_col_pl = f"{name}{separator}None", f"{name}{separator}null"
+        has_null = da.dictionary.null_count > 0
+        null_col_pl = f"{name}{separator}null"
         cols = [
-            {null_col_pa: null_col_pl}.get(
-                f"{name}{separator}{v}", f"{name}{separator}{v}"
-            )
-            for v in da.dictionary
+            f"{name}{separator}{v}" if v.is_valid else null_col_pl for v in da.dictionary
         ]
 
         output_order = (
@@ -911,7 +909,7 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
                 null_col_pl,
                 *sorted([c for c in cols if c != null_col_pl])[int(drop_first) :],
             ]
-            if null_col_pl in cols
+            if has_null
             else sorted(cols)[int(drop_first) :]
         )
         return ArrowDataFrame(
