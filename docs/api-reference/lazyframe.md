@@ -6,6 +6,7 @@
       members:
         - cast
         - collect
+        - collect_batches
         - collect_schema
         - columns
         - drop

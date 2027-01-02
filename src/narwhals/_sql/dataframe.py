@@ -13,15 +13,20 @@ from narwhals._utils import (
     Implementation,
     check_columns_exist,
     generate_temporary_column_name,
+    iter_slices,
 )
 from narwhals.exceptions import InvalidOperationError, MultiOutputExpressionError
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterator, Sequence
     from typing import Self, TypeAlias
 
+    import pyarrow as pa
+
+    from narwhals._compliant.typing import CompliantDataFrameAny
     from narwhals._compliant.window import WindowInputs
     from narwhals._sql.expr import SQLExpr
+    from narwhals._typing import _EagerAllowedImpl
     from narwhals.exceptions import ColumnNotFoundError
 
     Incomplete: TypeAlias = Any
@@ -51,6 +56,32 @@ class SQLLazyFrame(
             msg = "multi-output expressions not allowed in this context"
             raise MultiOutputExpressionError(msg)
         return result[0]
+
+    def _to_arrow_reader(self, chunk_size: int | None) -> pa.RecordBatchReader:
+        """Start the query and stream its result, without collecting it first."""
+        ...
+
+    def collect_batches(
+        self, backend: _EagerAllowedImpl | None, chunk_size: int | None
+    ) -> Iterator[CompliantDataFrameAny]:
+        import pyarrow as pa  # ignore-banned-import
+
+        from narwhals._arrow.dataframe import ArrowDataFrame
+
+        with self._to_arrow_reader(chunk_size) as reader:
+            for batch in reader:
+                df = ArrowDataFrame(
+                    pa.Table.from_batches([batch]),
+                    version=self._version,
+                    validate_column_names=False,
+                )
+                # Not every backend lets us choose the batch size.
+                yield from iter_slices(
+                    df
+                    if backend in {None, Implementation.PYARROW}
+                    else df.collect(backend),
+                    chunk_size,
+                )
 
     def _check_columns_exist(self, subset: Sequence[str]) -> ColumnNotFoundError | None:
         return check_columns_exist(subset, available=self.columns)

@@ -175,6 +175,20 @@ class DuckDBLazyFrame(
         msg = f"Unsupported `backend` value: {backend}"  # pragma: no cover
         raise ValueError(msg)  # pragma: no cover
 
+    def _to_arrow_reader(self, chunk_size: int | None) -> pa.RecordBatchReader:
+        # Validate before opening the reader: on DuckDB 1.2, raising with a reader
+        # open left later queries failing with "Current transaction is aborted".
+        check_column_names_are_unique(self.native.columns)
+        to_reader: Any = (
+            self.native.to_arrow_reader
+            if self._backend_version >= (1, 5)
+            else self.native.fetch_arrow_reader
+        )
+        reader: pa.RecordBatchReader = (
+            to_reader() if chunk_size is None else to_reader(chunk_size)
+        )
+        return reader
+
     def head(self, n: int) -> Self:
         return self._with_native(self.native.limit(n))
 

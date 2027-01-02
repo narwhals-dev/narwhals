@@ -516,4 +516,5 @@ class DaskLazyFrame(
     def sink_parquet(self, file: str | Path | BytesIO) -> None:
         self.native.to_parquet(file)
 
+    collect_batches = not_implemented()
     explode = not_implemented()

@@ -150,6 +150,11 @@ class IbisLazyFrame(
         msg = f"Unsupported `backend` value: {backend}"  # pragma: no cover
         raise ValueError(msg)  # pragma: no cover
 
+    def _to_arrow_reader(self, chunk_size: int | None) -> pa.RecordBatchReader:
+        if chunk_size is None:
+            return self.native.to_pyarrow_batches()
+        return self.native.to_pyarrow_batches(chunk_size=chunk_size)
+
     def head(self, n: int) -> Self:
         return self._with_native(self.native.head(n))
 
