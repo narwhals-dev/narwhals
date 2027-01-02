@@ -115,3 +115,14 @@ def test_zfill_negative_width_series(constructor_eager: ConstructorEager) -> Non
     series = nw.from_native(constructor_eager({"a": ["foo", None]}), eager_only=True)["a"]
     with pytest.raises(ValueError, match="non-negative `width`"):
         series.str.zfill(-1)
+
+
+def test_zfill_pyarrow_large_string() -> None:
+    pytest.importorskip("pyarrow")
+    import pyarrow as pa
+
+    data = ["-1", "+1", "1", "123", None]
+    df = nw.from_native(pa.table({"a": pa.array(data, pa.large_string())}))
+    result = df.select(nw.col("a").str.zfill(3))
+    assert_equal_data(result, {"a": ["-01", "+01", "001", "123", None]})
+    assert result.to_native().schema.field("a").type == pa.large_string()
