@@ -1270,10 +1270,10 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
 
 
 class _ArrowHist(
-    EagerSeriesHist["ChunkedArrayAny", "list[ScalarAny] | pa.Int64Array | list[float]"]
+    EagerSeriesHist[
+        ArrowSeries, "ChunkedArrayAny", "list[ScalarAny] | pa.Int64Array | list[float]"
+    ]
 ):
-    _series: ArrowSeries
-
     def to_frame(self) -> ArrowDataFrame:
         # NOTE: Constructor typing is too strict for `TypedDict`
         table: Incomplete = pa.Table.from_pydict
