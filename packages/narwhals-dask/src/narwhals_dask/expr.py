@@ -556,8 +556,11 @@ class DaskExpr(CompliantExpr["DaskLazyFrame", "dx.Series"]):  # pyright: ignore[
         def _is_in(expr: dx.Series) -> dx.Series:
             matches = expr.isin(other)
             # `isin` matches null rows with the nulls in `other`. Keep those matches for
-            # floats only, where `NaN` may be a value the user is looking for.
-            return matches if expr.dtype.kind == "f" else matches & ~expr.isna()
+            # NumPy floats only, where `NaN` may be a value the user is looking for.
+            is_extension = pd.api.types.is_extension_array_dtype(expr.dtype)
+            if expr.dtype.kind == "f" and not is_extension:
+                return matches
+            return matches & ~expr.isna()
 
         return self._with_callable(_is_in)
 

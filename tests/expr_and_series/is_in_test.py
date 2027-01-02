@@ -162,6 +162,18 @@ def test_expr_is_in_does_not_compute_dask_collection() -> None:
     assert_equal_data(result, {"a": [True, False, False]})
 
 
+def test_expr_is_in_dask_pyarrow_float() -> None:
+    pytest.importorskip("narwhals_dask")
+    pd = pytest.importorskip("pandas")
+    pytest.importorskip("pyarrow")
+    import dask.dataframe as dd
+
+    df_pd = pd.DataFrame({"a": pd.Series([1.0, 2.0, None], dtype="float64[pyarrow]")})
+    df = nw.from_native(dd.from_pandas(df_pd, npartitions=1))
+    result = df.select(nw.col("a").is_in([1.0, None]))
+    assert_equal_data(result, {"a": [True, False, False]})
+
+
 def test_ser_is_in(constructor_eager: ConstructorEager) -> None:
     ser = nw.from_native(constructor_eager(data), eager_only=True)["a"]
     result = {"a": ser.is_in([4, 5])}
