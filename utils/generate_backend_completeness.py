@@ -107,6 +107,28 @@ DEPRECATED_METHODS = {
 EXCLUDED_FUNCTIONS = {"show_versions"}
 """Functions to exclude, because not backend specific"""
 
+OPERATOR_ALIASES: Final = {
+    "add": "__add__",
+    "and_": "__and__",
+    "eq": "__eq__",
+    "floordiv": "__floordiv__",
+    "ge": "__ge__",
+    "gt": "__gt__",
+    "le": "__le__",
+    "lt": "__lt__",
+    "mod": "__mod__",
+    "mul": "__mul__",
+    "ne": "__ne__",
+    "neg": "__neg__",
+    "not_": "__invert__",
+    "or_": "__or__",
+    "pow": "__pow__",
+    "sub": "__sub__",
+    "truediv": "__truediv__",
+    "xor": "__xor__",
+}
+"""`{Expr, Series}` method aliases, mapped to the operator they call"""
+
 
 def _get_public_methods_and_properties(obj: type[Any]) -> set[str]:
     """Get all public method and property names from a class."""
@@ -145,6 +167,17 @@ def get_implemented_methods_from_class(kls: type[Any]) -> set[str]:
         except AttributeError:
             continue
 
+    return implemented
+
+
+def _get_implemented_operator_aliases(kls: type[Any]) -> set[str]:
+    """Get the operator aliases whose operator `kls` implements."""
+    implemented = set()
+    for alias, dunder in OPERATOR_ALIASES.items():
+        # Skip `object`, which defines `__eq__` and `__ne__` for every class.
+        owner = next((base for base in kls.__mro__[:-1] if dunder in vars(base)), None)
+        if owner is not None and not isinstance(vars(owner)[dunder], not_implemented):
+            implemented.add(alias)
     return implemented
 
 
@@ -303,6 +336,8 @@ def get_backend_methods(
     methods = set(ALWAYS_IMPLEMENTED)
     if compliant_class is not None:
         methods.update(get_implemented_methods_from_class(compliant_class))
+        if target_class_name in {"Expr", "Series"}:
+            methods.update(_get_implemented_operator_aliases(compliant_class))
 
     if backend.name in SERIES_REUSING_BACKENDS and module_name.startswith("expr"):
         methods = _add_series_reusing_methods(
