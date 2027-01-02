@@ -107,6 +107,13 @@ class PandasLikeSeriesStringNamespace(
                 "Additionally, make sure you have pandas version 1.5+ and pyarrow installed. "
             )
             raise TypeError(msg)
+        if by == "" and is_dtype_pyarrow(self.native.dtype):
+            from narwhals._arrow.series_str import split_empty
+
+            result_native = self.compliant._apply_pyarrow_compute_func(
+                self.native, split_empty
+            )
+            return self.with_native(result_native)
         return self.with_native(self.native.str.split(pat=by, regex=False))
 
     def to_datetime(self, format: str | None) -> PandasLikeSeries:

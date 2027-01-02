@@ -140,3 +140,53 @@ def test_str_split_sqlframe_literal_dialects(
     split_node = parse_one(query, read=dialect).find(exp.Split)
     assert split_node is not None
     assert split_node.expression == exp.Literal.string(by)
+
+
+def test_str_split_empty_separator(constructor_eager: ConstructorEager) -> None:
+    if "cudf" in str(constructor_eager):
+        pytest.skip("cuDF empty-separator split is not tested here")
+    if (
+        constructor_eager.__name__.startswith("pandas")
+        and "pyarrow" not in constructor_eager.__name__
+    ):
+        pytest.skip("String splitting requires pyarrow-backed pandas columns")
+    data = {"s": ["ab", "a", "", None, "左\n右"]}
+    expected = {"s": [["a", "b"], ["a"], [], None, ["左", "\n", "右"]]}
+    df = nw.from_native(constructor_eager(data), eager_only=True)
+    assert_equal_data(df.select(nw.col("s").str.split("")), expected)
+    assert_equal_data({"s": df["s"].str.split("")}, expected)
+
+
+def test_str_split_empty_separator_arrow_edge_cases() -> None:
+    pytest.importorskip("pyarrow")
+    import pyarrow as pa
+
+    str_types = [pa.string(), pa.large_string()]
+    if hasattr(pa, "string_view"):
+        str_types.append(pa.string_view())
+    for str_type in str_types:
+        arr = pa.array(["x", "ab", "", None, "左\n右"], type=str_type)
+        # Slice to exercise non-zero array offsets and keep an empty chunk.
+        chunked = pa.chunked_array(
+            [arr.slice(1, 4), pa.array([], type=str_type)], type=str_type
+        )
+        result = nw.from_native(chunked, series_only=True).str.split("")
+        assert result.to_list() == [["a", "b"], [], None, ["左", "\n", "右"]]
+
+        all_empty = pa.chunked_array([pa.array(["", None], type=str_type)], type=str_type)
+        assert nw.from_native(all_empty, series_only=True).str.split("").to_list() == [
+            [],
+            None,
+        ]
+
+
+def test_str_split_empty_separator_overflow(monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("pyarrow")
+    import pyarrow as pa
+
+    from narwhals._arrow import series_str
+
+    monkeypatch.setattr(series_str, "_MAX_LIST_OFFSETS", 2)
+    arr = pa.chunked_array([pa.array(["abc"], type=pa.large_string())])
+    with pytest.raises(OverflowError, match="32-bit offset PyArrow list array"):
+        nw.from_native(arr, series_only=True).str.split("")

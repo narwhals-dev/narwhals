@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -18,6 +18,78 @@ from narwhals._utils import parse_str_strip_chars, str_slice_stop
 if TYPE_CHECKING:
     from narwhals._arrow.series import ArrowSeries
     from narwhals._arrow.typing import Incomplete
+
+
+_MAX_LIST_OFFSETS = 2**31 - 1
+
+
+def _check_offset_limit(count: int) -> None:
+    if count > _MAX_LIST_OFFSETS:
+        msg = (
+            "Cannot split a chunk with more than 2**31 - 1 code points "
+            "into a 32-bit offset PyArrow list array"
+        )
+        raise OverflowError(msg)
+
+
+def _check_utf8_code_point_limit(raw: Any) -> None:
+    import numpy as np  # ignore-banned-import
+
+    # In UTF-8, continuation bytes match 0b10xxxxxx; all other bytes start a code point.
+    # Count in 64 MiB blocks so oversized chunks fail before allocating rel_starts.
+    block_size = 1 << 26
+    total = 0
+    for i in range(0, len(raw), block_size):
+        block = raw[i : i + block_size]
+        total += int(np.count_nonzero((block & 0xC0) != 0x80))
+        _check_offset_limit(total)
+
+
+def _split_empty_chunk(chunk: pa.Array[Any]) -> pa.Array[Any]:
+    import numpy as np  # ignore-banned-import
+
+    elem_type = chunk.type
+    if getattr(pa.types, "is_string_view", lambda _: False)(elem_type):
+        chunk = chunk.cast(pa.large_string())
+        elem_type = pa.large_string()
+    non_null = chunk.fill_null("")
+    _, off_buf, data_buf = non_null.buffers()
+    off_dtype = np.int64 if pa.types.is_large_string(elem_type) else np.int32
+    str_offsets = np.frombuffer(off_buf, dtype=off_dtype)[
+        non_null.offset : non_null.offset + len(non_null) + 1
+    ]
+    start, end = int(str_offsets[0]), int(str_offsets[-1])
+    if end == start:
+        values: pa.Array[Any] = pa.array([], type=elem_type)
+        list_offsets = pa.array(np.zeros(len(non_null) + 1, dtype=np.int32))
+    else:
+        raw = np.frombuffer(data_buf, dtype=np.uint8, count=end - start, offset=start)
+        _check_utf8_code_point_limit(raw)
+        rel_starts = np.flatnonzero((raw & 0xC0) != 0x80)
+        char_offsets = np.empty(len(rel_starts) + 1, dtype=off_dtype)
+        char_offsets[:-1] = rel_starts
+        char_offsets[-1] = end - start
+        values = pa.Array.from_buffers(
+            elem_type,
+            len(rel_starts),
+            [None, pa.py_buffer(char_offsets), data_buf.slice(start, end - start)],
+        )
+        list_offsets = pa.array(
+            np.searchsorted(char_offsets, str_offsets - start).astype(
+                np.int32, copy=False
+            )
+        )
+    return pa.ListArray.from_arrays(list_offsets, values, mask=chunk.is_null())
+
+
+def split_empty(native: pa.ChunkedArray[Any] | pa.Array[Any]) -> Any:
+    """Split a PyArrow string array or chunked array into single UTF-8 code points."""
+    if isinstance(native, pa.ChunkedArray):
+        is_sv = getattr(pa.types, "is_string_view", lambda _: False)(native.type)
+        list_type = pa.list_(pa.large_string() if is_sv else native.type)
+        chunks = [_split_empty_chunk(chunk) for chunk in native.chunks]
+        return pa.chunked_array(chunks, type=list_type)
+    return _split_empty_chunk(native)
 
 
 class ArrowSeriesStringNamespace(ArrowSeriesNamespace, StringNamespace["ArrowSeries"]):
@@ -82,6 +154,8 @@ class ArrowSeriesStringNamespace(ArrowSeriesNamespace, StringNamespace["ArrowSer
         )
 
     def split(self, by: str) -> ArrowSeries:
+        if by == "":
+            return self.with_native(split_empty(self.native))
         split_series = pc.split_pattern(self.native, by)  # type: ignore[call-overload]
         return self.with_native(split_series)
 
