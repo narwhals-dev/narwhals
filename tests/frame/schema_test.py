@@ -740,9 +740,12 @@ def origin_pandas_like_pyarrow(
         "f": [date(2003, 1, 1), date(2004, 1, 1)],
         "g": [time(10, 1, 1), time(14, 1, 1)],
     }
-    df_pd = constructor_pandas_like(data)
-    df_nw = nw.from_native(df_pd).cast({"f": nw.Date(), "g": nw.Time()})
-    return cast("IntoPandasSchema", df_nw.to_native().dtypes.to_dict())
+    pd = pytest.importorskip("pandas")
+    pa = pytest.importorskip("pyarrow")
+    # Built natively, because casting to `nw.Time()` requires pandas>=2.2.
+    date_time = {"f": pd.ArrowDtype(pa.date32()), "g": pd.ArrowDtype(pa.time64("ns"))}
+    df_pd = constructor_pandas_like(data).astype(date_time)
+    return cast("IntoPandasSchema", df_pd.dtypes.to_dict())
 
 
 def test_schema_from_polars(

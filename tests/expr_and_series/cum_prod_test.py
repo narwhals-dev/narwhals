@@ -59,6 +59,9 @@ def test_lazy_cum_prod_grouped(
     reverse: bool,
     expected_a: list[int],
 ) -> None:
+    if "pandas_pyarrow" in str(constructor) and PANDAS_VERSION < PkgVersion("2.1"):
+        reason = "pandas<2.1 has no cumulative kernels for PyArrow dtypes"
+        request.applymarker(pytest.mark.xfail(reason=reason))
     if "pyarrow_table" in str(constructor):
         # grouped window functions not yet supported
         request.applymarker(pytest.mark.xfail)

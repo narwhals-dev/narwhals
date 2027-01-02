@@ -242,6 +242,9 @@ def test_over_cumprod(
 def test_over_anonymous_cumulative(
     constructor_eager: ConstructorEager, request: pytest.FixtureRequest
 ) -> None:
+    if "pandas_pyarrow" in str(constructor_eager) and PANDAS_VERSION < PkgVersion("2.1"):
+        reason = "pandas<2.1 has no cumulative kernels for PyArrow dtypes"
+        request.applymarker(pytest.mark.xfail(reason=reason))
     if "cudf" in str(constructor_eager):
         # https://github.com/rapidsai/cudf/issues/18159
         request.applymarker(pytest.mark.xfail)
@@ -373,6 +376,13 @@ def test_over_cum_reverse(
     attr: str,
     expected_b: list[object],
 ) -> None:
+    if (
+        "pandas_pyarrow" in str(constructor_eager)
+        and attr != "cum_count"
+        and PANDAS_VERSION < PkgVersion("2.1")
+    ):
+        reason = "pandas<2.1 has no cumulative kernels for PyArrow dtypes"
+        request.applymarker(pytest.mark.xfail(reason=reason))
     if "pyarrow_table" in str(constructor_eager):
         request.applymarker(pytest.mark.xfail)
     if (
