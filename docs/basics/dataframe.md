@@ -258,3 +258,24 @@ Let's try it out:
     a = pa.chunked_array([[1, 3]])
     print(func(table, a, "a"))
     ```
+
+## Inspect a nested column's type
+
+When an input dataframe contains a struct column, its Narwhals dtype
+describes the names and types of the nested fields. Use
+[`Struct.to_schema`][narwhals.dtypes.Struct.to_schema] to inspect those fields
+before writing an expression that relies on them.
+
+```python exec="yes" source="above" result="python"
+import narwhals as nw
+import pyarrow as pa
+
+table = pa.table({"address": [{"city": "Oslo", "postal_code": "0150"}]})
+df = nw.from_native(table)
+address_type = df.schema["address"]
+assert isinstance(address_type, nw.Struct)
+print(dict(address_type.to_schema()))
+```
+
+The postal code is a string, so the leading zero is part of its value. This
+inspects only the nested field types; it does not convert the column.
