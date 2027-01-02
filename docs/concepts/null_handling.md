@@ -83,6 +83,14 @@ Notice how the classic pandas dtypes make no distinction between the concepts, w
 libraries do. Note however that discussion on what PyArrow-backed pandas dataframe should do
 [is ongoing](https://github.com/pandas-dev/pandas/issues/32265).
 
+## `is_in`
+
+In `is_in`, nulls in `other` never match, so `is_in([None])` is never `True`. Null rows stay
+null, or `False` if the pandas column is non-nullable.
+
+In classic pandas float columns NaN and null can't be told apart, so looking for NaN with
+`is_in([float("nan")])` also matches null rows.
+
 ## NaN comparisons
 
 According to the IEEE-754 standard, NaN should compare as not equal to itself, and cannot

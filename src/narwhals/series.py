@@ -1133,6 +1133,11 @@ class Series(Generic[IntoSeriesT]):
         Arguments:
             other: Sequence of primitive type.
 
+        Notes:
+            Nulls in `other` never match. Null rows stay null, unless the Series is backed by a
+            non-nullable pandas Series (which does not support missing values), where they are
+            `False`.
+
         Warning:
             Backends disagree on how to compare values against a Series of a
             different dtype: `polars>=2.0` raises an `InvalidOperationError` unless

@@ -667,8 +667,14 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
         else:
             value_set = pa.array(other)
         native = self.native
-        is_in = pc.is_in(native, value_set=value_set)
-        return self._with_native(pc.if_else(native.is_null(), None, is_in))
+        # `pc.is_in` can't compare strings or categoricals with the `null` type, which is what
+        # PyArrow infers for all-null columns, `[]` and `[None]`.
+        matches = (
+            lit(False)
+            if pa.types.is_null(native.type) or pa.types.is_null(value_set.type)
+            else pc.is_in(native, value_set=value_set)
+        )
+        return self._with_native(pc.if_else(native.is_null(), None, matches))
 
     def arg_true(self) -> Self:
         import numpy as np  # ignore-banned-import
