@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from importlib.util import find_spec
 from typing import TYPE_CHECKING, Any, Literal
 
 import pytest
@@ -173,3 +174,16 @@ def test_collect_empty(constructor: Constructor) -> None:
     lf = df.filter(nw.col("a").is_null()).with_columns(b=nw.lit(None)).lazy()
     result = lf.collect()
     assert_equal_data(result, {"a": [], "b": []})
+
+
+@pytest.mark.skipif(find_spec("narwhals_dask") is None, reason="needs narwhals-dask")
+def test_collect_pyarrow_dask_omits_index() -> None:  # pragma: no cover
+    dd = pytest.importorskip("dask.dataframe")
+    pd = pytest.importorskip("pandas")
+
+    df_pd = pd.DataFrame({"a": [1, 3, 2]}, index=pd.Index([7, 8, 9], name="idx"))
+    df = nw.from_native(dd.from_pandas(df_pd, npartitions=2))
+    assert_equal_data(df.collect("pyarrow"), {"a": [1, 3, 2]})
+    filtered = df.filter(nw.col("a") != 3)
+    assert_equal_data(filtered.collect("pyarrow"), {"a": [1, 2]})
+    assert filtered.drop("a").collect("pyarrow").to_native().shape == (2, 0)
