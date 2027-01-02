@@ -39,9 +39,9 @@ def test_sink_parquet_after_filter(
         request.applymarker(pytest.mark.xfail(reason="needs narwhals-dask"))
     pytest.importorskip("polars")
     path = tmp_path / "foo.parquet"
-    df = nw.from_native(constructor({"a": [1, 3, 2]})).lazy()
+    df = nw.from_native(constructor({"a": [1, 3, 2, 5]})).lazy()
     df.filter(nw.col("a") != 3).sink_parquet(str(path))
     # Dask and PySpark write a directory.
     source = str(path / "*.parquet") if path.is_dir() else str(path)
     result = nw.scan_parquet(source, backend="polars").sort("a")
-    assert_equal_data(result, {"a": [1, 2]})
+    assert_equal_data(result, {"a": [1, 2, 5]})

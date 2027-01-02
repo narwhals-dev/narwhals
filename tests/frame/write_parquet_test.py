@@ -33,9 +33,9 @@ def test_write_parquet_after_filter(
     constructor_eager: ConstructorEager, tmp_path: Path
 ) -> None:
     path = str(tmp_path / "foo.parquet")
-    df = nw.from_native(constructor_eager({"a": [1, 3, 2]}), eager_only=True)
+    df = nw.from_native(constructor_eager({"a": [1, 3, 2, 5]}), eager_only=True)
     df.filter(nw.col("a") != 3).write_parquet(path)
-    assert_equal_data(nw.read_parquet(path, backend="pyarrow"), {"a": [1, 2]})
+    assert_equal_data(nw.read_parquet(path, backend="pyarrow"), {"a": [1, 2, 5]})
 
 
 @pytest.mark.skipif(PANDAS_VERSION < PkgVersion("2"), reason="too old for pyarrow")
