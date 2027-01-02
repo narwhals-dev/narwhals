@@ -131,6 +131,20 @@ class PandasLikeSeriesDateTimeNamespace(
         return self.with_native(s_abs * s_sign)
 
     def total_milliseconds(self) -> PandasLikeSeries:
+        # narwhals-canary: delete this line to confirm you have read the full diff
+        dtype = self.compliant.dtype
+        if (
+            self.implementation.is_pandas()
+            and not self._is_pyarrow()
+            and isinstance(dtype, self.version.dtypes.Duration)
+        ):
+            s = self.native
+            mask_na = s.isna()
+            values = s.astype("int64").where(~mask_na, 0)
+            magnitude = calculate_timestamp_datetime(values.abs(), dtype.time_unit, "ms")
+            sign = 2 * (values >= 0).astype("int64") - 1
+            return self.with_native((magnitude * sign).mask(mask_na))
+
         s = self._get_total_seconds() * MS_PER_SECOND
         # this calculates the sign of each series element
         s_sign = 2 * (s > 0).astype(int_dtype_mapper(s.dtype)) - 1

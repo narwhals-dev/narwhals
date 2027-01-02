@@ -169,3 +169,33 @@ def test_pyarrow_units(
 
     result_series = df.select(getattr(df["a"].dt, attribute)().fill_null(0))
     assert_equal_data(result_series, {"a": [0, expected]})
+
+
+@pytest.mark.parametrize(
+    ("unit", "values", "expected"),
+    [
+        ("s", [1, -1], [1000, -1000]),
+        ("ms", [1000, 1001, 1002, -1001], [1000, 1001, 1002, -1001]),
+        ("us", [1001999, -1001999], [1001, -1001]),
+        ("ns", [1001999999, -1001999999], [1001, -1001]),
+    ],
+)
+@pytest.mark.parametrize("has_null", [False, True])
+def test_pandas_total_milliseconds_precision(
+    unit: Literal["s", "ms", "us", "ns"],
+    values: list[int],
+    expected: list[int],
+    *,
+    has_null: bool,
+) -> None:
+    pd = pytest.importorskip("pandas")
+    np = pytest.importorskip("numpy")
+    inputs = [*values, None] if has_null else values
+    native = pd.Series(np.array(inputs, dtype=f"timedelta64[{unit}]"))
+    result = nw.from_native(native, series_only=True).dt.total_milliseconds()
+    if has_null:
+        assert result.is_null().to_list() == [False] * len(values) + [True]
+        assert result.fill_null(0).to_list() == [*expected, 0]
+    else:
+        assert result.to_list() == expected
+        assert result.dtype == nw.Int64
