@@ -169,3 +169,34 @@ def test_pyarrow_units(
 
     result_series = df.select(getattr(df["a"].dt, attribute)().fill_null(0))
     assert_equal_data(result_series, {"a": [0, expected]})
+
+
+@pytest.mark.parametrize(
+    ("attribute", "expected"),
+    [
+        ("total_microseconds", [1001000, -1500]),
+        ("total_nanoseconds", [1001000000, -1500000]),
+    ],
+)
+@pytest.mark.parametrize("with_null", [False, True])
+def test_duration_attributes_exact(
+    request: pytest.FixtureRequest,
+    constructor: Constructor,
+    attribute: str,
+    expected: list[int],
+    *,
+    with_null: bool,
+) -> None:
+    # Dividing the float number of seconds gave 1000999 and -1499 microseconds.
+    if PANDAS_VERSION < PkgVersion("2.2") and "pandas_pyarrow" in str(constructor):
+        pytest.skip()
+    if "pyspark" in str(constructor) or "ibis" in str(constructor):
+        request.applymarker(pytest.mark.xfail)
+    if "duckdb" in str(constructor) and attribute == "total_nanoseconds":
+        request.applymarker(pytest.mark.xfail)
+
+    values = [timedelta(milliseconds=1001), timedelta(microseconds=-1500)]
+    last = None if with_null else timedelta(0)
+    df = nw.from_native(constructor({"a": [*values, last]}))
+    result = df.select(getattr(nw.col("a").dt, attribute)())
+    assert_equal_data(result, {"a": [*expected, None if with_null else 0]})
