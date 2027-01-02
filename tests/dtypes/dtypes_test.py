@@ -782,6 +782,90 @@ def test_datetime_w_tz_pyspark() -> None:  # pragma: no cover
     assert result["a"] == nw.List(nw.Datetime("us", "UTC"))
 
 
+@pytest.mark.slow
+def test_interval_dtypes_pyspark() -> None:  # pragma: no cover
+    pytest.importorskip("pyspark")
+
+    session = pyspark_session()
+    df = nw.from_native(
+        session.sql("SELECT INTERVAL '1' DAY AS a, INTERVAL '1' YEAR AS b")
+    )
+    result = df.collect_schema()
+    assert result["a"] == nw.Duration("us")
+    assert result["b"] == nw.Unknown()
+    assert df.select(nw.col("a").cast(nw.Duration("us"))).collect_schema()["a"] == nw.Duration(
+        "us"
+    )
+
+
+def test_spark_like_interval_dtype_mapping() -> None:
+    from types import SimpleNamespace
+    from typing import Any
+
+    from narwhals._spark_like.utils import (
+        native_to_narwhals_dtype,
+        narwhals_to_native_dtype,
+    )
+    from narwhals._utils import Version
+    from narwhals.exceptions import UnsupportedDTypeError
+
+    spark_type_names = (
+        "DoubleType",
+        "FloatType",
+        "LongType",
+        "IntegerType",
+        "ShortType",
+        "ByteType",
+        "StringType",
+        "VarcharType",
+        "CharType",
+        "BooleanType",
+        "DateType",
+        "TimestampNTZType",
+        "TimestampType",
+        "DecimalType",
+        "ArrayType",
+        "StructType",
+        "MapType",
+        "BinaryType",
+        "YearMonthIntervalType",
+        "CalendarIntervalType",
+    )
+    base_types: dict[str, Any] = {name: type(name, (), {}) for name in spark_type_names}
+    day_time_cls = type("DayTimeIntervalType", (), {})
+    pyspark_stub: Any = SimpleNamespace(**base_types, DayTimeIntervalType=day_time_cls)
+    sqlframe_stub: Any = SimpleNamespace(**base_types)
+    session: Any = object()
+
+    assert native_to_narwhals_dtype(
+        day_time_cls(), Version.MAIN, pyspark_stub, session
+    ) == nw.Duration("us")
+    assert (
+        native_to_narwhals_dtype(
+            pyspark_stub.YearMonthIntervalType(), Version.MAIN, pyspark_stub, session
+        )
+        == nw.Unknown()
+    )
+    assert (
+        native_to_narwhals_dtype(
+            pyspark_stub.CalendarIntervalType(), Version.MAIN, pyspark_stub, session
+        )
+        == nw.Unknown()
+    )
+    assert isinstance(
+        narwhals_to_native_dtype(nw.Duration("us"), Version.MAIN, pyspark_stub, session),
+        day_time_cls,
+    )
+    assert isinstance(
+        narwhals_to_native_dtype(nw.Duration, Version.MAIN, pyspark_stub, session),
+        day_time_cls,
+    )
+    with pytest.raises(ValueError, match="Only microsecond precision"):
+        narwhals_to_native_dtype(nw.Duration("ms"), Version.MAIN, pyspark_stub, session)
+    with pytest.raises(UnsupportedDTypeError, match="SQLFrame"):
+        narwhals_to_native_dtype(nw.Duration("us"), Version.MAIN, sqlframe_stub, session)
+
+
 def test_dtype_base_type_non_nested(non_nested_type: type[NonNestedDType]) -> None:
     assert non_nested_type.base_type() is non_nested_type().base_type()
 
