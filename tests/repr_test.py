@@ -164,3 +164,18 @@ def test_generate_repr_without_terminal_size(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setenv("COLUMNS", "10")
     result = generate_repr("Narwhals DataFrame", "x" * 20)
     assert "Use `.to_native` to see native output" in result
+
+
+@pytest.mark.parametrize("columns", ["", "not-a-number"])
+def test_generate_repr_invalid_columns_env(
+    monkeypatch: pytest.MonkeyPatch, columns: str
+) -> None:
+    import os
+
+    from narwhals._utils import generate_repr
+
+    monkeypatch.delattr(os, "get_terminal_size", raising=False)
+    monkeypatch.setenv("COLUMNS", columns)
+    result = generate_repr("Narwhals DataFrame", "x" * 20)
+    assert "Narwhals DataFrame" in result
+    assert "x" * 20 in result
