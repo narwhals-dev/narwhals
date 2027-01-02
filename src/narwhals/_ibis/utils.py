@@ -160,8 +160,7 @@ def native_to_narwhals_dtype(ibis_dtype: IbisDataType, version: Version) -> DTyp
     if is_interval(ibis_dtype):
         _time_unit = ibis_dtype.unit.value
         if _time_unit not in {"ns", "us", "ms", "s"}:  # pragma: no cover
-            msg = f"Unsupported interval unit: {_time_unit}"
-            raise NotImplementedError(msg)
+            return dtypes.Unknown()
         return dtypes.Duration(_time_unit)
     if is_array(ibis_dtype):
         if ibis_dtype.length:

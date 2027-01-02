@@ -237,7 +237,7 @@ def native_non_extension_to_narwhals_dtype(dtype: pa.DataType, version: Version)
         return dtypes.Time()
     if pa.types.is_binary(dtype):
         return dtypes.Binary()
-    return dtypes.Unknown()  # pragma: no cover
+    return dtypes.Unknown()
 
 
 dtypes = Version.MAIN.dtypes
