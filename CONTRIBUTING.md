@@ -264,6 +264,19 @@ make docs-clean-serve
 
 which rebuilds everything from a clean state (via `make docs-build`) before serving.
 
+### Where a new page goes
+
+The docs follow [Diátaxis](https://diataxis.fr/), and the nav in `zensical.toml` has one
+group per quadrant: tutorial (`docs/basics/`), how-to guides (`docs/how-to/`), concepts
+(`docs/concepts/`), and reference (`docs/api-reference/`, generated from docstrings).
+
+Two rules:
+
+- A `session="..."` name must be unique per page: `markdown_exec` shares those globals
+  across the whole build. Enforced by the `check-docs-sessions` hook.
+- Moving a page changes its URL, and some URLs are linked from released versions of
+  Narwhals. Map the old path to the new one under `redirect_maps` in `zensical.toml`.
+
 ## 6. Pull requests
 
 When you have resolved your issue, [open a pull request](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/proposing-changes-to-your-work-with-pull-requests/creating-a-pull-request-from-a-fork) in the Narwhals repository.
