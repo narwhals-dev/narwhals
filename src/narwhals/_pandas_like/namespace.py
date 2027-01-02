@@ -522,8 +522,20 @@ class PandasLikeNamespace(
         then: NativeSeriesT,
         otherwise: NativeSeriesT | None = None,
     ) -> NativeSeriesT:
-        where: Incomplete = then.where
-        return where(when) if otherwise is None else where(when, otherwise)
+        if otherwise is None:
+            where: Incomplete = then.where
+            return where(when)
+        lhs: Incomplete = then
+        rhs: Incomplete = otherwise
+        if pd.api.types.is_integer_dtype(lhs.dtype) and pd.api.types.is_float_dtype(
+            rhs.dtype
+        ):
+            # `where` raises for nullable and PyArrow-backed integers if the floats
+            # aren't whole, and keeps the integer dtype if they are.
+            # NOTE: Adding PyArrow-backed values to nullable ones isn't supported.
+            a, b = (lhs, rhs) if is_dtype_pyarrow(lhs.dtype) else (rhs, lhs)
+            lhs = lhs.astype((a.iloc[:1] + b.iloc[:1]).dtype)
+        return lhs.where(when, rhs)
 
     def corr(
         self, a: PandasLikeExpr, b: PandasLikeExpr, *, method: CorrelationMethod
