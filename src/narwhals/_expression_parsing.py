@@ -444,9 +444,13 @@ class ExprMetadata:
     def from_aggregation(
         cls, node: ExprNode, *compliant_exprs: CompliantExprAny
     ) -> ExprMetadata:
-        return combine_metadata(
+        metadata = combine_metadata(
             *compliant_exprs, to_single_output=True, current_node=node, prev=None
         )
+        # An aggregation depends on the data, so it is never a literal, even when
+        # it has no inputs (e.g. `nw.len()`).
+        metadata.is_literal = False
+        return metadata
 
     @classmethod
     def from_literal(cls, node: ExprNode) -> ExprMetadata:
