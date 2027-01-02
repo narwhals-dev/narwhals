@@ -125,7 +125,11 @@ class DaskLazyFrame(
         elif backend is Implementation.PYARROW:
             import pyarrow as pa  # ignore-banned-import
 
-            native = pa.Table.from_pandas(result)
+            if len(result.columns):
+                native = pa.Table.from_pandas(result, preserve_index=False)
+            else:
+                # Without columns, `preserve_index=False` returns 0 rows.
+                native = pa.table({"": pa.nulls(len(result))}).select([])
         elif backend is Implementation.PANDAS:
             native = result
         else:  # pragma: no cover
@@ -514,6 +518,6 @@ class DaskLazyFrame(
         )
 
     def sink_parquet(self, file: str | Path | BytesIO) -> None:
-        self.native.to_parquet(file)
+        self.native.to_parquet(file, write_index=False)
 
     explode = not_implemented()

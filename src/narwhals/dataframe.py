@@ -1011,6 +1011,9 @@ class DataFrame(BaseFrame[IntoDataFrameT]):
             file: String, path object or file-like object to which the dataframe will be
                 written.
 
+        Notes:
+            For pandas-like dataframes, the index is not written.
+
         Examples:
             >>> import pyarrow as pa
             >>> import narwhals as nw
@@ -3096,6 +3099,9 @@ class LazyFrame(BaseFrame[IntoLazyFrameT]):
         Arguments:
             file: String, path object or file-like object to which the dataframe will be
                 written.
+
+        Notes:
+            For pandas-like dataframes, the index is not written.
 
         Examples:
             >>> import polars as pl

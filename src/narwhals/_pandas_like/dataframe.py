@@ -1021,7 +1021,7 @@ class PandasLikeDataFrame(
         return pl.from_pandas(self.to_pandas())
 
     def write_parquet(self, file: str | Path | BytesIO) -> None:
-        self.native.to_parquet(file)
+        self.native.to_parquet(file, index=False)
 
     @overload
     def write_csv(self, file: None) -> str: ...
