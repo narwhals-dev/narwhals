@@ -424,6 +424,39 @@ def to_chunked_array(native: Any) -> ChunkedArrayAny:
     return native.array.__arrow_array__()
 
 
+def is_pyarrow_series(obj: object) -> TypeIs[pd.Series[Any]]:
+    return is_pandas_like_series(obj) and is_dtype_pyarrow(obj.dtype)
+
+
+def clip_via_pyarrow(
+    native: pd.Series[Any], bound: pd.Series[Any], *, upper: bool
+) -> pd.Series[Any]:
+    """Clip `native` with a PyArrow-backed Series `bound`.
+
+    pandas casts `-inf`/`inf` to the bound's type, which fails for integers.
+    As in Polars, a null bound leaves the value as is, and the bound is cast
+    to the value's type: floats are truncated, out-of-range bounds raise.
+    """
+    import pyarrow as pa  # ignore-banned-import
+    import pyarrow.compute as pc  # ignore-banned-import
+
+    values = (
+        to_chunked_array(native)
+        if is_dtype_pyarrow(native.dtype)
+        else pa.chunked_array([pa.array(native.array, from_pandas=False)])
+    )
+    bounds = to_chunked_array(bound)
+    if pa.types.is_integer(values.type) and pa.types.is_floating(bounds.type):
+        # `allow_float_truncate` would also skip the range check.
+        bounds = pc.trunc(bounds)
+    bounds = bounds.cast(values.type)
+    is_beyond = pc.greater if upper else pc.less
+    result = pc.coalesce(pc.if_else(is_beyond(values, bounds), bounds, values), values)
+    return type(native)(
+        pd.arrays.ArrowExtensionArray(result), index=native.index, name=native.name
+    )
+
+
 dtypes = Version.MAIN.dtypes
 NW_TO_PD_DTYPES_INVARIANT: Mapping[type[DType], str] = {
     # TODO(Unassigned): is there no pyarrow-backed categorical?
