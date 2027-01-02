@@ -29,3 +29,26 @@ def test_over_pushdown(constructor: Constructor) -> None:
         "e": [8, 8, 8, 22, 22, 22],
     }
     assert_equal_data(result, expected)
+
+
+def test_over_transformed_partition_key(
+    constructor: Constructor, request: pytest.FixtureRequest
+) -> None:
+    data = {"a": [-1, 1, -1, 1], "b": [-2, 3, -5, 7]}
+    df = nw.from_native(constructor(data))
+    if df.implementation is not nw.Implementation.DASK:
+        pytest.skip("Regression test for the Dask plugin")
+    if type(df._compliant_frame).__module__.startswith("narwhals._dask"):
+        # Built-in Dask is frozen: this is fixed in the narwhals-dask plugin only.
+        request.applymarker(pytest.mark.xfail(raises=AssertionError))
+
+    result = df.with_columns(
+        nw.col("a", "b").abs().sum().over("a").name.suffix("_sum")
+    ).sort("a", "b")
+    expected = {
+        "a": [-1, -1, 1, 1],
+        "b": [-5, -2, 3, 7],
+        "a_sum": [2, 2, 2, 2],
+        "b_sum": [7, 7, 10, 10],
+    }
+    assert_equal_data(result, expected)
