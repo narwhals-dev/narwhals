@@ -375,7 +375,7 @@ class IbisExpr(SQLExpr["IbisLazyFrame", "ir.Value"]):
                 msg = "`rank` followed by `over` with `order_by` specified is not supported for Ibis backend."
                 raise NotImplementedError(msg)
             return [
-                _rank(cast("ir.Column", expr)).over(
+                _rank(cast("ir.Column", expr)).over(  # pyrefly: ignore[bad-argument-type]  # false positive, fixed in pyrefly 1.6
                     ibis.window(group_by=inputs.partition_by)
                 )
                 for expr in self(df)

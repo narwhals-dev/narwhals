@@ -3,7 +3,7 @@ from __future__ import annotations
 import operator
 import threading
 from functools import lru_cache
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import duckdb
 from duckdb import Expression
@@ -183,18 +183,14 @@ def native_to_narwhals_dtype(
         )
 
     if duckdb_dtype_id == "map":
-        key_type: Incomplete
-        value_type: Incomplete
-        (_, key_type), (_, value_type) = duckdb_dtype.children
+        (_, key_type), (_, value_type) = cast("Incomplete", duckdb_dtype.children)
         return dtypes.Map(
             native_to_narwhals_dtype(key_type, version, deferred_time_zone),
             native_to_narwhals_dtype(value_type, version, deferred_time_zone),
         )
 
     if duckdb_dtype_id == "array":
-        child: Incomplete
-        size: Incomplete
-        child, size = duckdb_dtype.children
+        child, size = cast("Incomplete", duckdb_dtype.children)
         shape = [size[1]]
 
         while child[1].id == "array":
@@ -214,9 +210,7 @@ def native_to_narwhals_dtype(
         return dtypes.Datetime(time_zone=deferred_time_zone.time_zone)
 
     if duckdb_dtype_id == "decimal":
-        precision: Incomplete
-        scale: Incomplete
-        (_, precision), (_, scale) = duckdb_dtype.children
+        (_, precision), (_, scale) = cast("Incomplete", duckdb_dtype.children)
         return dtypes.Decimal(precision, scale)
 
     return _non_nested_native_to_narwhals_dtype(duckdb_dtype_id, version)

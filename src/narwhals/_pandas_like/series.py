@@ -1277,7 +1277,7 @@ class PandasLikeSeries(EagerSeries[Any]):
             log_func = self._array_funcs.log
 
             def array_log(arr: NativeSeriesT) -> NativeSeriesT:
-                return log_func(arr) / log_func(base)  # pyright: ignore[reportArgumentType, reportCallIssue]
+                return log_func(arr) / log_func(base)  # pyright: ignore[reportArgumentType, reportCallIssue]  # pyrefly: ignore[no-matching-overload]
 
             result_native = self._apply_array_func(native, array_log)
         return self._with_native(result_native)
@@ -1361,7 +1361,7 @@ class PandasLikeSeries(EagerSeries[Any]):
         )
 
     def _apply_array_func(
-        self, native: NativeSeriesT, array_func: Callable[[NativeSeriesT], NativeSeriesT]
+        self, native: NativeSeriesT, array_func: Callable[[NativeSeriesT], Any]
     ) -> NativeSeriesT:
         native_cls = type(native)
         result_arr = array_func(native)

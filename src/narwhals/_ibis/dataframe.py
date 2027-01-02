@@ -282,6 +282,7 @@ class IbisLazyFrame(
         if how_native == "left":
             right_names = (n + suffix for n in right_on)
             joined = self._join_drop_duplicate_columns(joined, right_names)
+            # pyrefly: ignore[bad-argument-type]  # false positive, fixed in pyrefly 1.6
             it = (cast("Binary", p.op()) for p in predicates if not isinstance(p, str))
             to_drop = []
             for pred in it:
@@ -327,6 +328,7 @@ class IbisLazyFrame(
         if left_on == right_on:
             return left_on
         return [
+            # pyrefly: ignore[bad-argument-type]  # false positive, fixed in pyrefly 1.6
             cast("ir.BooleanColumn", (self.native[left] == other.native[right]))
             for left, right in zip(left_on, right_on, strict=True)
         ]

@@ -215,7 +215,7 @@ class ArrowExpr(EagerExpr["ArrowDataFrame", ArrowSeries]):
 
                     indices = plx._series.from_native(
                         (
-                            tbl_native.column(col_name)
+                            tbl_native.column(col_name)  # pyrefly: ignore[missing-attribute]  # pyarrow-stubs: `combine_chunks` returns `Array`, not `DictionaryArray`
                             .dictionary_encode("encode")
                             .combine_chunks()
                             .indices  # type: ignore[attr-defined]

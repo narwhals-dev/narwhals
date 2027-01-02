@@ -659,7 +659,7 @@ def calculate_timestamp_date(s: NativeSeriesT, time_unit: TimeUnit) -> NativeSer
 def select_columns_by_name(
     df: NativeDataFrameT,
     column_names: list[str] | _1DArray,  # NOTE: Cannot be a tuple!
-) -> NativeDataFrameT | Any:
+) -> NativeDataFrameT:
     """Select columns by name.
 
     Prefer this over `df.loc[:, column_names]` as it's
@@ -677,7 +677,7 @@ def select_columns_by_name(
         native: Any = df  # The cuDF and Modin stubs don't declare `iloc`.
         return native.iloc[:, native.columns.get_indexer(column_names)]
     try:
-        return df[column_names]
+        return df[column_names]  # type: ignore[return-value]
     except KeyError as e:
         if error := check_columns_exist(column_names, available=df.columns.tolist()):
             raise error from e
@@ -800,7 +800,7 @@ def binary_string_sum_fallback(  # pragma: no cover
     if left_dtype_str == "large_string[pyarrow]" and isinstance(right, str):
         import pyarrow as pa  # ignore-banned-import
 
-        return left + pa.scalar(right, type=pa.large_string())  # pyright: ignore[reportOperatorIssue]
+        return left + pa.scalar(right, type=pa.large_string())  # pyright: ignore[reportOperatorIssue]  # pyrefly: ignore[unsupported-operation]
     if isinstance(right, pdx.Series):
         right_dtype = right.dtype
         if left_dtype_str == "object":
