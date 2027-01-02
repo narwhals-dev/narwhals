@@ -72,11 +72,23 @@ if TYPE_CHECKING:
     from typing import Required, Self, TypeAlias
 
     import pyarrow as pa
-    from typing_extensions import TypedDict, TypeIs
+    from typing_extensions import CapsuleType, TypedDict, TypeIs
 
 
 class ArrowStreamExportable(Protocol):
     def __arrow_c_stream__(self, requested_schema: Any = None) -> object: ...
+
+
+class DLPackExportable(Protocol):
+    def __dlpack__(
+        self,
+        *,
+        stream: int | Any | None = None,
+        max_version: tuple[int, int] | None = None,
+        dl_device: tuple[int, int] | None = None,
+        copy: bool | None = None,
+    ) -> CapsuleType: ...
+    def __dlpack_device__(self) -> tuple[int, int]: ...
 
 
 class ArrowArrayExportable(Protocol):
@@ -205,6 +217,12 @@ class ToNarwhals(Protocol[ToNarwhalsT_co]):
 
 
 if TYPE_CHECKING:
+
+    class DLPackKwargs(TypedDict, total=False):
+        stream: int | Any
+        max_version: tuple[int, int]
+        dl_device: tuple[int, int]
+        copy: bool
 
     class _ExcludeSeries(TypedDict, total=False, closed=False):
         eager_only: bool

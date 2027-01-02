@@ -40,8 +40,11 @@ from narwhals._enum import NoAutoEnum
 from narwhals._exceptions import issue_deprecation_warning
 from narwhals._typing_compat import assert_never, deprecated
 from narwhals.dependencies import (
+    get_cupy,
     get_pandas,
     get_polars,
+    is_cudf_dataframe,
+    is_cudf_series,
     is_narwhals_series,
     is_narwhals_series_bool,
     is_narwhals_series_int,
@@ -68,7 +71,7 @@ if TYPE_CHECKING:
     import pandas as pd
     import polars as pl
     import pyarrow as pa
-    from typing_extensions import ParamSpec, TypeIs
+    from typing_extensions import CapsuleType, ParamSpec, TypeIs
 
     from narwhals._compliant import CompliantExprT, CompliantSeriesT, NativeSeriesT_co
     from narwhals._compliant.any_namespace import NamespaceAccessor
@@ -97,6 +100,8 @@ if TYPE_CHECKING:
     from narwhals._translate import (
         ArrowArrayExportable,
         ArrowStreamExportable,
+        DLPackExportable,
+        DLPackKwargs,
         IntoArrowSeries,
         IntoArrowTable,
         ToNarwhalsT_co,
@@ -143,6 +148,7 @@ if TYPE_CHECKING:
         SupportsNativeNamespace,
         TimeUnit,
         _1DArray,
+        _NDArray,
         _SliceIndex,
         _SliceName,
         _SliceNone,
@@ -1829,6 +1835,69 @@ def has_native_namespace(obj: Any) -> TypeIs[SupportsNativeNamespace]:
 
 def supports_arrow_c_stream(obj: Any) -> TypeIs[ArrowStreamExportable]:
     return _hasattr_static(obj, "__arrow_c_stream__")
+
+
+def supports_dlpack(obj: Any) -> TypeIs[DLPackExportable]:
+    return _hasattr_static(obj, "__dlpack__") and _hasattr_static(
+        obj, "__dlpack_device__"
+    )
+
+
+class _DLPackSource(_StoresNative[Any], _StoresImplementation, Protocol):
+    def to_numpy(self, dtype: Any, *, copy: bool | None) -> _NDArray[Any]: ...
+
+
+def to_dlpack(
+    compliant: _DLPackSource,
+    *,
+    stream: int | Any | None,
+    max_version: tuple[int, int] | None,
+    dl_device: tuple[int, int] | None,
+    copy: bool | None,
+) -> CapsuleType:
+    # Producers on an older DLPack version (e.g. numpy<2.1) reject newer keywords,
+    # so only forward what the consumer set.
+    requested: DLPackKwargs = {}
+    if stream is not None:
+        requested["stream"] = stream
+    if max_version is not None:
+        requested["max_version"] = max_version
+    if dl_device is not None:
+        requested["dl_device"] = dl_device
+    if copy is not None:
+        requested["copy"] = copy
+
+    native = compliant.native
+    if supports_dlpack(native):
+        return native.__dlpack__(**requested)
+    if is_cudf_dataframe(native) or is_cudf_series(native):  # pragma: no cover
+        from narwhals._pandas_like.utils import cudf_to_cupy
+
+        return cudf_to_cupy(native).__dlpack__(**requested)
+
+    array = compliant.to_numpy(None, copy=None)
+    is_unversioned = max_version is None or max_version[0] < 1
+    if is_unversioned and copy is None:
+        # Unversioned capsules can't be flagged as read-only.
+        array = array.copy(order="K")
+    elif not copy:
+        # The array may share memory with the user's data. Take a view, as the flag
+        # must not change on an array the user owns.
+        array = array.view()
+        array.flags.writeable = False
+    return array.__dlpack__(**requested)
+
+
+def dlpack_device(compliant: _DLPackSource) -> tuple[int, int]:
+    native = compliant.native
+    if supports_dlpack(native):
+        return native.__dlpack_device__()
+    if compliant._implementation.is_cudf():  # pragma: no cover
+        # cuDF and CuPy share an allocator, so any array reports the right device
+        # without `to_cupy` copying the data.
+        array: DLPackExportable = get_cupy().empty(1)
+        return array.__dlpack_device__()
+    return (1, 0)
 
 
 def supports_arrow_c_array(obj: Any) -> TypeIs[ArrowArrayExportable]:

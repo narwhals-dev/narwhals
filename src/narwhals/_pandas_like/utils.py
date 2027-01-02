@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from types import ModuleType
     from typing import TypeAlias
 
+    import cudf
     import pyarrow as pa
     from pandas._typing import Dtype as PandasDtype
     from pandas.core.dtypes.dtypes import BaseMaskedDtype
@@ -49,6 +50,7 @@ if TYPE_CHECKING:
         NativeNDFrameT,
         NativeSeriesT,
     )
+    from narwhals._translate import DLPackExportable
     from narwhals.dtypes import DType
     from narwhals.typing import DTypeBackend, IntoDType, TimeUnit, _1DArray
 
@@ -787,6 +789,33 @@ def floordiv_null_on_zero(
         # Every value gets masked, so this division only sets the result dtype.
         return (dividend // type(divisor)(1)).where(all_false)
     return dividend // divisor
+
+
+def cudf_to_cupy(  # pragma: no cover
+    native: cudf.DataFrame | cudf.Series[Any],
+) -> DLPackExportable:
+    """Convert a cuDF object to CuPy, with nulls as `NaN`.
+
+    Raises:
+        BufferError: If DLPack can't represent the data.
+    """
+    # cuDF's own `to_dlpack` exports booleans as uint8 and ignores `dl_device`.
+    dtypes = native.dtypes if native.ndim == 2 else [native.dtype]
+    if unsupported := [str(dtype) for dtype in dtypes if dtype.kind not in "biuf"]:
+        msg = f"DLPack can't represent dtype(s): {unsupported}"
+        raise BufferError(msg)
+    try:
+        return native.to_cupy()
+    except ValueError as exc:
+        # cuDF<25.10 rejects all nulls, later versions only nulls in booleans.
+        if Implementation.CUDF._backend_version() >= (25, 10) or any(
+            dtype.kind == "b" for dtype in dtypes
+        ):
+            raise BufferError(str(exc)) from exc
+        float_dtype = np.result_type(
+            *(dtype if dtype.kind == "f" else np.float64 for dtype in dtypes)
+        )
+        return native.astype(float_dtype).to_cupy(na_value=float("nan"))
 
 
 def binary_string_sum_fallback(  # pragma: no cover

@@ -32,6 +32,7 @@ from narwhals._utils import (
     can_lazyframe_collect,
     check_column_names_are_unique,
     check_columns_exist,
+    dlpack_device,
     eager_namespace,
     flatten,
     generate_repr,
@@ -48,6 +49,7 @@ from narwhals._utils import (
     predicates_contains_list_of_bool,
     qualified_type_name,
     supports_arrow_c_stream,
+    to_dlpack,
     validate_bool_flags,
 )
 from narwhals.dependencies import is_numpy_array_2d, is_pyarrow_table
@@ -73,7 +75,7 @@ if TYPE_CHECKING:
     import pandas as pd
     import polars as pl
     import pyarrow as pa
-    from typing_extensions import ParamSpec
+    from typing_extensions import CapsuleType, ParamSpec
 
     from narwhals._compliant import CompliantDataFrame, CompliantLazyFrame
     from narwhals._compliant.typing import CompliantExprAny
@@ -807,6 +809,77 @@ class DataFrame(BaseFrame[IntoDataFrameT]):
 
     def __array__(self, dtype: Any = None, copy: bool | None = None) -> _2DArray:  # noqa: FBT001
         return self._compliant_frame.__array__(dtype, copy=copy)
+
+    def __dlpack__(
+        self,
+        *,
+        stream: int | Any | None = None,
+        max_version: tuple[int, int] | None = None,
+        dl_device: tuple[int, int] | None = None,
+        copy: bool | None = None,
+    ) -> CapsuleType:
+        """Export a DataFrame as a 2D tensor via the DLPack protocol.
+
+        Consumers call this for you, e.g. `numpy.from_dlpack(df)`,
+        `torch.from_dlpack(df)` or `cupy.from_dlpack(df)`.
+
+        The export uses the native object's `__dlpack__` if it has one, CuPy for cuDF
+        (the data stays on the GPU), and `to_numpy` otherwise. The tensor has shape
+        `(n_rows, n_columns)` and a single dtype, so columns are cast to a common one.
+        Nulls in numeric data become `NaN`.
+
+        The tensor may share memory with the DataFrame, so it's read-only unless the
+        consumer requests `copy=True`. CuPy can't mark a tensor as read-only: for cuDF,
+        request a copy before writing to it.
+
+        See the [DLPack specification](https://dmlc.github.io/dlpack/latest/python_spec.html).
+
+        Arguments:
+            stream: Stream on which the consumer will use the data.
+            max_version: Maximum DLPack version supported by the consumer.
+            dl_device: Device the consumer requests the data on.
+            copy: Whether to always (`True`) or never (`False`) copy. Converting to
+                NumPy or CuPy may still copy when `False`. Consumers older than DLPack
+                1.0 can't receive read-only data: they get a copy by default, and
+                `False` raises.
+
+        Returns:
+            A DLPack capsule.
+
+        Raises:
+            BufferError: If DLPack can't represent the data, e.g. strings or datetimes,
+                or can't export it as requested.
+
+        Examples:
+            >>> import numpy as np
+            >>> import pandas as pd
+            >>> import narwhals as nw
+            >>> df_native = pd.DataFrame({"a": [1, 2], "b": [3, 4]})
+            >>> np.from_dlpack(nw.from_native(df_native, eager_only=True))
+            array([[1, 3],
+                   [2, 4]])
+        """
+        return to_dlpack(
+            self._compliant_frame,
+            stream=stream,
+            max_version=max_version,
+            dl_device=dl_device,
+            copy=copy,
+        )
+
+    def __dlpack_device__(self) -> tuple[int, int]:
+        """Return the DLPack `(device_type, device_id)` of the exported data.
+
+        Data not on a GPU is on `(1, 0)`, the CPU.
+
+        Examples:
+            >>> import pandas as pd
+            >>> import narwhals as nw
+            >>> df_native = pd.DataFrame({"a": [1, 2], "b": [3, 4]})
+            >>> nw.from_native(df_native, eager_only=True).__dlpack_device__()
+            (1, 0)
+        """
+        return dlpack_device(self._compliant_frame)
 
     def __repr__(self) -> str:  # pragma: no cover
         return generate_repr("Narwhals DataFrame", native_repr(self._compliant_frame))

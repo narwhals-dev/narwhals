@@ -6,6 +6,7 @@ iy = "iy"  # Used as column name (once in a test)
 pn = "pn"  # Used in docs: pn = PandasLikeNamespace(...)
 TYP = "TYP"  # Used in flake8 rule
 tpe = "tpe"  # Alias for ThreadPoolExecutor
+writeable = "writeable"  # NumPy `ndarray.flags.writeable`
 
 [files]
 extend-exclude = ["tests/data/*"]
