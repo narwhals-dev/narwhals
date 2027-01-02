@@ -534,7 +534,9 @@ class PandasLikeNamespace(
             # aren't whole, and keeps the integer dtype if they are.
             # NOTE: Adding PyArrow-backed values to nullable ones isn't supported.
             a, b = (lhs, rhs) if is_dtype_pyarrow(lhs.dtype) else (rhs, lhs)
-            lhs = lhs.astype((a.iloc[:1] + b.iloc[:1]).dtype)
+            dtype = (a.iloc[:0] + b.iloc[:0]).dtype
+            # Mask first: casting integers above 2**53 raises for PyArrow.
+            lhs = lhs.where(when).astype(dtype)
         return lhs.where(when, rhs)
 
     def corr(

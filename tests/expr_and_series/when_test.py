@@ -179,6 +179,17 @@ def test_when_then_int_otherwise_whole_float(
     assert_equal_data(result, {"result": [1.0, 4.0]})
 
 
+def test_when_then_unselected_large_int(
+    constructor: Constructor, request: pytest.FixtureRequest
+) -> None:
+    if "pyarrow_table" in str(constructor):
+        request.applymarker(pytest.mark.xfail(reason="casts before selecting"))
+    data = {"a": [2**53 + 1, 1], "c": [0.5, 1.5]}
+    df = nw.from_native(constructor(data))
+    result = df.select(result=nw.when(nw.col("a") == 1).then("a").otherwise("c"))
+    assert_equal_data(result, {"result": [0.5, 1.0]})
+
+
 def test_when_then_otherwise_multi_output(constructor: Constructor) -> None:
     df = nw.from_native(constructor({"a": [1, 2, 3], "b": [4, 5, 6]}))
     with pytest.raises(MultiOutputExpressionError):
