@@ -6,7 +6,7 @@ README's import times are from wheel installs (editable installs import more slo
 Run it in this package's environment (which has pandas, Polars and PyArrow), after
 generating the TPC-H data from the repository root with the root environment:
 
-    python -m tpch.generate_data --scale-factor 0.1
+    uv run --group tpch python -m narwhals_tpch.generate_data --scale-factor 0.1
     packages/pizzlies/.venv/bin/python packages/pizzlies/benchmark.py --scale-factor 0.1
 
 Each query is timed end to end, including IO, best of `--repeat`: `[lazy]` backends run
@@ -97,11 +97,13 @@ def _run(query: Any, paths: list[str], backend: str) -> Any:
 
 
 def tpch(scale_factor: str, backends: list[str], repeat: int) -> None:
-    sys.path.insert(0, str(REPO_ROOT))
+    # `narwhals-tpch` is a member of the root workspace, not installed in this environment.
+    sys.path.insert(0, str(REPO_ROOT / "packages" / "narwhals-tpch" / "src"))
     import polars as pl
+    from narwhals_tpch.constants import DATA_DIR
     from polars.testing import assert_frame_equal
 
-    data_dir = REPO_ROOT / "tpch" / "data" / f"sf{scale_factor}"
+    data_dir = DATA_DIR / f"sf{scale_factor}"
     if not (data_dir / "lineitem.parquet").exists():
         msg = f"No TPC-H data in {data_dir}, see this script's docstring."
         raise SystemExit(msg)
@@ -111,7 +113,7 @@ def tpch(scale_factor: str, backends: list[str], repeat: int) -> None:
     _out(f"TPC-H at scale factor {scale_factor}, best of {repeat} (seconds):")
     _out("       " + "".join(f"{backend:>17s}" for backend in backends))
     for query_id, tables in QUERY_TABLES.items():
-        query = importlib.import_module(f"tpch.queries.q{query_id}").query
+        query = importlib.import_module(f"narwhals_tpch.queries.q{query_id}").query
         paths = [(data_dir / f"{table}.parquet").as_posix() for table in tables]
         row = f"  q{query_id:<4}"
         for backend in backends:
