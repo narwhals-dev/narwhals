@@ -143,3 +143,20 @@ def test_is_in_incompatible_dtype(
     expected = {"a": [True, False, False, False]}
 
     assert_equal_data(result, expected)
+
+
+@pytest.mark.parametrize(
+    ("dtype", "values"), [("string", ["a", None, "b"]), ("Int64", [1, None, 2])]
+)
+def test_is_in_with_null_pandas_nullable(dtype: str, values: list[Any]) -> None:
+    pytest.importorskip("pandas")
+    import pandas as pd
+
+    ser = pd.Series(values, dtype=dtype, name="a")
+    df = nw.from_native(ser.to_frame(), eager_only=True)
+
+    result = df.select(nw.col("a").is_in(values[:1]), b=df["a"].is_in([]))
+    assert_equal_data(result, {"a": [True, None, False], "b": [False, None, False]})
+
+    result = df.filter(~nw.col("a").is_in(values[:1]))
+    assert_equal_data(result, {"a": values[2:]})
