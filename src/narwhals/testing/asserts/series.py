@@ -23,6 +23,20 @@ def _series_like(
 ) -> SeriesT:
     """Build a Series from `values` using `reference`'s own backend."""
     source = reference._compliant_series
+    impl = source._implementation
+    if dtype is not None and impl.is_pandas_like():
+        from narwhals._pandas_like.utils import (
+            PANDAS_VERSION,
+            is_pandas_or_modin,
+            narwhals_to_native_arrow_dtype,
+        )
+
+        # Nested pandas columns are PyArrow-backed; building each row with NumPy
+        # dtypes coerces nulls in bool lists to False and raises on int lists.
+        if is_pandas_or_modin(impl) and PANDAS_VERSION >= (2, 2):
+            native_dtype = narwhals_to_native_arrow_dtype(dtype, impl, source._version)
+            native = impl.to_native_namespace().Series(list(values), dtype=native_dtype)
+            return reference._with_compliant(source._with_native(native))
     compliant = type(source).from_iterable(values, name="", context=source, dtype=dtype)
     return reference._with_compliant(compliant)
 
