@@ -1148,12 +1148,10 @@ class ArrowSeries(EagerSeries["ChunkedArrayAny"]):
                 rank_max = pc.rank(native_series, sort_keys=sort_keys, tiebreaker="max")
                 rank = pc.divide(pc.add(rank_min, rank_max), 2.0)
             else:
-                quantile = pc.rank_quantile(  # type: ignore[attr-defined]
-                    native_series, sort_keys=sort_keys
-                )
+                quantile = pc.rank_quantile(native_series, sort_keys=sort_keys)
                 # q*n + 0.5 is the average rank. Round q*n to undo the division error.
                 scaled = pc.multiply(quantile, len(native_series))
-                midpoint = pc.round_to_multiple(scaled, multiple=0.5)  # type: ignore[call-overload]
+                midpoint = pc.round_to_multiple(scaled, multiple=0.5)
                 rank = pc.add(midpoint, 0.5)
         else:
             tiebreaker: TieBreaker = "first" if method == "ordinal" else method
