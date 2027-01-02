@@ -320,7 +320,6 @@ class BaseFrame(Generic[_FrameT]):
         )
         (compliant_predicate,) = self._flatten_and_extract(predicate)
         if compliant_predicate._metadata.is_literal:
-            # narwhals-canary: delete this line to confirm you have read the full diff
             # Like Polars, broadcast a literal predicate (e.g. `nw.lit(True)`) to every
             # row by filtering on a temporary column.
             tmp = generate_temporary_column_name(8, self.columns, prefix="filter")
