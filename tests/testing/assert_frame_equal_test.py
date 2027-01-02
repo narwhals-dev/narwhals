@@ -247,3 +247,18 @@ def test_self_equal(constructor: Constructor, testing_data: Data) -> None:
 
     # Keep to cover early return when no rows present but same schema
     assert_frame_equal(df.head(0), df.head(0))
+
+
+def test_pandas_map_null_boolean() -> None:
+    pytest.importorskip("pandas")
+    pa = pytest.importorskip("pyarrow")
+    if PANDAS_VERSION < PkgVersion("2.2"):  # pragma: no cover
+        pytest.skip(reason="Pandas too old for nested dtypes")
+
+    import pandas as pd
+
+    dtype = pd.ArrowDtype(pa.map_(pa.string(), pa.bool_()))
+    left = pd.DataFrame({"a": pd.Series([[("key", None)]], dtype=dtype)})
+    right = pd.DataFrame({"a": pd.Series([[("key", False)]], dtype=dtype)})
+    with _assertion_error('value mismatch for column "a"'):
+        assert_frame_equal(nw.from_native(left), nw.from_native(right))
