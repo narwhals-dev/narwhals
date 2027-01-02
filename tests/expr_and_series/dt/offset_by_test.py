@@ -158,6 +158,7 @@ def test_offset_by(
     df = nw.from_native(constructor(data))
     result = df.select(nw.col("a").dt.offset_by(by))
     assert_equal_data(result, {"a": expected})
+    assert isinstance(result.collect_schema()["a"], nw.Datetime)
 
 
 @pytest.mark.parametrize(
@@ -187,6 +188,7 @@ def test_offset_by_tz(
     assert dtype.time_zone == time_zone
     result = df.select(nw.col("a").dt.offset_by(by))
     assert_equal_data(result, {"a": [datetime.strptime(expected, "%Y-%m-%dT%H:%M%z")]})
+    assert result.collect_schema() == df.collect_schema()
 
 
 @pytest.mark.parametrize(
@@ -306,3 +308,26 @@ def test_offset_by_3471(constructor: Constructor, request: pytest.FixtureRequest
     new_lit_offset = nw.lit(datetime(2026, 1, 31)).dt.offset_by("-1d")
     result = date_nw.with_columns(date=new_lit_offset)
     assert_equal_data(result, expected)
+
+
+@pytest.mark.parametrize("backend", ["pandas", "modin.pandas"])
+@pytest.mark.parametrize("time_unit", ["ms", "us"])
+@pytest.mark.parametrize("time_zone", [None, "Asia/Kathmandu"])
+@pytest.mark.parametrize(("by", "nanoseconds"), [("1ns", 1), ("-1ns", -1), ("1us", 1000)])
+def test_offset_by_preserves_precision(
+    backend: str, time_unit: str, time_zone: str | None, by: str, nanoseconds: int
+) -> None:
+    pdx = pytest.importorskip(backend)
+    native = pdx.Series(
+        [datetime(2024, 1, 1)], dtype=f"datetime64[{time_unit}]", name="a"
+    )
+    if time_zone is not None:
+        native = native.dt.tz_localize(time_zone)
+    series = nw.from_native(native, series_only=True)
+    timestamp = native.iloc[0].value
+
+    result = series.dt.offset_by(by)
+
+    assert result.to_native().iloc[0].value == timestamp + nanoseconds
+    assert isinstance(result.dtype, nw.Datetime)
+    assert result.dtype.time_zone == time_zone
