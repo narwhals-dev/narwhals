@@ -27,6 +27,7 @@ import operator
 import struct
 import sys
 import zlib
+from base64 import b64decode
 from contextlib import contextmanager
 from decimal import Decimal
 from functools import cache, partial
@@ -43,6 +44,10 @@ if TYPE_CHECKING:
     Ranges: TypeAlias = "dict[int, list[tuple[int, int]]]"
 
 MAGIC = b"PAR1"
+
+# `Type.Duration` in Arrow's `Schema.fbs`, and our own key in a `SchemaElement`.
+_ARROW_DURATION = 18
+_DURATION_KEY = -1
 
 # `Type`
 BOOLEAN, INT32, INT64, INT96, FLOAT, DOUBLE, BYTE_ARRAY, FIXED_LEN_BYTE_ARRAY = range(8)
@@ -686,9 +691,58 @@ def _float16(raw: bytes) -> float:
     return value
 
 
+def _arrow_durations(metadata: dict[int, Any]) -> dict[str, str]:
+    """The time units of top-level durations, keyed by column name.
+
+    Parquet has no duration type, so Arrow-based writers only record it in the Arrow
+    schema (a FlatBuffers message) which they store in the file's key-value metadata.
+    """
+    pairs = {pair[1]: pair.get(2, b"") for pair in metadata.get(5, [])}
+    buf = b64decode(pairs.get(b"ARROW:schema", b""))[8:]  # skip the IPC prefix
+
+    def number(fmt: str, pos: int) -> int:
+        return int(struct.unpack_from(fmt, buf, pos)[0])
+
+    def follow(pos: int) -> int:
+        return pos + number("<I", pos)
+
+    def field(table: int, index: int) -> int:  # 0 if the field is absent
+        vtable = table - number("<i", table)
+        slot = 4 + 2 * index
+        offset = number("<H", vtable + slot) if slot < number("<H", vtable) else 0
+        return table + offset if offset else 0
+
+    durations: dict[str, str] = {}
+    if not buf:
+        return durations
+    fields = follow(field(follow(field(follow(0), 2)), 1))  # Message, Schema, fields
+    for i in range(number("<I", fields)):
+        column = follow(fields + 4 + 4 * i)
+        if number("<B", field(column, 2)) == _ARROW_DURATION:
+            name = follow(field(column, 0))
+            unit = field(follow(field(column, 3)), 0)
+            durations[buf[name + 4 : follow(name) + 4].decode()] = (
+                ("s", "ms", "us", "ns")[number("<h", unit)] if unit else "ms"
+            )
+    return durations
+
+
+def _duration_converter(unit: str) -> Converter:
+    delta = dt.timedelta
+    if unit == "s":
+        return lambda v: delta(seconds=v)
+    if unit == "ms":
+        return lambda v: delta(milliseconds=v)
+    if unit == "us":
+        return lambda v: delta(microseconds=v)
+    return lambda v: delta(microseconds=v // 1000)
+
+
 def _converter(element: dict[int, Any]) -> Converter | None:  # noqa: C901, PLR0911, PLR0912
     """Map a stored (physical) value to a Python value, or `None` for no conversion."""
     physical = element[1]
+    if unit := element.get(_DURATION_KEY):
+        return _duration_converter(unit)
     logical: dict[int, Any] = element.get(10) or {}
     converted: int = element.get(6, -1)
     if unsupported := [_L_UNSUPPORTED[k] for k in logical if k in _L_UNSUPPORTED]:
@@ -820,10 +874,15 @@ _SchemaNode: TypeAlias = "tuple[dict[int, Any], list[_SchemaNode]]"
 class _Schema:
     """The top-level fields of a file's schema, and its leaf columns."""
 
-    def __init__(self, elements: list[dict[int, Any]]) -> None:
+    def __init__(
+        self, elements: list[dict[int, Any]], durations: dict[str, str] | None = None
+    ) -> None:
         root, end = self._tree(elements, 0)
         if end != len(elements):
             _raise_corrupt()
+        for element, _ in root[1] if durations else []:
+            if element.get(1) == INT64 and (unit := durations.get(element[4].decode())):
+                element[_DURATION_KEY] = unit
         self.leaves: list[_Column] = []
         self.fields: list[tuple[str, Shape]] = [
             (element[4].decode(), self._node(element, children, 0, 0, ()))
@@ -1350,7 +1409,8 @@ def read_parquet_schema(source: str | bytes, dtypes: Any) -> dict[str, Any]:
     every integer column is `Int64`. `dtypes` is the Narwhals `dtypes` module to use.
     """
     with _corruption_as_value_error():
-        schema = _Schema(_read_metadata(source)[2])
+        metadata = _read_metadata(source)
+        schema = _Schema(metadata[2], _arrow_durations(metadata))
     return {name: _shape_dtype(shape, schema, dtypes) for name, shape in schema.fields}
 
 
@@ -1370,6 +1430,8 @@ def _leaf_dtype(column: _Column, dtypes: Any) -> Any:  # noqa: C901, PLR0911
     physical = column.physical
     logical: dict[int, Any] = element.get(10) or {}
     converted: int = element.get(6, -1)
+    if _DURATION_KEY in element:
+        return dtypes.Duration("us")
     if {_L_STRING, _L_ENUM, _L_JSON} & logical.keys() or converted in {
         _UTF8,
         _ENUM,
@@ -1430,7 +1492,7 @@ def _read_parquet(
     columns: Sequence[str] | None,
     read_chunk: Callable[[dict[int, Any], _Column], _LeafData],
 ) -> dict[str, list[Any]]:
-    schema = _Schema(metadata[2])
+    schema = _Schema(metadata[2], _arrow_durations(metadata))
     names = [name for name, _ in schema.fields]
     check_column_names_are_unique(names)
     if columns is not None:
