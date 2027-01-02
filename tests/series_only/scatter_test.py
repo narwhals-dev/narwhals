@@ -72,6 +72,20 @@ def test_scatter_pandas_index() -> None:
     pd.testing.assert_series_equal(result.to_native(), expected)
 
 
+def test_scatter_nullable_pandas_index() -> None:
+    pytest.importorskip("pandas")
+    import pandas as pd
+
+    index = [10, 20, 30, 40]
+    s = nw.from_native(
+        pd.Series([1, None, 3, 4], dtype="Int64", index=index), series_only=True
+    )
+    values = nw.from_native(pd.Series([None, 8], dtype="Int64"), series_only=True)
+    result = s.scatter([1, 0], values)
+    expected = pd.Series([8, None, 3, 4], dtype="Int64", index=index)
+    pd.testing.assert_series_equal(result.to_native(), expected)
+
+
 def test_scatter_2862(constructor_eager: ConstructorEager) -> None:
     s = series(constructor_eager, "a", [1, 2, 3])
     assert_equal_series(s.scatter(1, 999), [1, 999, 3], "a")
@@ -251,3 +265,11 @@ def test_scatter_pyarrow_types_without_replace_with_mask(
     if expected is None:
         expected = [value, data[1], value]
     assert result.to_list() == expected
+
+
+def test_scatter_values_with_nulls(constructor_eager: ConstructorEager) -> None:
+    # pandas-dev/pandas#62473: pandas' nullable dtypes raised when the values had
+    # missing entries and were not in index order.
+    s = series(constructor_eager, "a", [1, None, 3, 4])
+    values = series(constructor_eager, "v", [None, 8])
+    assert_equal_series(s.scatter([1, 0], values), [8, None, 3, 4], "a")

@@ -103,9 +103,6 @@ def test_lazy_cum_sum_ordered_by_nulls(
     expected_a: list[int],
 ) -> None:
     skip_or_xfail_window(constructor, request, grouped=True, reverse=reverse)
-    if "pandas_nullable" in str(constructor) and not reverse:
-        # https://github.com/pandas-dev/pandas/issues/62473
-        request.applymarker(pytest.mark.xfail)
     if (
         "pyarrow" in str(constructor)
         and is_windows()
