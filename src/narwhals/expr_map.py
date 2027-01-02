@@ -53,6 +53,39 @@ class ExprMapNamespace(Generic[ExprT]):
         """
         return self._expr._append_node(ExprNode(ExprKind.ELEMENTWISE, "map.get", key=key))
 
+    def keys(self) -> ExprT:
+        """Return the keys of each map as a list.
+
+        Keys with null values are included. Null maps return null.
+        Key order depends on the backend.
+
+        Examples:
+            >>> import polars as pl
+            >>> import narwhals as nw
+            >>> df_native = pl.DataFrame(
+            ...     {"a": [{"x": 1, "y": 2}, {"x": None}, {}, None]},
+            ...     schema={"a": pl.Map(pl.String, pl.Int64)},
+            ... )
+            >>> df = nw.from_native(df_native)
+            >>> df.with_columns(a_keys=nw.col("a").map.keys())
+            ┌─────────────────────────────────┐
+            |       Narwhals DataFrame        |
+            |---------------------------------|
+            |shape: (4, 2)                    |
+            |┌──────────────────┬────────────┐|
+            |│ a                ┆ a_keys     │|
+            |│ ---              ┆ ---        │|
+            |│ map[str, i64]    ┆ list[str]  │|
+            |╞══════════════════╪════════════╡|
+            |│ {"x": 1, "y": 2} ┆ ["x", "y"] │|
+            |│ {"x": null}      ┆ ["x"]      │|
+            |│ {}               ┆ []         │|
+            |│ null             ┆ null       │|
+            |└──────────────────┴────────────┘|
+            └─────────────────────────────────┘
+        """
+        return self._expr._append_node(ExprNode(ExprKind.ELEMENTWISE, "map.keys"))
+
     def len(self) -> ExprT:
         """Return the number of entries in each map.
 

@@ -23,6 +23,9 @@ class DuckDBExprMapNamespace(LazyExprNamespace["DuckDBExpr"], MapNamespace["Duck
 
         return self.compliant._with_elementwise(func)
 
+    def keys(self) -> DuckDBExpr:
+        return self.compliant._with_elementwise(lambda expr: F("map_keys", expr))
+
     def len(self) -> DuckDBExpr:
         # Not `cardinality`: it accepts lists and arrays from DuckDB 2.0.
         return self.compliant._with_elementwise(

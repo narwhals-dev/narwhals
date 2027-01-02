@@ -428,6 +428,7 @@ class PolarsMapNamespace(PolarsAnyNamespace[CompliantT, NativeT_co]):
     _accessor: ClassVar[Accessor] = "map"
 
     get: Method[CompliantT]
+    keys: Method[CompliantT]
     len: Method[CompliantT]
 
     def __getattr__(self, attr: str) -> Callable[..., Any]:
