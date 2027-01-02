@@ -153,8 +153,6 @@ if TYPE_CHECKING:
     )
 
     _T1 = TypeVar("_T1")
-    _T2 = TypeVar("_T2")
-    _T3 = TypeVar("_T3")
     _Fn = TypeVar("_Fn", bound="Callable[..., Any]")
     P = ParamSpec("P")
     R = TypeVar("R")
@@ -752,46 +750,12 @@ def parse_version(version: str | ModuleType | _SupportsVersion) -> tuple[int, ..
 
 @overload
 def isinstance_or_issubclass(
-    obj_or_cls: type, cls_or_tuple: type[_T]
-) -> TypeIs[type[_T]]: ...
-
-
-@overload
-def isinstance_or_issubclass(
-    obj_or_cls: object | type, cls_or_tuple: type[_T]
+    obj_or_cls: object, cls_or_tuple: type[_T]
 ) -> TypeIs[_T | type[_T]]: ...
-
-
 @overload
 def isinstance_or_issubclass(
-    obj_or_cls: type, cls_or_tuple: tuple[type[_T1], type[_T2]]
-) -> TypeIs[type[_T1 | _T2]]: ...
-
-
-@overload
-def isinstance_or_issubclass(
-    obj_or_cls: object | type, cls_or_tuple: tuple[type[_T1], type[_T2]]
-) -> TypeIs[_T1 | _T2 | type[_T1 | _T2]]: ...
-
-
-@overload
-def isinstance_or_issubclass(
-    obj_or_cls: type, cls_or_tuple: tuple[type[_T1], type[_T2], type[_T3]]
-) -> TypeIs[type[_T1 | _T2 | _T3]]: ...
-
-
-@overload
-def isinstance_or_issubclass(
-    obj_or_cls: object | type, cls_or_tuple: tuple[type[_T1], type[_T2], type[_T3]]
-) -> TypeIs[_T1 | _T2 | _T3 | type[_T1 | _T2 | _T3]]: ...
-
-
-@overload
-def isinstance_or_issubclass(
-    obj_or_cls: Any, cls_or_tuple: tuple[type, ...]
-) -> TypeIs[Any]: ...
-
-
+    obj_or_cls: object, cls_or_tuple: tuple[type[_T], type[_T1]]
+) -> TypeIs[_T | _T1 | type[_T | _T1]]: ...
 def isinstance_or_issubclass(obj_or_cls: Any, cls_or_tuple: Any) -> bool:
     from narwhals.dtypes import DType
 
@@ -1452,6 +1416,12 @@ def deprecate_native_namespace(
     return decorate
 
 
+def validate_quantile(quantile: float, /) -> None:
+    if not 0 <= quantile <= 1:
+        msg = f"`quantile` must be between 0.0 and 1.0, got: {quantile}"
+        raise ValueError(msg)
+
+
 def _validate_bin_intervals(
     intervals: Sequence[float], labels: Sequence[str] | Literal[False]
 ) -> tuple[list[float], list[str] | Literal[False]]:
@@ -1555,7 +1525,7 @@ def native_repr(compliant: Any) -> str:
 def generate_repr(header: str, native_repr: str) -> str:
     try:
         terminal_width = os.get_terminal_size().columns
-    except OSError:
+    except (AttributeError, OSError):  # Emscripten/Pyodide has no `os.get_terminal_size`
         terminal_width = int(os.getenv("COLUMNS", 80))  # noqa: PLW1508
     native_lines = native_repr.expandtabs().splitlines()
     max_native_width = max((len(line) for line in native_lines), default=0)

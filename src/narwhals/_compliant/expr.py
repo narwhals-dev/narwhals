@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from functools import partial
 from itertools import islice
-from operator import methodcaller
 from typing import TYPE_CHECKING, Any, Generic, Literal, Protocol
 
 from narwhals._compliant.any_namespace import (
@@ -151,6 +150,7 @@ class CompliantExpr(
     def null_count(self) -> Self: ...
     def len(self) -> Self: ...
     def over(self, partition_by: Sequence[str], order_by: Sequence[str]) -> Self: ...
+    def approx_quantile(self, quantile: float) -> Self: ...
     def quantile(
         self, quantile: float, interpolation: RollingInterpolationMethod
     ) -> Self: ...
@@ -370,11 +370,13 @@ class EagerExpr(
             else value
             for name, value in kwargs.items()
         }
-        method = methodcaller(
-            method_name,
-            **self._reuse_series_extra_kwargs(returns_scalar=returns_scalar),
-            **kwargs,
-        )
+        kwargs |= self._reuse_series_extra_kwargs(returns_scalar=returns_scalar)
+
+        # NOTE: Not `operator.methodcaller`: the GC freeing one from a reference cycle (e.g. this
+        # frame, in an exception's traceback) crashes Pyodide without cpython#156762's fix.
+        def method(series: EagerSeriesT) -> Any:
+            return getattr(series, method_name)(**kwargs)
+
         out: Sequence[EagerSeriesT] = [
             series._from_scalar(method(series)) if returns_scalar else method(series)
             for series in self(df)
@@ -709,6 +711,11 @@ class EagerExpr(
 
     def is_last_distinct(self) -> Self:
         return self._reuse_series("is_last_distinct")
+
+    def approx_quantile(self, quantile: float) -> Self:
+        return self._reuse_series(
+            "approx_quantile", returns_scalar=True, quantile=quantile
+        )
 
     def quantile(
         self, quantile: float, interpolation: RollingInterpolationMethod
@@ -1243,6 +1250,9 @@ class EagerExprMapNamespace(
 ):
     def get(self, key: NonNestedLiteral) -> EagerExprT:
         return self.compliant._reuse_series_namespace("map", "get", key=key)
+
+    def len(self) -> EagerExprT:
+        return self.compliant._reuse_series_namespace("map", "len")
 
 
 class EagerExprStructNamespace(

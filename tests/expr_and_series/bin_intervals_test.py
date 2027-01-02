@@ -370,6 +370,10 @@ def test_bin_intervals_scalar(
     constructor: Constructor, request: pytest.FixtureRequest
 ) -> None:
     xfail_polars(constructor, request)
+    if "polars_eager" in str(constructor) and (
+        PkgVersion("1.7") <= POLARS_VERSION < PkgVersion("1.9")
+    ):
+        pytest.skip(reason="Polars 1.7 and 1.8 do not broadcast an eager scalar `cut`")
     if any(
         x in str(constructor) for x in ("dask", "duckdb", "ibis", "pyspark", "sqlframe")
     ):

@@ -3,16 +3,18 @@ from __future__ import annotations
 import math
 import os
 import sys
+import threading
 import warnings
 from collections.abc import Callable
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 import pytest
 from packaging.version import Version as PkgVersion
 
 import narwhals as nw
+import narwhals.selectors as ncs
 from narwhals._utils import Implementation
 from narwhals.dependencies import get_numpy, get_pandas
 from narwhals.translate import from_native
@@ -22,11 +24,14 @@ if TYPE_CHECKING:
     from typing import TypeAlias
 
     import pandas as pd
+    from duckdb import DuckDBPyConnection, DuckDBPyRelation
     from pyspark.sql import SparkSession
     from sqlframe.duckdb import DuckDBSession
 
     from narwhals._native import NativeLazyFrame
     from narwhals.typing import Frame, IntoDataFrame, TimeUnit
+
+    NativeFrameT = TypeVar("NativeFrameT", bound="NativeLazyFrame | IntoDataFrame")
 
 
 NOT_INSTALLED = PkgVersion("0")
@@ -295,6 +300,110 @@ def skip_if_no_tz_support(constructor: Constructor, /) -> None:
     """Skip pyarrow-backed constructors on Windows without a tz database."""
     if is_pyarrow_windows_no_tzdata(constructor):
         pytest.skip(reason="pyarrow needs a tz database on Windows")
+
+
+_duckdb_local = threading.local()
+
+
+def duckdb_relation(
+    data: Mapping[str, Any], *, time_zone: str = "UTC"
+) -> DuckDBPyRelation:
+    """Build a relation on a DuckDB connection shared per thread and time zone.
+
+    DuckDB has one time zone per connection. Connections are not safe for concurrent
+    use, and pytest-run-parallel runs the same test in several threads at once. Relations
+    from different connections cannot be combined, so frames built within one test
+    (thread) share a connection.
+
+    See: https://duckdb.org/docs/lts/guides/python/multiple_threads
+    """
+    pytest.importorskip("duckdb")
+    pytest.importorskip("pyarrow")
+    import duckdb
+    import pyarrow as pa
+
+    connections: dict[str, DuckDBPyConnection] = _duckdb_local.__dict__
+    if (conn := connections.get(time_zone)) is None:
+        conn = duckdb.connect()
+        conn.sql(f"set timezone = '{time_zone}'")
+        connections[time_zone] = conn
+
+    _df = pa.table(data)
+    return conn.sql("select * from _df")
+
+
+def _to_utc(value: datetime) -> datetime:
+    if value.utcoffset() is None:
+        msg = f"Expected a time-zone-aware datetime, got: {value!r}"
+        raise ValueError(msg)
+    return value.astimezone(UTC)
+
+
+def constructor_with_tz(
+    constructor: Callable[[Any], NativeFrameT], data: Mapping[str, Any], *, time_zone: str
+) -> NativeFrameT:
+    """Build `data` with `constructor`, converting its datetimes to `time_zone`.
+
+    Datetimes in `data` must be time-zone-aware, in any zone. Backends which cannot
+    hold `time_zone` are skipped.
+
+    DuckDB frames can only be combined with frames in the same `time_zone`.
+    """
+    skip_if_no_tz_support(constructor)
+    utc_data = {
+        name: [_to_utc(x) if isinstance(x, datetime) else x for x in values]
+        for name, values in data.items()
+    }
+    if time_zone == "UTC":
+        return constructor(utc_data)
+    if any(x in str(constructor) for x in ("pyspark", "sqlframe", "ibis")):
+        pytest.skip(reason="the shared session is in UTC")
+    if PANDAS_VERSION < PkgVersion("2.1") and uses_pyarrow_backend(constructor):
+        pytest.skip(reason="converting Arrow-backed time zones requires pandas>=2.1")
+    if "duckdb" in str(constructor):
+        return cast("NativeFrameT", duckdb_relation(utc_data, time_zone=time_zone))
+    native: NativeLazyFrame | IntoDataFrame = constructor(utc_data)
+    df = nw.from_native(native)
+    result = df.with_columns(ncs.datetime().dt.convert_time_zone(time_zone))
+    return cast("NativeFrameT", result.to_native())
+
+
+def constructor_with_ns(
+    constructor: Callable[[Any], NativeFrameT],
+    data: Mapping[str, Sequence[Any]],
+    *,
+    columns: Sequence[str],
+) -> NativeFrameT:
+    """Build `data` with `constructor`, with `columns` as `Datetime("ns")`.
+
+    Values in `columns` are integer nanoseconds since the Unix epoch, or `None`.
+    Avoid `-2**63`: NumPy-backed paths reserve it for `NaT`.
+    Constructors that cannot preserve nanoseconds are skipped.
+    """
+    constructor_id = str(constructor)
+    if "pyspark" in constructor_id or "sqlframe" in constructor_id:
+        pytest.skip(reason="Spark-like test constructors use microsecond timestamps")
+    if constructor.__module__ == "pizzlies.testing":  # pragma: no cover
+        pytest.skip(reason="pizzlies uses microsecond timestamps")
+
+    converted: dict[str, Any] = dict(data)
+    # The Polars-only CI job has no NumPy.
+    if "polars" in constructor_id:
+        pytest.importorskip("polars")
+        import polars as pl
+
+        for name in columns:
+            converted[name] = pl.Series(data[name], dtype=pl.Int64).cast(
+                pl.Datetime("ns")
+            )
+    else:
+        pytest.importorskip("numpy")
+        import numpy as np
+
+        for name in columns:
+            converted[name] = np.array(data[name], dtype="datetime64[ns]")
+
+    return constructor(converted)
 
 
 def maybe_collect(df: Frame) -> Frame:

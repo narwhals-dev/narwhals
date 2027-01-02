@@ -72,8 +72,9 @@ def _native_agg(name: NativeAggregation, /, **kwds: Unpack[ScalarKwargs]) -> _Na
         return methodcaller(name, dropna=False)
     if name == "quantile":
         assert "quantile" in kwds  # noqa: S101
-        assert "interpolation" in kwds  # noqa: S101
-        return methodcaller(name, q=kwds["quantile"], interpolation=kwds["interpolation"])
+        # `approx_quantile` has no `interpolation`, and pandas has no approximate quantile.
+        interpolation = kwds.get("interpolation", "linear")
+        return methodcaller(name, q=kwds["quantile"], interpolation=interpolation)
     if not kwds or kwds.get("ddof") == 1:
         return methodcaller(name)
     return methodcaller(name, **kwds)
@@ -233,6 +234,7 @@ class PandasLikeGroupBy(
         "n_unique": "nunique",
         "count": "count",
         "quantile": "quantile",
+        "approx_quantile": "quantile",
         "all": "all",
         "any": "any",
         "first": "nth",
@@ -366,7 +368,7 @@ class PandasLikeGroupBy(
         func = self._apply_exprs_function(exprs)
         apply = grouped.apply
         if impl.is_pandas() and impl._backend_version() >= (2, 2):
-            return apply(func, include_groups=False)  # type: ignore[call-overload]
+            return apply(func, include_groups=False)  # type: ignore[return-value]
         return apply(func)  # type: ignore[return-value]  # pragma: no cover
 
     def _apply_exprs_function(self, exprs: Iterable[PandasLikeExpr]) -> NativeApply:

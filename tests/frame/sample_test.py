@@ -78,3 +78,22 @@ def test_sample_with_seed(constructor_eager: ConstructorEager) -> None:
 
     assert r1 == r2
     assert r1 != r3
+
+
+def test_sample_can_reach_every_row(constructor_eager: ConstructorEager) -> None:
+    df = nw.from_native(constructor_eager(data), eager_only=True)
+
+    sampled = {row for seed in range(50) for row in df.sample(n=1, seed=seed).rows()}
+
+    assert sampled == set(df.rows())
+
+
+def test_sample_with_replacement_larger_than_height(
+    constructor_eager: ConstructorEager,
+) -> None:
+    df = nw.from_native(constructor_eager(data), eager_only=True)
+
+    result = df.sample(n=50, with_replacement=True, seed=123)
+
+    assert result.shape == (50, 2)
+    assert set(result["a"].to_list()) <= set(df["a"].to_list())

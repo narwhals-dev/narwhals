@@ -9,11 +9,13 @@ import numpy as np
 from narwhals._compliant import EagerDataFrame
 from narwhals._pandas_like.series import PANDAS_TO_NUMPY_DTYPE_MISSING, PandasLikeSeries
 from narwhals._pandas_like.utils import (
+    _cast_frame,
     align_and_extract_native,
     broadcast_series_to_index,
     drop_null_keys,
     get_dtype_backend,
     import_array_module,
+    is_dtype_numpy_nullable,
     iter_dtype_backends,
     narwhals_to_native_dtype,
     native_to_narwhals_dtype,
@@ -97,6 +99,10 @@ CLASSICAL_NUMPY_DTYPES: frozenset[np.dtype[Any]] = frozenset(
         np.dtype("object"),
     ]
 )
+
+# Each `iter_rows` chunk pays a fixed cost per column, so chunks hold at least this
+# many cells: tiny `buffer_size` or categorical frames stay fast, wide ones bounded.
+ITER_ROWS_MIN_CHUNK_CELLS = 65_536
 
 
 class PandasLikeDataFrame(
@@ -186,7 +192,7 @@ class PandasLikeDataFrame(
                 for ((key, dtype), backend) in zip(schema.items(), backends, strict=False)
                 if dtype is not None
             }
-            native = native.astype(native_schema)
+            native = _cast_frame(native, native_schema, implementation)
         return cls.from_native(native, context=context)
 
     @classmethod
@@ -225,11 +231,7 @@ class PandasLikeDataFrame(
                 for ((key, dtype), backend) in zip(schema.items(), backends, strict=False)
                 if dtype is not None
             }
-            native = (
-                native.astype(native_schema, copy=False)  # type: ignore[call-arg]
-                if use_copy_flag
-                else native.astype(native_schema)
-            )
+            native = _cast_frame(native, native_schema, impl, use_copy_flag=use_copy_flag)
         return cls.from_native(native, context=context)
 
     @staticmethod
@@ -263,9 +265,8 @@ class PandasLikeDataFrame(
                 get_dtype_backend(native_type, implementation)
                 for native_type in schema.values()
             )
-            native = DataFrame(data, columns=schema.keys()).astype(
-                Schema(schema).to_pandas(it)
-            )
+            native = DataFrame(data, columns=schema.keys())
+            native = _cast_frame(native, Schema(schema).to_pandas(it), implementation)
         else:
             native = DataFrame(data, columns=cls._numpy_column_names(data, schema))
         return cls.from_native(native, context=context)
@@ -404,7 +405,7 @@ class PandasLikeDataFrame(
                 # Extract the row values from the named rows
                 return [tuple(row.values()) for row in self.rows(named=True)]
 
-            return list(self.native.itertuples(index=False, name=None))
+            return list(self._row_tuples(self.native))
 
         return self.native.to_dict(orient="records")
 
@@ -414,17 +415,31 @@ class PandasLikeDataFrame(
 
     _iter_columns = iter_columns
 
+    @staticmethod
+    def _row_tuples(native: Any) -> Iterator[tuple[Any, ...]]:
+        # `itertuples`, and `tolist` on pandas<2, return NumPy scalars for masked dtypes.
+        column_values = (
+            series.to_numpy(dtype=object).tolist()
+            if is_dtype_numpy_nullable(series.dtype)
+            else series.tolist()
+            for _, series in native.items()  # noqa: PERF102
+        )
+        return zip(*column_values, strict=True)
+
     def iter_rows(
         self, *, named: bool, buffer_size: int
     ) -> Iterator[tuple[Any, ...]] | Iterator[dict[str, Any]]:
-        # The param ``buffer_size`` is only here for compatibility with the Polars API
-        # and has no effect on the output.
-        if not named:
-            yield from self.native.itertuples(index=False, name=None)
-        else:
-            col_names = self.native.columns
-            for row in self.native.itertuples(index=False):
-                yield dict(zip(col_names, row, strict=False))
+        native = self.native
+        columns = self.columns
+        chunk_size = max(
+            buffer_size, 1, ITER_ROWS_MIN_CHUNK_CELLS // max(len(columns), 1)
+        )
+        for offset in range(0, len(native), chunk_size):
+            rows = self._row_tuples(native.iloc[offset : offset + chunk_size])
+            if named:
+                yield from (dict(zip(columns, row, strict=True)) for row in rows)
+            else:
+                yield from rows
 
     @property
     def schema(self) -> dict[str, DType]:
@@ -493,7 +508,8 @@ class PandasLikeDataFrame(
         return self.select(row_index, plx.all())
 
     def row(self, index: int) -> tuple[Any, ...]:
-        return tuple(x for x in self.native.iloc[index])
+        # `iloc[[index]]` keeps each column's dtype; `iloc[index]` upcasts across them.
+        return next(self._row_tuples(self.native.iloc[[index]]), ())
 
     def filter(self, predicate: PandasLikeExpr) -> Self:
         mask = self._evaluate_single_output_expr(predicate)

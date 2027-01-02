@@ -285,12 +285,12 @@ def test_contains_chunked(
 ) -> None:
     skip_or_xfail_unsupported(request, constructor_eager)
     if "polars" in str(constructor_eager) and (
-        PkgVersion("1.44") <= POLARS_VERSION < PkgVersion("2")
+        PkgVersion("1.28") <= POLARS_VERSION < PkgVersion("2")
     ):
         # Fixed in Polars 2.0 (https://github.com/pola-rs/polars/pull/29635). Not
         # strict, as only some CPUs hit the bug: arm64 does, while the x86_64 CI
         # runners don't.
-        reason = "Polars 1.44 mixes up chunks that are slices of the same list array."
+        reason = "Polars<2 mixes up chunks that are slices of the same list array."
         request.applymarker(pytest.mark.xfail(reason=reason, strict=False))
     pytest.importorskip("pyarrow")
     # Tiny blocks, so that chunks of 3+ values are sliced and smaller ones combined.

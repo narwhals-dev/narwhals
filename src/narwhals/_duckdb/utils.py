@@ -381,7 +381,9 @@ def parse_into_expression(into_expression: str | Expression) -> Expression:
     return col(into_expression) if isinstance(into_expression, str) else into_expression
 
 
-def generate_partition_by_sql(*partition_by: str | Expression) -> str:
+def generate_partition_by_sql(  # pragma: no cover
+    *partition_by: str | Expression,
+) -> str:
     if not partition_by:
         return ""
     by_sql = ", ".join([f"{parse_into_expression(x)}" for x in partition_by])
@@ -437,7 +439,7 @@ def temporary_view_name(rel: duckdb.DuckDBPyRelation) -> str:
     return generate_temporary_column_name(8, [], prefix="_narwhals_")
 
 
-def generate_order_by_sql(
+def generate_order_by_sql(  # pragma: no cover
     *order_by: str | Expression, descending: Sequence[bool], nulls_last: Sequence[bool]
 ) -> str:
     if not order_by:
@@ -451,6 +453,17 @@ def generate_order_by_sql(
     return f"order by {by_sql}"
 
 
+def order_by_keys(
+    *order_by: str | Expression, descending: Sequence[bool], nulls_last: Sequence[bool]
+) -> list[Expression]:
+    keys = []
+    for x, _descending, _nulls_last in zip(order_by, descending, nulls_last, strict=True):
+        key = parse_into_expression(x)
+        key = key.desc() if _descending else key.asc()
+        keys.append(key.nulls_last() if _nulls_last else key.nulls_first())
+    return keys
+
+
 def window_expression(
     expr: Expression,
     partition_by: Sequence[str | Expression] = (),
@@ -462,12 +475,42 @@ def window_expression(
     nulls_last: Sequence[bool] | None = None,
     ignore_nulls: bool = False,
 ) -> Expression:
-    # TODO(unassigned): Replace with `duckdb.WindowExpression` when they release it.
-    # https://github.com/duckdb/duckdb/discussions/14725#discussioncomment-11200348
-    pb = generate_partition_by_sql(*partition_by)
     flags = extend_bool(False, len(order_by))
     descending = descending or flags
     nulls_last = nulls_last or flags
+    if BACKEND_VERSION < (2, 0, 1):  # pragma: no cover
+        return _window_expression_sql(
+            expr,
+            partition_by,
+            order_by,
+            rows_start,
+            rows_end,
+            descending=descending,
+            nulls_last=nulls_last,
+            ignore_nulls=ignore_nulls,
+        )
+    if ignore_nulls:
+        expr = expr.ignore_nulls()
+    no_frame = rows_start is None and rows_end is None
+    return expr.over(
+        [parse_into_expression(x) for x in partition_by],
+        order_by_keys(*order_by, descending=descending, nulls_last=nulls_last),
+        rows=None if no_frame else (rows_start, rows_end),
+    )
+
+
+def _window_expression_sql(  # pragma: no cover
+    expr: Expression,
+    partition_by: Sequence[str | Expression],
+    order_by: Sequence[str | Expression],
+    rows_start: int | None,
+    rows_end: int | None,
+    *,
+    descending: Sequence[bool],
+    nulls_last: Sequence[bool],
+    ignore_nulls: bool,
+) -> Expression:
+    pb = generate_partition_by_sql(*partition_by)
     ob = generate_order_by_sql(*order_by, descending=descending, nulls_last=nulls_last)
 
     if rows_start is not None and rows_end is not None:
@@ -526,7 +569,9 @@ def function(name: str, *args: Expression) -> Expression:
     if name in {"isnull", "isnotnull"}:
         return getattr(args[0], name)()  # type: ignore[no-any-return]
     if name == "count_distinct":
-        return sql_expression(f"count(distinct {args[0]})")
+        if BACKEND_VERSION < (2, 0, 1):  # pragma: no cover
+            return sql_expression(f"count(distinct {args[0]})")
+        return args[0].n_unique()
     return F(name, *args)
 
 
@@ -556,6 +601,7 @@ __all__ = [
     "lit",
     "narwhals_to_native_dtype",
     "native_to_narwhals_dtype",
+    "order_by_keys",
     "parse_into_expression",
     "sql_expression",
     "when",

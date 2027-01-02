@@ -346,11 +346,11 @@ We aim to use three standard patterns for handling test failures:
 
 Note: While we're not currently totally consistent with these patterns, any efforts towards our aim are appreciated and welcome.
 
-1. `requests.applymarker(pytest.mark.xfail)`: Used for features that are planned but not yet supported.
+1. `request.applymarker(pytest.mark.xfail)`: Used for features that are planned but not yet supported.
 
    ```python
-   def test_future_feature(request):
-       request.applymarker(pytest.mark.xfail)
+   def test_future_feature(request: pytest.FixtureRequest) -> None:
+       request.applymarker(pytest.mark.xfail(reason="Not implemented"))
        # Test implementation for planned feature
    ```
 2. `pytest.mark.skipif`: Used when there's a condition under which the test cannot run (e.g., unsupported pandas versions).
@@ -361,18 +361,52 @@ Note: While we're not currently totally consistent with these patterns, any effo
    from tests.utils import PANDAS_VERSION
 
    @pytest.mark.skipif(PANDAS_VERSION < PkgVersion("2"), reason="requires pandas 2.0+")
-   def test_version_dependent():
+   def test_version_dependent() -> None:
        # Test implementation
    ```
 3. `pytest.raises`: Used for testing that code raises expected exceptions.
 
    ```python
-   def test_invalid_input():
+   def test_invalid_input() -> None:
        with pytest.raises(ValueError, match="expected error message"):
            # Code that should raise the error
    ```
 
-Document clear reasons in test comments for any skip/xfail patterns to help maintain test clarity.
+Give every skip/xfail a clear reason in its `reason` argument, not in a code comment, so it shows up in the test report.
+
+#### Time-zone-aware test data
+
+Build it with `constructor_with_tz` from [tests/utils.py](tests/utils.py), which skips the backends that cannot
+hold the requested time zone:
+
+```python
+def test_offset_by_tz(constructor: Constructor) -> None:
+    data = {"a": [datetime(2024, 1, 1, tzinfo=UTC), None]}
+    df = nw.from_native(
+        constructor_with_tz(constructor, data, time_zone="Asia/Kathmandu")
+    )
+```
+
+Datetimes in `data` must be time-zone-aware. Aware datetimes compare as instants, so `assert_equal_data` does not
+notice a wrong time zone: check the dtype's `time_zone` as well.
+
+#### Nanosecond test data
+
+Use `constructor_with_ns` from [tests/utils.py](tests/utils.py) to build timestamps from integer nanoseconds
+since the Unix epoch (or `None` for nulls). Name the timestamp columns explicitly; other columns are unchanged.
+
+```python
+def test_nanosecond_values(constructor: Constructor) -> None:
+    data = {"a": [1577836800123456789, None], "b": [0, 1]}
+    df = nw.from_native(constructor_with_ns(constructor, data, columns=("a",)))
+    assert df.collect_schema()["a"] == nw.Datetime("ns")
+    result = maybe_collect(df)
+    assert result["a"].drop_nulls().cast(nw.Int64).to_list() == [1577836800123456789]
+```
+
+The helper skips constructors that cannot preserve nanoseconds. Compare integer ticks rather than Python
+datetimes, which only show microseconds. Drop nulls before casting: NumPy-backed pandas casts a null
+`datetime64[ns]` to the minimum `Int64` value.
 
 #### Hypothesis tests
 

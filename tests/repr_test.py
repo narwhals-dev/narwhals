@@ -152,3 +152,15 @@ def test_generate_repr_empty_native() -> None:
         "|------------------|",
         "└──────────────────┘",
     ]
+
+
+def test_generate_repr_without_terminal_size(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Emscripten (Pyodide) has no `os.get_terminal_size`.
+    import os
+
+    from narwhals._utils import generate_repr
+
+    monkeypatch.delattr(os, "get_terminal_size", raising=False)
+    monkeypatch.setenv("COLUMNS", "10")
+    result = generate_repr("Narwhals DataFrame", "x" * 20)
+    assert "Use `.to_native` to see native output" in result

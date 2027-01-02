@@ -28,6 +28,7 @@ from narwhals._pandas_like.utils import (
     rename,
     select_columns_by_name,
     set_index,
+    to_chunked_array,
 )
 from narwhals._typing_compat import assert_never
 from narwhals._utils import (
@@ -930,6 +931,9 @@ class PandasLikeSeries(EagerSeries[Any]):
 
         return PandasLikeDataFrame.from_native(val_count, context=self)
 
+    def approx_quantile(self, quantile: float) -> float:
+        return self.quantile(quantile, interpolation="linear")
+
     def quantile(
         self, quantile: float, interpolation: RollingInterpolationMethod
     ) -> float:
@@ -1266,7 +1270,7 @@ class PandasLikeSeries(EagerSeries[Any]):
             import pyarrow.compute as pc
 
             def pc_log(ca: ChunkedArrayAny) -> ChunkedArrayAny:
-                return pc.logb(ca, base)  # type: ignore[return-value]
+                return pc.logb(ca, base)  # type: ignore[call-overload]
 
             result_native = self._apply_pyarrow_compute_func(native, pc_log)
         else:
@@ -1299,7 +1303,7 @@ class PandasLikeSeries(EagerSeries[Any]):
             def pc_sqrt(ca: ChunkedArrayAny) -> ChunkedArrayAny:
                 result = pc.sqrt(pc.cast(ca, pa.float64()))
                 null = pa.scalar(None, pa.float64())
-                return pc.if_else(pc.is_nan(result), null, result)
+                return pc.if_else(pc.is_nan(result), null, result)  # type: ignore[return-value]
 
             result_native = self._apply_pyarrow_compute_func(native, pc_sqrt)
         else:
@@ -1347,7 +1351,7 @@ class PandasLikeSeries(EagerSeries[Any]):
         from narwhals._arrow.utils import native_to_narwhals_dtype
 
         native_cls = type(native)
-        result_arr = pc_func(native.array._pa_array)  # type: ignore[attr-defined]
+        result_arr = pc_func(to_chunked_array(native))
         nw_dtype = native_to_narwhals_dtype(result_arr.type, self._version)
         out_dtype = narwhals_to_native_dtype(
             nw_dtype, "pyarrow", self._implementation, self._version

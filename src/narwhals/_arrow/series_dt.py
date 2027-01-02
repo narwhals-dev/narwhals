@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 import pyarrow as pa
@@ -36,15 +37,62 @@ if TYPE_CHECKING:
     IntoRhs: TypeAlias = int
 
 
+_SPECIAL_DIRECTIVES = re.compile(r"(%S\.%f|%S%\.f|%s|%%)")
+
+
+def strftime(native: ChunkedArrayAny, format: str) -> ChunkedArrayAny:
+    """`pc.strftime`, but only `%S.%f` and `%S%.f` print fractional seconds.
+
+    PyArrow also prints them for `%S` and `%T`, and leaves `%s` (epoch seconds) as is:
+    https://arrow.apache.org/docs/python/generated/pyarrow.compute.strftime.html
+    """
+    parts = _SPECIAL_DIRECTIVES.split(format)
+    # `re.split` puts the text between special directives at the even positions.
+    has_whole_seconds = any("%S" in text or "%T" in text for text in parts[::2])
+    if not has_whole_seconds and "%s" not in parts:
+        format = "".join("%S" if part in {"%S.%f", "%S%.f"} else part for part in parts)
+        return cast("ChunkedArrayAny", pc.strftime(native, format))
+
+    whole_seconds = _floor_to_seconds(native)
+    if len(parts) == 1:
+        return cast("ChunkedArrayAny", pc.strftime(whole_seconds, format))
+    rendered: list[Any] = []
+    for part in parts:
+        if part == "%s":
+            # Time can't be cast to a timestamp and raises, as in Polars.
+            epoch_seconds = whole_seconds.cast(pa.timestamp("s", "UTC")).cast(pa.int64())
+            rendered.append(epoch_seconds.cast(pa.string()))
+        elif part in {"%S.%f", "%S%.f"}:
+            rendered.append(pc.strftime(native, "%S"))
+        else:
+            rendered.append(pc.strftime(whole_seconds, part) if "%" in part else part)
+    return pc.binary_join_element_wise(*rendered, "")  # type: ignore[call-overload]
+
+
+def _floor_to_seconds(native: ChunkedArrayAny) -> ChunkedArrayAny:
+    dtype = native.type
+    if pa.types.is_time(dtype):
+        return native.cast(pa.time32("s"), safe=False)
+    if pa.types.is_date(dtype):
+        return native.cast(pa.timestamp("s"))
+    if not pa.types.is_timestamp(dtype):
+        return native  # `pc.strftime` raises a clear error.
+    # `pc.floor_temporal` raises on ambiguous local times.
+    per_second = ArrowSeriesDateTimeNamespace._UNITS_PER_SECOND[dtype.unit]
+    epoch_seconds = floordiv_compat(native.cast(pa.int64()), lit(per_second))
+    return epoch_seconds.cast(pa.timestamp("s", dtype.tz))
+
+
 class ArrowSeriesDateTimeNamespace(
     ArrowSeriesNamespace, DateTimeNamespace["ArrowSeries"]
 ):
-    _TIMESTAMP_DATE_FACTOR: ClassVar[Mapping[TimeUnit, int]] = {
+    _UNITS_PER_SECOND: ClassVar[Mapping[TimeUnit, int]] = {
         "ns": NS_PER_SECOND,
         "us": US_PER_SECOND,
         "ms": MS_PER_SECOND,
         "s": 1,
     }
+
     _TIMESTAMP_DATETIME_OP_FACTOR: ClassVar[
         Mapping[tuple[UnitCurrent, UnitTarget], tuple[BinOpBroadcast, IntoRhs]]
     ] = {
@@ -68,11 +116,7 @@ class ArrowSeriesDateTimeNamespace(
         return cast("Datetime", self.compliant.dtype).time_zone
 
     def to_string(self, format: str) -> ArrowSeries:
-        # PyArrow differs from other libraries in that %S also prints out
-        # the fractional part of the second...:'(
-        # https://arrow.apache.org/docs/python/generated/pyarrow.compute.strftime.html
-        format = format.replace("%S.%f", "%S").replace("%S%.f", "%S")
-        return self.with_native(pc.strftime(self.native, format))
+        return self.with_native(strftime(self.native, format))
 
     def replace_time_zone(self, time_zone: str | None) -> ArrowSeries:
         if time_zone is not None:
@@ -102,7 +146,7 @@ class ArrowSeriesDateTimeNamespace(
             return self.with_native(result)
         if isinstance(ser.dtype, dtypes.Date):
             time_s = pc.multiply(self.native.cast(pa.int32()), lit(SECONDS_PER_DAY))
-            factor = self._TIMESTAMP_DATE_FACTOR[time_unit]
+            factor = self._UNITS_PER_SECOND[time_unit]
             return self.with_native(pc.multiply(time_s, lit(factor)))
         msg = "Input should be either of Date or Datetime type"
         raise TypeError(msg)

@@ -177,6 +177,7 @@ def is_native(native_object: object) -> TypeIs[DictFrame | LazyPlan]:
 
 __all__ = [
     "BACKEND",
+    "NATIVE_PACKAGE",
     "Array",
     "Binary",
     "Boolean",
@@ -208,6 +209,7 @@ __all__ = [
     "UInt32",
     "UInt64",
     "Unknown",
+    "__narwhals_namespace__",
     "all",
     "all_horizontal",
     "any_horizontal",
@@ -224,6 +226,7 @@ __all__ = [
     "from_dict",
     "from_dicts",
     "from_numpy",
+    "is_native",
     "len",
     "lit",
     "max",

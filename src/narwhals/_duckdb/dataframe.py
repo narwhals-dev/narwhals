@@ -456,13 +456,7 @@ class DuckDBLazyFrame(
         tmp_name = generate_temporary_column_name(8, self.columns, prefix="row_index_")
         flags = extend_bool(True, len(order_by)) if order_by and keep == "last" else None
         if keep == "none":
-            expr = window_expression(
-                F("count", StarExpression()),
-                subset_,
-                order_by or (),
-                descending=flags,
-                nulls_last=flags,
-            )
+            expr = window_expression(F("count", StarExpression()), subset_)
         else:
             expr = window_expression(
                 F("row_number"),
@@ -580,13 +574,14 @@ class DuckDBLazyFrame(
         # Replace with the Python API once
         # https://github.com/duckdb/duckdb/discussions/16980 is addressed.
 
+        # The simplified `unpivot ... on ... into` syntax drops null values and does
+        # not accept `include nulls`.
         def query(source: str) -> str:
             return f"""
-                unpivot {source}
-                on {unpivot_on}
-                into
-                    name {col(variable_name)}
-                    value {col(value_name)}
+                from {source}
+                unpivot include nulls (
+                    {col(value_name)} for {col(variable_name)} in ({unpivot_on})
+                )
                 """
 
         unpivoted = None

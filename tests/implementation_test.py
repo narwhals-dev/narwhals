@@ -78,7 +78,7 @@ def test_implementation_new(member: str, value: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "backend_name", ["", "test-plugin", "no-such-backend", "PANDAS", "polars "]
+    "backend_name", ["", "pizzlies", "no-such-backend", "PANDAS", "polars "]
 )
 def test_implementation_from_string_unknown(backend_name: str) -> None:
     assert nw.Implementation.from_string(backend_name) is nw.Implementation.UNKNOWN
