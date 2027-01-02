@@ -180,6 +180,21 @@ def test_struct_field_missing_key() -> None:
         s.struct.field("z")
 
 
+def test_replace_strict_unused_replacement_out_of_range() -> None:
+    # Only the replacements that a value selects need to fit `return_dtype`.
+    ser = pz.new_series("a", [1, 1, 3])
+    mapping = {1: 10, 2: 1000}
+    result = ser.replace_strict(mapping, default=-1, return_dtype=pz.Int8)
+    assert result.to_list() == [10, 10, -1]
+    assert ser.head(2).replace_strict(mapping, return_dtype=pz.Int8).to_list() == [10, 10]
+
+
+def test_replace_strict_used_replacement_out_of_range_raises() -> None:
+    ser = pz.new_series("a", [1, 2])
+    with pytest.raises(InvalidOperationError, match="out of range"):
+        ser.replace_strict({1: 10, 2: 1000}, default=-1, return_dtype=pz.Int8)
+
+
 def test_enum_class_not_evicted() -> None:
     first = _enum_class(("a", "b"))
     for i in range(100):
